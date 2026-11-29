@@ -24,7 +24,7 @@ export const fulfillJson = async (route: Route, body: unknown, status = 200) => 
   contentType: "application/json", body: route.request().method() === "OPTIONS" ? undefined : JSON.stringify(body),
 });
 
-export const setupMobileAccount = async (page: Page, baseURL?: string) => {
+export const setupMobileAccount = async (page: Page, baseURL?: string, apiUrl = "http://127.0.0.1:9") => {
   if (!baseURL) throw new Error("baseURL required");
   const state = {
     customerOrders: [] as ReturnType<typeof orderFixture>[], sellerOrders: [] as ReturnType<typeof orderFixture>[],
@@ -32,9 +32,9 @@ export const setupMobileAccount = async (page: Page, baseURL?: string) => {
     imagesStatus: 200, categoriesStatus: 200, createStatus: 200, writes: [] as Record<string, unknown>[],
   };
   await page.context().addCookies([{ name: "access_token", value: "mobile-account-test", url: baseURL }]);
-  await page.route("**/api/config", (route) => fulfillJson(route, { apiUrl: "http://127.0.0.1:9" }));
+  await page.route("**/api/config", (route) => fulfillJson(route, { apiUrl }));
   await page.route("https://mc.yandex.ru/**", (route) => route.fulfill({ status: 200, body: "" }));
-  await page.route("http://127.0.0.1:9/**", async (route) => {
+  await page.route(apiUrl + "/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     const method = route.request().method();

@@ -495,10 +495,19 @@ for (const applied of [false, true]) test(`lost cancellation response: applied=$
     await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
     await expect(dialog.getByLabel("Причина отмены")).toHaveValue("Оплата не нужна");
     await expect(dialog.getByRole("button", { name: "Отменить заказ", exact: true })).toBeDisabled();
-    await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();
+    const check = dialog.getByRole("button", { name: "Проверить результат", exact: true });
+    const [controlRead] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/order/customer"),
+      check.click(),
+    ]);
+    expect(await controlRead.json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ orderId: 1, actualStatus: "BOOKED" }),
+    ]));
+    await expect(check).toBeEnabled();
     await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
     state.customerOrders[0].actualStatus = "CANCELLED";
-    await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();
+    await check.click();
   }
   await expect(dialog).toBeHidden();
   expect(writes).toBe(1);

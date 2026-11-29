@@ -17,7 +17,7 @@ export const adminCaseFixture = (id = 301, kind: OrderCaseKind = "DISPUTE", prev
   orderStatus: kind === "CANCELLATION_REQUEST" ? previousOrderStatus : "DISPUTED", buyerId: 10, sellerId: 2, productId: 101,
   count: 2, totalPrice: 6000, prepaymentAmount: 2000, currency: "USD", paymentProofImageId: 77, orderImages: [77, 78], caseImages: [79],
 }, { id, orderId, version: 1, kind, state: "OPEN", previousOrderStatus, openedBy: 10, openingComment: `Причина обращения ${id}`, createdAt: "2026-10-01T10:00:00Z" });
-export async function setupAdmin(page: Page, baseURL: string | undefined, role = "ADMIN") {
+export async function setupAdmin(page: Page, baseURL: string | undefined, role = "ADMIN", apiUrl = "http://127.0.0.1:9") {
   if (!baseURL) throw new Error("baseURL required");
   const state = {
     reviewHistory: {} as Record<number, { id: number; actor_id: number; kind: string; payload: string }[]>,
@@ -36,9 +36,9 @@ export async function setupAdmin(page: Page, baseURL: string | undefined, role =
     caseGate: Promise.resolve(), caseReadGate: Promise.resolve(), caseCompeting: null as OrderCaseDetail | null,
   };
   await page.context().addCookies([{ name: "access_token", value: "admin-test-session", url: baseURL }]);
-  await page.route("**/api/config", (route) => fulfillJson(route, { apiUrl: "http://127.0.0.1:9" }));
+  await page.route("**/api/config", (route) => fulfillJson(route, { apiUrl }));
   await page.route("https://mc.yandex.ru/**", (route) => route.fulfill({ status: 200, body: "" }));
-  await page.route("http://127.0.0.1:9/**", async (route) => {
+  await page.route(apiUrl + "/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     const method = route.request().method();

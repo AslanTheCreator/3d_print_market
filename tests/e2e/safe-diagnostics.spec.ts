@@ -8,6 +8,7 @@ import { authApi, useAuthStore } from "@/entities/session";
 import { tokenStorage } from "@/shared/lib";
 import { parseRuntimeApiUrl } from "@/shared/config/env";
 import * as errorHandler from "@/shared/lib/errorHandler";
+import { orderQueryKeys } from "@/entities/order/model/queryKeys";
 
 const { ApiError, serializeApiError, transformToApiError, logApiError } = errorHandler;
 const secrets = [
@@ -258,12 +259,21 @@ for (const mode of ["development", "production"] as const) {
           "@/shared/lib/errorHandler": errorHandler,
           "@tanstack/react-query": queryMock,
           "../api/orderApi": { orderApi: {} },
-          "./queryKeys": { orderQueryKeys: {} },
+          "./queryKeys": { orderQueryKeys },
         });
-        for (const hook of [...Object.values(productHooks), ...Object.values(orderHooks)]) {
-          hook().onError?.(makeError());
+        const loggedHooks: string[] = [];
+        for (const [name, hook] of Object.entries({ ...productHooks, ...orderHooks })) {
+          const { onError } = hook();
+          if (!onError) continue;
+          const before = captured.calls.length;
+          onError(makeError());
+          expect(captured.calls, name).toHaveLength(before + 1);
+          loggedHooks.push(name);
         }
-        expect(captured.calls).toHaveLength(10);
+        expect(loggedHooks.sort()).toEqual([
+          "useCancelOrder", "useConfirmOrderBySeller", "useConfirmReceiptByCustomer",
+          "useCreateOrder", "useDeleteProduct", "useExtendProductExpiration", "useSendOrderBySeller",
+        ]);
         expectSafe(captured.calls);
         for (const args of captured.calls) expect(args[1]).toMatchObject({ status: 400, code: "COUNT_INVALID" });
       } finally { captured.restore(); }

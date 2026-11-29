@@ -29,7 +29,7 @@ const expectSizeCloseTo = async (
 const swipeHorizontally = async (
   page: Page,
   locator: Locator,
-  deltaX: number,
+  direction: "left" | "right",
 ) => {
   await locator.scrollIntoViewIfNeeded();
   await expect.poll(() => locator.evaluate((element) =>
@@ -43,7 +43,9 @@ const swipeHorizontally = async (
     throw new Error("Swipe target must have a layout box");
   }
 
-  const startX = box.x + box.width / 2;
+  // Swiper requires more than half a slide for a slow drag, even after its initial movement threshold.
+  const deltaX = box.width * (direction === "left" ? -0.82 : 0.82);
+  const startX = box.x + (box.width - deltaX) / 2;
   const startY = box.y + box.height / 2;
   const session = await page.context().newCDPSession(page);
 
@@ -131,11 +133,11 @@ test("mobile gallery hides arrow controls and keeps fullscreen targets accessibl
   const firstThumbnail = thumbnails.nth(0);
   const secondThumbnail = thumbnails.nth(1);
 
-  await swipeHorizontally(page, openFullscreen, -120);
+  await swipeHorizontally(page, openFullscreen, "left");
   await expect(secondThumbnail).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  await swipeHorizontally(page, openFullscreen, 120);
+  await swipeHorizontally(page, openFullscreen, "right");
   await expect(firstThumbnail).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
@@ -167,11 +169,11 @@ test("mobile gallery hides arrow controls and keeps fullscreen targets accessibl
   await expectMinimumTouchTarget(secondIndicator);
   await expectMinimumTouchTarget(close);
 
-  await swipeHorizontally(page, imageStage, -120);
+  await swipeHorizontally(page, imageStage, "left");
   await expect(dialog.getByText("2 / 2", { exact: true })).toBeVisible();
   await expect(secondIndicator).toHaveAttribute("aria-current", "true");
 
-  await swipeHorizontally(page, imageStage, 120);
+  await swipeHorizontally(page, imageStage, "right");
   await expect(dialog.getByText("1 / 2", { exact: true })).toBeVisible();
   await expect(firstIndicator).toHaveAttribute("aria-current", "true");
 });

@@ -431,7 +431,10 @@ for (const rejected of [true, false]) {
     if (rejected) await expect(review).toBeEnabled();
     else {
       await expect(cancel.getByText("Статус заказа изменился. Прямая отмена недоступна.", { exact: true })).toBeVisible();
-      await page.keyboard.press("Escape");
+      const close = cancel.getByRole("button", { name: "Закрыть окно отмены заказа" });
+      await expect(close).toBeEnabled();
+      await close.press("Escape");
+      await expect(cancel).toBeHidden();
       await page.getByRole("button", { name: "Проверить результат отмены" }).last().click();
       await expect(review).toBeDisabled();
     }

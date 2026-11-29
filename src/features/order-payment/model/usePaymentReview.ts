@@ -159,7 +159,10 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
           observedOpen = hasAgentId(caseId);
           caseId ??= openAdminCase();
         }
-        if (!hasAgentId(caseId)) throw Error();
+        if (!hasAgentId(caseId)) {
+          store.update({ ...job, busy: false, message: "Сервер отклонил решение из-за открытого обращения. Номер обращения неизвестен. Если оно ещё открыто, найдите его в очереди ADMIN и нажмите «Проверить результат». Если обращение уже закрыто, подтвердить его закрытие по этому заказу пока невозможно. Новое решение заблокировано." });
+          return;
+        }
         if (observedOpen) job = { ...job, openCaseId: caseId };
         const detail = await client.fetchQuery({ queryKey: adminOrderCaseKeys.detail(scope.id, caseId), staleTime: 0, retry: false,
           queryFn: ({ signal }) => adminOrderCasesApi.detail(caseId, signal) });
