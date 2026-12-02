@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { adminOrderApi, orderQueryKeys, getAdminOrderActionFlags, type AdminOrderDto } from "@/entities/order";
+import { cancellationReserved, adminOrderApi, orderQueryKeys, getAdminOrderActionFlags, type AdminOrderDto } from "@/entities/order";
 import type { UserProfileModel } from "@/entities/user";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -35,7 +35,7 @@ export function useAdminCancelAction({ order, session, changed }: {
   const sellerReviewKey = scope.key(orderQueryKeys.reviewAttempt(order.orderId));
   const reviewBlocked = () => {
     const seller = client.getQueryData<{ blocked: boolean; agentId: number }>(sellerReviewKey);
-    return !!client.getQueryData<{ blocked: boolean }>(reviewKey)?.blocked || !!(seller?.blocked && seller.agentId === order.sellerId);
+    return cancellationReserved(client, scope, order.orderId) || !!client.getQueryData<{ blocked: boolean }>(reviewKey)?.blocked || !!(seller?.blocked && seller.agentId === order.sellerId);
   };
   const cache = client.getQueryCache();
   const blocked = useSyncExternalStore(cache.subscribe.bind(cache), reviewBlocked, reviewBlocked);

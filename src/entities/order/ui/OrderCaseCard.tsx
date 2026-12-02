@@ -19,6 +19,7 @@ export function OrderCaseCard({ detail, participants = [], children }: {
     <Stack spacing={1.5}>
       <Typography component="h4" variant="subtitle1" fontWeight={700}>{(item?.kind && kinds[item.kind]) || "Обращение неизвестного типа"}{item?.id != null && ` №${item.id}`}</Typography>
       {item?.state === "OPEN" ? <Alert severity="info">Обращение открыто</Alert> : <Typography>{item?.state === "RESOLVED" ? "Обращение завершено" : "Состояние не указано"}</Typography>}
+      {item?.kind === "CANCELLATION_REQUEST" && item.state === "OPEN" && <Typography>Запрос отмены ожидает решения администратора.</Typography>}
       <Typography variant="body2">Автор: {author?.login || (item?.openedBy != null ? `Участник #${item.openedBy}` : "Не указан")}</Typography>
       <Typography variant="body2">Создано: {date(item?.createdAt)}</Typography>
       <Typography sx={{ whiteSpace: "pre-wrap" }}>Причина: {item?.openingComment?.trim() || "Не указана"}</Typography>

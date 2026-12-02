@@ -12,7 +12,7 @@ import { useAuthStore } from "@/entities/session/model/authStore";
 test("cases use authClient, exact path and AbortSignal, preserve B2/N2 sparse data and reject foreign/malformed responses", async () => {
   const original = { get: authClient.get, publicGet: publicClient.get };
   const controller = new AbortController(); let response: unknown = [{ currency: "USD", paymentProofImageId: null, orderCase: { orderId: 42, kind: "UNKNOWN", state: "OPEN" } }, {}];
-  authClient.get = (async (url, config) => { expect(url).toBe("/order/42/cases"); expect(config?.signal).toBe(controller.signal); return { data: response }; }) as typeof authClient.get;
+  authClient.get = (async (url, config) => { expect(url).toBe("/order/42/cases"); expect(config?.signal).toBe(controller.signal); expect(config?.responseType).toBe("text"); return { data: JSON.stringify(response) }; }) as typeof authClient.get;
   publicClient.get = async () => { throw new Error("Private cases must never use publicClient"); };
   try {
     const result = await orderCasesApi.list(42, controller.signal);

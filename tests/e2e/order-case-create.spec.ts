@@ -48,7 +48,7 @@ async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKin
 }
 
 for (const role of ["purchase", "sales"] as const) for (const kind of ["CANCELLATION_REQUEST", "DISPUTE", "PAYMENT_APPEAL"] as const) {
-  if (role === "sales" && kind === "PAYMENT_APPEAL") continue;
+  if ((role === "sales" && kind === "PAYMENT_APPEAL") || (role === "purchase" && kind === "CANCELLATION_REQUEST")) continue;
   test(`${role} ${kind}: required nonblank comment, exact query, optional images and server status`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width: role === "sales" ? 1280 : 393, height: 900 });
     const state = await setup(page, baseURL, kind, role);
@@ -123,7 +123,7 @@ for (const failure of [
 });
 
 test("another tab creates OPEN after the form opens; preflight rejects the stale action", async ({ page, baseURL }) => {
-  const state = await setup(page, baseURL, "CANCELLATION_REQUEST");
+  const state = await setup(page, baseURL, "CANCELLATION_REQUEST", "sales");
   await form(page).getByRole("button", { name: labels.CANCELLATION_REQUEST, exact: true }).click();
   await form(page).getByLabel("Комментарий обращения").fill(comment);
   state.cases = [{ orderCase: { id: 90, kind: "CANCELLATION_REQUEST", state: "OPEN", openedBy: 10 } }];
@@ -132,7 +132,7 @@ test("another tab creates OPEN after the form opens; preflight rejects the stale
 });
 
 test("concurrent OPEN during POST returns its specific 409 and blocks creation after reconciliation", async ({ page, baseURL }) => {
-  const state = await setup(page, baseURL, "CANCELLATION_REQUEST");
+  const state = await setup(page, baseURL, "CANCELLATION_REQUEST", "sales");
   let release!: () => void; state.gate = new Promise<void>(resolve => { release = resolve; });
   state.failure = { status: 409, code: "ORDER_CASE_ALREADY_OPEN" };
   await form(page).getByRole("button", { name: labels.CANCELLATION_REQUEST, exact: true }).click();
@@ -148,7 +148,7 @@ test("concurrent OPEN during POST returns its specific 409 and blocks creation a
 });
 
 test("changed proof after evidence upload prevents stale dispute and permits cancellation without evidence", async ({ page, baseURL }) => {
-  const state = await setup(page, baseURL, "DISPUTE");
+  const state = await setup(page, baseURL, "DISPUTE", "sales");
   await page.route("**/images?tag=ORDER&entityId=1", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
     state.order.paymentProofImageId = null; state.uploads.push("one.png");
@@ -168,7 +168,7 @@ test("changed proof after evidence upload prevents stale dispute and permits can
 });
 
 for (const mode of ["lost without case", "lost with case", "success then GET failure"] as const) test(`${mode}: reconciles through GET and never repeats POST after reopen`, async ({ page, baseURL }) => {
-  const state = await setup(page, baseURL, "CANCELLATION_REQUEST");
+  const state = await setup(page, baseURL, "CANCELLATION_REQUEST", "sales");
   state.lost = mode.startsWith("lost"); state.record = mode !== "lost without case"; state.failAfterPost = mode === "success then GET failure";
   await form(page).getByRole("button", { name: labels.CANCELLATION_REQUEST, exact: true }).click();
   await form(page).getByLabel("Комментарий обращения").fill(comment); await submit(page).click();

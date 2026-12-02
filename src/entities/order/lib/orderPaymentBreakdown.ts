@@ -60,6 +60,12 @@ export function getOrderPaymentBreakdown({ calculation, termsVersion }: Terms) {
       message = "Несогласованные суммы расчёта";
       amounts.totalAmount = null;
     }
+    if (!message && (amounts.totalAmount !== null) !== (amounts.goodsAmount !== null && amounts.deliveryAmount !== null)) {
+      message = "Несогласованные суммы расчёта. Обновите расчёт.";
+    }
+    if (!message && amounts.totalAmount !== null && amounts.confirmedPaidAmount !== null && amounts.remainingAmount === null) {
+      message = "Несогласованные суммы оплаты. Обновите расчёт.";
+    }
     if ((amounts.totalAmount === null || amounts.confirmedPaidAmount === null) && amounts.remainingAmount !== null) {
       message = "Несогласованные суммы расчёта";
       amounts.remainingAmount = null;
@@ -68,6 +74,10 @@ export function getOrderPaymentBreakdown({ calculation, termsVersion }: Terms) {
       // Все строки уже приведены к одному scale. Сравниваем целые минимальные единицы.
       const minorUnits = (amount: string) => BigInt(amount.replace(".", ""));
       const total = minorUnits(amounts.totalAmount);
+      if (amounts.goodsAmount !== null && amounts.deliveryAmount !== null &&
+          minorUnits(amounts.goodsAmount) + minorUnits(amounts.deliveryAmount) !== total) {
+        message = "Несогласованные суммы расчёта. Обновите расчёт.";
+      }
       const paid = amounts.confirmedPaidAmount === null ? null : minorUnits(amounts.confirmedPaidAmount);
       const remaining = amounts.remainingAmount === null ? null : minorUnits(amounts.remainingAmount);
       if ((paid !== null && paid > total) ||

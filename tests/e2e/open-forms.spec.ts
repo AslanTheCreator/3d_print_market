@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { reviewFixture } from "./helpers/sellerPaymentReview";
 import { setupAdmin } from "./helpers/admin";
-import { fulfillJson, orderFixture, png, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, recordCancellation, buyerOrderFixture, orderFixture, png, setupMobileAccount } from "./helpers/mobileAccount";
 
 test.setTimeout(60_000);
 const deferred = () => {
@@ -383,14 +383,15 @@ test("profile retry with revoked admin role blocks the retained editor", async (
 
 for (const review of [false, true]) test(`${review ? "review" : "cancel"} guards every pending close and keeps failed input for retry`, async ({ page, baseURL }) => {
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, review ? "COMPLETED" : "BOOKED", 1)];
+  state.customerOrders = [buyerOrderFixture(1, review ? "COMPLETED" : "BOOKED", 1)];
   const gate = deferred();
   const writes: Record<string, unknown>[] = [];
   await page.route(review ? "**/reviews" : "**/order/1/CANCELLED", async route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
     writes.push(route.request().postDataJSON());
     if (writes.length === 1) await gate.promise;
-    return fulfillJson(route, writes.length === 1 ? { code: "REJECTED", message: "Отказ записи" } : 1, writes.length === 1 ? 409 : 200);
+    if (!review && writes.length === 2) recordCancellation(state.customerOrders[0]);
+    return fulfillJson(route, writes.length === 1 ? { code: review ? "REJECTED" : "BAD_REQUEST", message: "Отказ записи" } : 1, writes.length === 1 ? (review ? 409 : 400) : 200);
   });
   await page.goto("/dashboard/purchase");
   await page.getByRole("button", { name: review ? "Оставить отзыв" : "Отменить", exact: true }).first().click();
@@ -417,13 +418,13 @@ for (const review of [false, true]) test(`${review ? "review" : "cancel"} guards
   else await expect(dialog).toBeHidden();
   expect(writes).toHaveLength(2);
   expect(writes[0]).toEqual(writes[1]);
-  if (!review) expect(writes[0]).toEqual({ closureReason: "Текст для повторной попытки", comment: "Текст для повторной попытки" });
+  if (!review) expect(writes[0]).toEqual({ comment: "Текст для повторной попытки" });
 });
 
 for (const role of ["purchase", "sales"] as const) {
   test(`${role}: cancellation sends only the new body, joins reason and comment, and locks double submit`, async ({ page, baseURL }) => {
     const state = await setupMobileAccount(page, baseURL);
-    const orders = [orderFixture(1, "BOOKED", 1)];
+    const orders = [buyerOrderFixture(1, "BOOKED", 1)];
     state[role === "purchase" ? "customerOrders" : "sellerOrders"] = orders;
     const gate = deferred();
     const writes: { url: string; body: unknown }[] = [];
@@ -433,7 +434,7 @@ for (const role of ["purchase", "sales"] as const) {
       if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
       writes.push({ url: route.request().url(), body: route.request().postDataJSON() });
       await gate.promise;
-      orders[0].actualStatus = "CANCELLED";
+      recordCancellation(orders[0]);
       return fulfillJson(route, 1);
     });
     await page.goto(`/dashboard/${role}`);
@@ -449,7 +450,7 @@ for (const role of ["purchase", "sales"] as const) {
       await expect(dialog.getByRole("button", { name: "Отмена...", exact: true })).toBeDisabled();
     } finally { gate.resolve(); }
     await expect(dialog).toBeHidden();
-    expect(writes).toEqual([{ url: "http://127.0.0.1:9/order/1/CANCELLED", body: { closureReason: reason, comment: `${reason}\n\nДополнительная причина` } }]);
+    expect(writes).toEqual([{ url: "http://127.0.0.1:9/order/1/CANCELLED", body: { ...(role === "sales" && { closureReason: reason }), comment: `${reason}\n\nДополнительная причина` } }]);
     expect(oldRequests).toEqual([]);
     expect(state.ordersReads).toBeGreaterThanOrEqual(2);
   });
@@ -457,7 +458,7 @@ for (const role of ["purchase", "sales"] as const) {
   test(`${role}: current non-BOOKED status blocks an already open cancellation dialog`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width: 393, height: 900 });
     const state = await setupMobileAccount(page, baseURL);
-    const orders = [orderFixture(1, "BOOKED", 1)];
+    const orders = [buyerOrderFixture(1, "BOOKED", 1)];
     state[role === "purchase" ? "customerOrders" : "sellerOrders"] = orders;
     const writes: string[] = [];
     page.on("request", request => { if (request.method() === "POST" && request.url().includes("/order/")) writes.push(request.url()); });
@@ -467,7 +468,7 @@ for (const role of ["purchase", "sales"] as const) {
     await dialog.getByLabel("Причина отмены").fill("Сохранить причину");
     orders[0].actualStatus = "AWAITING_PAYMENT";
     await reconnect(page);
-    await expect(dialog.getByText(/Статус заказа изменился/)).toBeVisible();
+    await expect(dialog.getByText(role === "sales" ? /Статус заказа изменился/ : /Условия изменились/)).toBeVisible();
     const submit = dialog.getByRole("button", { name: "Отменить заказ", exact: true });
     await expect(submit).toBeDisabled();
     await submit.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -478,12 +479,12 @@ for (const role of ["purchase", "sales"] as const) {
 
 for (const applied of [false, true]) test(`lost cancellation response: applied=${applied}, GET confirms result without another POST`, async ({ page, baseURL }) => {
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let writes = 0;
   await page.route("**/order/1/CANCELLED", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
     writes++;
-    if (applied) state.customerOrders[0].actualStatus = "CANCELLED";
+    if (applied) recordCancellation(state.customerOrders[0]);
     return route.abort("connectionfailed");
   });
   await page.goto("/dashboard/purchase");
@@ -506,7 +507,7 @@ for (const applied of [false, true]) test(`lost cancellation response: applied=$
     ]));
     await expect(check).toBeEnabled();
     await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
-    state.customerOrders[0].actualStatus = "CANCELLED";
+    recordCancellation(state.customerOrders[0]);
     await check.click();
   }
   await expect(dialog).toBeHidden();
@@ -514,9 +515,9 @@ for (const applied of [false, true]) test(`lost cancellation response: applied=$
   expect(state.ordersReads).toBeGreaterThanOrEqual(2);
 });
 
-test("accepted cancellation remains successful when list refresh fails", async ({ page, baseURL }) => {
+test("accepted cancellation waits for status and history when list refresh fails", async ({ page, baseURL }) => {
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let writes = 0;
   await page.route("**/order/1/CANCELLED", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
@@ -528,9 +529,13 @@ test("accepted cancellation remains successful when list refresh fails", async (
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Причина отмены").fill("Отказ от покупки");
   await dialog.getByRole("button", { name: "Отменить заказ", exact: true }).click();
+  await expect(dialog.getByText(/Не удалось проверить результат отмены/)).toBeVisible();
+  await expect(page.getByText("Заказ отменён", { exact: true })).toHaveCount(0);
+  state.ordersStatus = 200;
+  recordCancellation(state.customerOrders[0]);
+  await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText("Заказ успешно отменён", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Не удалось обновить заказы/)).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: /^Заказ отменён$/ })).toBeVisible();
   expect(writes).toBe(1);
 });
 

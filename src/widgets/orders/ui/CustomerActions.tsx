@@ -19,6 +19,9 @@ import {
   getOrderPaymentBreakdown,
   ListOrdersModel,
   getCustomerOrderActionFlags,
+  customerCancellation,
+  cancellationSnapshot,
+  useOrderCaseEvidence,
 } from "@/entities/order";
 import {
   PaymentDialog,
@@ -40,7 +43,12 @@ interface CustomerActionsProps {
 
 export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps) => {
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
-  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [cancelConsent, setCancelConsent] = useState<string | null>(null);
+  const cancelMode = customerCancellation(order);
+  const evidence = useOrderCaseEvidence(order.orderId);
+  const knownOpen = actionsAvailable ? evidence?.open[0]?.orderCase : undefined;
+  const knownRequest = knownOpen?.kind === "CANCELLATION_REQUEST";
+  const canCancel = !!knownOpen || cancelMode === "direct" || cancelMode === "request";
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
   const review = useLeaveReview({ order, open: reviewDialogOpen, onClose: () => setReviewDialogOpen(false) });
 
@@ -55,7 +63,6 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
     canPay,
     canPrePay,
     canConfirmReceipt,
-    canCancel,
   } = getCustomerOrderActionFlags(order.actualStatus);
 
   const calculation = getOrderPaymentBreakdown(order);
@@ -84,7 +91,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
           variant="contained"
           color="primary"
           startIcon={<Payment />}
-          disabled={!actionsAvailable || !!paymentBlock}
+          disabled={!actionsAvailable || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
           onClick={paymentAction.open}
           size="small"
           fullWidth={true}
@@ -98,7 +105,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
             variant="contained"
             color="primary"
             startIcon={<Payment />}
-            disabled={!actionsAvailable || !!paymentBlock}
+            disabled={!actionsAvailable || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
             onClick={prepaymentAction.open}
             size="small"
             fullWidth={true}
@@ -142,6 +149,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
     <>
       <Stack spacing={0.75}>
         {primaryAction}
+        {cancelMode === "reconcile" && <Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>}
         {paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
         {review.publishedHere && <Typography variant="caption">Отзыв оставлен</Typography>}
         {review.isChecking && <Typography variant="caption" role="status">Проверяем состояние отзыва…</Typography>}
@@ -160,11 +168,11 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
                   color="error"
                   startIcon={<Cancel />}
                   disabled={!actionsAvailable}
-                  onClick={() => setCancelDialogOpen(true)}
+                  onClick={() => setCancelConsent(cancellationSnapshot(order))}
                   size="small"
                   sx={{ px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}
                 >
-                  Отменить
+                  {knownRequest ? "Запрос отмены открыт" : knownOpen ? "Открытое обращение" : evidence?.cancelled ? "Проверить отмену" : cancelMode === "request" ? "Запросить отмену" : "Отменить"}
                 </Button>
               )}
 
@@ -259,8 +267,10 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
       </Dialog>
 
       <CancelOrderDialog
-        open={cancelDialogOpen}
-        onClose={() => setCancelDialogOpen(false)}
+        open={cancelConsent !== null}
+        consent={cancelConsent}
+        onConsent={() => setCancelConsent(cancellationSnapshot(order))}
+        onClose={() => setCancelConsent(null)}
         order={order}
         userRole="customer"
       />

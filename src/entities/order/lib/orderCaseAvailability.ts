@@ -25,7 +25,7 @@ export function getAvailableOrderCaseKinds(
   const kinds: OrderCaseKind[] = [];
   const proof = order.paymentProofImageId;
   // Отсутствующее поле старого DTO не означает null; images не заменяет B2.
-  if (proof === null && (order.actualStatus === "AWAITING_PREPAYMENT" ||
+  if (role === "seller" && proof === null && (order.actualStatus === "AWAITING_PREPAYMENT" ||
     (order.actualStatus === "AWAITING_PAYMENT" && (order.prepaymentAmount === null || order.prepaymentAmount === 0)))) kinds.push("CANCELLATION_REQUEST");
   if (typeof proof === "number" && Number.isSafeInteger(proof) && proof > 0 &&
     ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "ASSEMBLING", "ON_THE_WAY"].includes(order.actualStatus)) kinds.push("DISPUTE");

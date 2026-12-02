@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { PrivateScope } from "@/shared/lib/query";
 import { orderApi } from "../api/orderApi";
 import { adminOrderApi } from "../api/adminOrderApi";
-import { orderCasesApi } from "../api/orderCasesApi";
+import { readParticipantCases } from "./orderCaseEvidence";
 import { hasAdminOrderCaseAccess } from "./adminOrderCaseQueries";
 import { orderQueryKeys } from "./queryKeys";
 import { adminOrderKeys } from "./adminQueries";
@@ -81,7 +81,7 @@ export async function readDeliveryCases(client: QueryClient, scope: PrivateScope
   await client.cancelQueries({ queryKey, exact: true });
   if (!scope.isCurrent()) throw new Error("Сессия изменилась");
   return client.fetchQuery({ queryKey, staleTime: 0, retry: false, networkMode: "always",
-    queryFn: ({ signal }) => orderCasesApi.list(orderId, signal) });
+    queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, signal) });
 }
 
 // Запоминаем только версии, устаревание которых уже подтвердил сервер в этой сессии.

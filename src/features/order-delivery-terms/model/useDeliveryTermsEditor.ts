@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  adminOrderCaseKeys, adminOrderCasesApi, adminOrderKeys, casesAllowDelivery, hasAdminOrderCaseAccess,
+  adminOrderCaseKeys, adminOrderCasesApi, adminOrderKeys, cancellationReserved, casesAllowDelivery, hasAdminOrderCaseAccess,
   hasAgentId, hasTermsVersion, invalidateDeliveryReads, knownOpenAdminCase, orderQueryKeys, orderTermsApi,
   readDeliveryCases, readDeliveryOrder, type AdminOrderFilter, type AdminOrderDto,
   type DeliveryTermsRequest, type OrderCaseDetail, type TermsOrder,
@@ -37,6 +37,7 @@ export function useDeliveryTermsEditor({ order, context, available }: EditorProp
   const listKey = admin ? adminOrderKeys.list(scope.id, admin.filter) : scope.key(orderQueryKeys.sellerOrders());
   const sellerId = agentId ?? client.getQueryData<{ orderId: number; product: { sellerId: number } }[]>(listKey)?.find(row => row.orderId === orderId)?.product.sellerId;
   const reviewBlocked = () => {
+    if (cancellationReserved(client, scope, orderId)) return true;
     const seller = client.getQueryData<{ blocked: boolean; agentId: number }>(scope.key(orderQueryKeys.reviewAttempt(orderId)));
     return hasAgentId(sellerId) && (!!client.getQueryData<{ blocked: boolean }>(scope.key(orderQueryKeys.adminReviewAttempt(sellerId, orderId)))?.blocked ||
       !!(seller?.blocked && seller.agentId === sellerId));

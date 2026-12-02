@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
-import { getOrderStatusMeta, hasTermsVersion, orderApi, orderQueryKeys, useCancelOrder } from "@/entities/order";
+import { orderCaseEvidence, getOrderStatusMeta, hasTermsVersion, orderApi, orderQueryKeys, useCancelOrder } from "@/entities/order";
 import type { ListOrdersDto, OrderCancel, OrderStatus } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
@@ -57,12 +57,16 @@ export const useOrderCancelAction = ({
   const actionHash = hashKey(actionKey);
   const reviewKey = scope.key(orderQueryKeys.reviewAttempt(order.orderId));
   const adminReviewKey = scope.key(orderQueryKeys.adminReviewAttempt(order.product.sellerId, order.orderId));
-  const hashes = [actionHash, hashKey(reviewKey), hashKey(adminReviewKey)];
+  const hashes = [actionHash, hashKey(reviewKey), hashKey(adminReviewKey), hashKey(scope.key(orderQueryKeys.caseEvidence(order.orderId)))];
   const subscribe = (notify: () => void) => queryClient.getQueryCache().subscribe(event => {
     if (hashes.includes(event.query.queryHash)) notify();
   });
   const getState = () => queryClient.getQueryData<CancelActionState>(actionKey) ?? initialState;
-  const reviewBlocked = () => !!queryClient.getQueryData<{ blocked: boolean }>(reviewKey)?.blocked ||
+  const caseBlocked = () => {
+    const known = orderCaseEvidence(queryClient, scope, order.orderId);
+    return !!known && (known.open.length > 0 || known.cancelled || known.incomplete);
+  };
+  const reviewBlocked = () => caseBlocked() || !!queryClient.getQueryData<{ blocked: boolean }>(reviewKey)?.blocked ||
     !!queryClient.getQueryData<{ blocked: boolean }>(adminReviewKey)?.blocked;
   const state = useSyncExternalStore(subscribe, getState, getState);
   const blocked = useSyncExternalStore(subscribe, reviewBlocked, reviewBlocked);

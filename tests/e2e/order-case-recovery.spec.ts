@@ -39,8 +39,9 @@ const readOrderLists = (page: Page, first: "customer" | "seller") => page.evalua
 }, first);
 
 for (const role of ["purchase", "sales"] as const) for (const late of [false, true]) test(`${role}: reconciliation belongs to order 1, late=${late}; order 2 completes B1 and order 1 remains blocked`, async ({ page, baseURL }) => {
+  if (role === "purchase") await page.setViewportSize({ width: 393, height: 900 });
   const account = await setupMobileAccount(page, baseURL);
-  const orders = [orderFixture(1, "AWAITING_PAYMENT", 1), orderFixture(2, "AWAITING_PAYMENT", 2)].map(order => ({ ...order, paymentProofImageId: null }));
+  const orders = [orderFixture(1, "AWAITING_PAYMENT", 1), orderFixture(2, "AWAITING_PAYMENT", 2)].map(order => ({ ...order, canCancel: false, hasConfirmedPayment: true, paymentProofImageId: null }));
   if (role === "sales") orders.forEach(order => { order.product.sellerId = 1; });
   account[role === "purchase" ? "customerOrders" : "sellerOrders"] = orders;
   const cases: OrderCaseDetail[] = []; const posts: URL[] = [];
@@ -57,7 +58,7 @@ for (const role of ["purchase", "sales"] as const) for (const late of [false, tr
     expect(route.request().method()).toBe("POST"); expect(route.request().headers().authorization).toMatch(/^Bearer /);
     expect(route.request().postData()).toBeNull(); const url = new URL(route.request().url()); posts.push(url);
     cases.push({ orderCase: { id: 20, orderId: 2, kind: "CANCELLATION_REQUEST", state: "OPEN", openingComment: url.searchParams.get("comment"), openedBy: 1 }, buyerId: role === "sales" ? 10 : 1, sellerId: role === "sales" ? 1 : 10, orderStatus: "AWAITING_PAYMENT" });
-    return fulfillJson(route, null);
+    return fulfillJson(route, role === "purchase" ? 20 : null);
   });
   await page.goto(`/dashboard/${role}`);
   await expect(page.getByRole("button", { name: "Подробнее о заказе №2", exact: true }).first()).toBeVisible();
@@ -82,12 +83,23 @@ for (const role of ["purchase", "sales"] as const) for (const late of [false, tr
   }
   if (delayed) expect(delayed.completed).toBe(true);
   const form = page.getByTestId("order-case-create");
-  await expect(form.getByRole("button", { name: "Запросить отмену", exact: true })).toBeEnabled();
   await expect(page.getByTestId("order-cases")).not.toContainText("Статусы заказа и обращений расходятся");
-  await form.getByRole("button", { name: "Запросить отмену", exact: true }).click();
-  await form.getByLabel("Комментарий обращения").fill("Отмена только заказа 2");
-  await form.getByRole("button", { name: "Отправить обращение", exact: true }).click();
-  await expect(form).toContainText("Обращение создано. Заказ и история обновлены.");
+  if (role === "purchase") {
+    await close(page);
+    const row = page.getByRole("article", { name: "Заказ №2", exact: true });
+    await row.getByRole("button", { name: "Запросить отмену", exact: true }).click();
+    const cancel = page.getByRole("dialog");
+    await cancel.getByLabel("Причина отмены").fill("Отмена только заказа 2");
+    await cancel.getByRole("button", { name: "Отправить запрос на отмену" }).click();
+    await expect(cancel).toBeHidden();
+    await expect(page.getByRole("alert").filter({ hasText: "Запрос отмены отправлен" })).toBeVisible();
+    await open(page, 2);
+  } else {
+    await form.getByRole("button", { name: "Запросить отмену", exact: true }).click();
+    await form.getByLabel("Комментарий обращения").fill("Отмена только заказа 2");
+    await form.getByRole("button", { name: "Отправить обращение", exact: true }).click();
+    await expect(form).toContainText("Обращение создано. Заказ и история обновлены.");
+  }
   expect(posts).toHaveLength(1); expect(posts[0].pathname).toBe("/order/2/cancellation-request"); expect(posts[0].searchParams.get("comment")).toBe("Отмена только заказа 2");
   await close(page); await open(page, 1);
   await expect(page.getByTestId("order-cases")).toContainText("Статусы заказа и обращений расходятся");
@@ -97,7 +109,7 @@ for (const role of ["purchase", "sales"] as const) for (const late of [false, tr
 });
 
 test("late reconciliation from account A cannot block the same orderId after login B", async ({ page, baseURL }) => {
-  const account = await setupMobileAccount(page, baseURL); account.customerOrders = [{ ...orderFixture(1, "AWAITING_PAYMENT", 1), paymentProofImageId: null } as ReturnType<typeof orderFixture>];
+  const account = await setupMobileAccount(page, baseURL); account.customerOrders = [{ ...orderFixture(1, "AWAITING_PAYMENT", 1), paymentProofImageId: 55 } as ReturnType<typeof orderFixture>];
   let owner = 1;
   const delayed = await holdReconciliation(page, "/order/customer", () => account.customerOrders, () => owner === 1);
   await page.route("**/order/1/cases", route => {
@@ -113,9 +125,9 @@ test("late reconciliation from account A cannot block the same orderId after log
     await expect(page).toHaveURL(/\/auth\/login/);
     await page.getByLabel(/^Email/).fill("b@example.test"); await page.getByLabel(/^Пароль/).fill("password"); await page.getByRole("button", { name: "Войти", exact: true }).click();
     await expect(page).not.toHaveURL(/\/auth\/login/); await page.locator('a[href="/dashboard/purchase"]').first().click(); await open(page, 1);
-    await expect(page.getByTestId("order-case-create").getByRole("button", { name: "Запросить отмену", exact: true })).toBeEnabled();
+    await expect(page.getByTestId("order-case-create").getByRole("button", { name: "Открыть спор", exact: true })).toBeEnabled();
   } finally { await delayed.release(); }
   await expect.poll(() => delayed.completed).toBe(true);
   await expect(page.getByTestId("order-cases")).not.toContainText("Статусы заказа и обращений расходятся");
-  await expect(page.getByTestId("order-case-create").getByRole("button", { name: "Запросить отмену", exact: true })).toBeEnabled();
+  await expect(page.getByTestId("order-case-create").getByRole("button", { name: "Открыть спор", exact: true })).toBeEnabled();
 });

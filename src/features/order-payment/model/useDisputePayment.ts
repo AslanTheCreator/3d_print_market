@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  getDisputePaymentCase, hasDisputePaymentProof, orderApi, orderCasesApi, orderQueryKeys,
+  getDisputePaymentCase, hasDisputePaymentProof, orderApi, readParticipantCases, orderQueryKeys,
   type ListOrdersDto, type OrderCaseDetail, type OrderUserRole,
 } from "@/entities/order";
 import { imageApi } from "@/entities/image";
@@ -59,7 +59,7 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
     if (!current()) throw new Error("Сессия завершена");
     const [orders, freshCases] = await Promise.all([
       client.fetchQuery({ queryKey: listKey, staleTime: 0, retry: false, networkMode: "always", queryFn: ({ signal }) => orderApi.getCustomerOrders(signal) }),
-      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, networkMode: "always", queryFn: ({ signal }) => orderCasesApi.list(orderId, signal) }),
+      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, networkMode: "always", queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, signal) }),
     ]);
     if (!current()) throw new Error("Сессия завершена");
     const freshOrder = Array.isArray(orders) ? orders.find(item => item.orderId === orderId) : undefined;

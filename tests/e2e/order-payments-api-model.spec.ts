@@ -191,12 +191,12 @@ test("действия учитывают неизвестную доставк�
   const unknown = orderCalculation({ deliveryAmount: null, totalAmount: null, remainingAmount: null });
   expect(actions("AWAITING_PREPAYMENT", unknown)).toEqual(["submit"]);
   expect(actions("AWAITING_PREPAYMENT_APPROVAL", unknown, seller)).toEqual(["approve", "return"]);
-  for (const calculation of [unknown, orderCalculation({ remainingAmount: null }), orderCalculation({ remainingAmount: "0.00", confirmedPaidAmount: "4500.00" })]) {
+  for (const calculation of [unknown, orderCalculation({ confirmedPaidAmount: null, remainingAmount: null }), orderCalculation({ remainingAmount: "0.00", confirmedPaidAmount: "4500.00" })]) {
     expect(actions("AWAITING_PAYMENT", calculation)).toEqual([]);
     expect(actions("AWAITING_PAYMENT_APPROVAL", calculation, admin)).toEqual(["return"]);
   }
   expect(actions("AWAITING_PAYMENT", orderCalculation({ deliveryAmount: "0.00", totalAmount: "4000.00", remainingAmount: "3000.00" }))).toEqual(["submit"]);
-  for (const calculation of [null, orderCalculation({ known: false }), orderCalculation({ remainingAmount: "wrong" })]) {
+  for (const calculation of [null, orderCalculation({ known: false }), orderCalculation({ remainingAmount: null }), orderCalculation({ remainingAmount: "wrong" })]) {
     expect(actions("AWAITING_PREPAYMENT", calculation)).toEqual([]);
     expect(actions("AWAITING_PAYMENT_APPROVAL", calculation, admin)).toEqual([]);
   }

@@ -108,7 +108,7 @@ test("server balances are compared at the declared scale without rounding", () =
   const partial = read({ goodsAmount: null });
   expect(partial.amounts.totalAmount).toBe("4500.00");
   expect(partial.amounts.remainingAmount).toBe("3500.00");
-  expect(partial.paymentBlock).toBeNull();
+  expect(partial.paymentBlock).toContain("Несогласованные");
 });
 
 test("неопределённый POST требует новой однозначной цепочки именно этого чека", () => {
@@ -181,7 +181,7 @@ test("exact three-amount invariant preserves partial and inconsistent server dat
     ["USD", 3, "9007199254740993.003", "9007199254740993.001", "0.002", true],
     ["USD", 3, "9007199254740993.003", "9007199254740993.001", "0.001", false],
   ] as const) {
-    const calculation = orderCalculation({ currency, scale, totalAmount, confirmedPaidAmount, remainingAmount });
+    const calculation = orderCalculation({ currency, scale, goodsAmount: totalAmount, deliveryAmount: "0", totalAmount, confirmedPaidAmount, remainingAmount });
     const breakdown = getOrderPaymentBreakdown({ calculation, termsVersion: 0 });
     expect(breakdown.prepaymentBlock === null).toBe(valid);
     expect(breakdown.amounts.remainingAmount).toBe(remainingAmount);

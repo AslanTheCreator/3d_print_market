@@ -67,6 +67,8 @@ export interface OrderCalculationDto {
 }
 
 export interface ListOrdersModel {
+  canCancel?: boolean | null;
+  hasConfirmedPayment?: boolean | null;
   deliveryCarrier?: DeliveryCarrier | null;
   deliveryAddress?: string | null;
   calculation?: OrderCalculationDto | null;

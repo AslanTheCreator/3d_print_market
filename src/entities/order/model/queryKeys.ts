@@ -9,6 +9,7 @@ export const orderQueryKeys = {
   adminReviewAttempt: (agentId: number, orderId: number) => ["adminPaymentReview", agentId, orderId] as const,
   reviewAttempt: (orderId: number) => ["sellerPaymentReview", orderId] as const,
   cancelAttempt: (orderId: number) => ["orderCancel", orderId] as const,
+  caseEvidence: (orderId: number) => ["orderCaseEvidence", orderId] as const,
   sellerConfirmation: (kind: "order") => ["sellerConfirmation", kind] as const,
   customerOrders: () => [...orderQueryKeys.all, "customer"] as const,
 };

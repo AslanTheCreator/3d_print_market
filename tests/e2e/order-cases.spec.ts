@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail, OrderStatus } from "@/entities/order";
-import { fulfillJson, orderFixture, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
+import { fulfillJson, buyerOrderFixture, orderFixture, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
 import { orderCaseDetailFixture } from "./helpers/backendContracts";
 
 const detail = (orderId = 1, orderStatus: OrderStatus = "AWAITING_PAYMENT", comment = "Прошу отменить заказ"): OrderCaseDetail => orderCaseDetailFixture({
@@ -143,7 +143,7 @@ test("appeal evidence remains case images when the order has no registered proof
 });
 
 for (const failure of [false, true]) test(`fresh case status refreshes the existing list and guards stale actions through close, list failure=${failure}`, async ({ page, baseURL }) => {
-  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let listReads = 0;
   page.on("request", request => { if (request.method() === "GET" && new URL(request.url()).pathname === "/order/customer") listReads++; });
   let release!: () => void;
@@ -170,7 +170,7 @@ for (const failure of [false, true]) test(`fresh case status refreshes the exist
 });
 
 test("a foreign order in cases is rejected without rendering its comments or image IDs", async ({ page, baseURL }) => {
-  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   await page.route("**/order/1/cases", route => fulfillJson(route, [{ ...detail(2, "BOOKED", "Чужое обращение"), caseImages: [888] }]));
   await page.goto("/dashboard/purchase"); await open(page);
   await expect(page.getByTestId("order-cases").getByText("Некорректный ответ истории обращений заказа", { exact: true })).toBeVisible();
@@ -179,7 +179,7 @@ test("a foreign order in cases is rejected without rendering its comments or ima
 });
 
 test("a successful but inconsistent list read keeps actions locked without an automatic GET loop and recovers on reopen", async ({ page, baseURL }) => {
-  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let caseStatus: OrderStatus = "DISPUTED", listReads = 0, omitStatus = false;
   page.on("request", request => { if (request.method() === "GET" && new URL(request.url()).pathname === "/order/customer") listReads++; });
   await page.route("**/order/1/cases", route => fulfillJson(route, [{ ...detail(1, caseStatus), orderStatus: omitStatus ? undefined : caseStatus }]));
@@ -198,12 +198,13 @@ test("a successful but inconsistent list read keeps actions locked without an au
   omitStatus = false; caseStatus = "BOOKED"; await open(page);
   await expect(page.getByTestId("order-cases").getByText("Обращение открыто", { exact: true })).toBeVisible();
   await close(page);
-  await expect(page.getByRole("button", { name: "Отменить", exact: true }).first()).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Запрос отмены открыт", exact: true }).first()).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Отменить", exact: true })).toHaveCount(0);
   expect(listReads).toBe(2);
 });
 
 test("logout/login while cases are pending cannot disclose the previous account history", async ({ page, baseURL }) => {
-  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  const state = await setupMobileAccount(page, baseURL); state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let owner = 1, started = false, completed = false, release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/order/1/cases", async route => {

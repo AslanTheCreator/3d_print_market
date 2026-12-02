@@ -140,6 +140,10 @@ test("fresh preflight rejects stale cache, foreign buyer and replaced dispute; r
     ctx.state.orders = [order()]; ctx.state.cases = [{ ...detail(), buyerId: 999 }]; await hook.submit(); expect(ctx.state.posts).toBe(0);
     ctx.state.cases = [{ ...detail(), orderCase: { ...detail().orderCase, id: 9 } }]; await hook.submit(); expect(ctx.state.uploads).toBe(0);
     ctx.state.cases = [detail()];
+    await hook.submit();
+    expect(ctx.state.uploads).toBe(0);
+    expect(ctx.state.posts).toBe(0);
+    ctx.state.cases.push({ ...detail(), orderCase: { ...detail().orderCase, id: 9, state: "RESOLVED" } });
     imageApi.saveOrderImage = async () => { ctx.state.uploads++; ctx.state.orders = [order("FAILED")]; ctx.state.cases = [{ ...detail(), orderStatus: "FAILED", orderCase: { ...detail().orderCase, state: "RESOLVED" } }]; return [101]; };
     await hook.submit(); expect(ctx.state.posts).toBe(0); expect(ctx.capture().state.imageId).toBe(101);
   } finally { ctx.restore(); }

@@ -8,7 +8,7 @@ export const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk
 export const image = { id: 77, originalUrl: `data:image/png;base64,${png}`, mediumUrl: `data:image/png;base64,${png}`, thumbnailUrl: `data:image/png;base64,${png}`, contentType: "image/png", width: 1, height: 1 };
 export const categories = [{ id: 1, name: "Фигурки", childs: [{ id: 2, name: "Аниме", childs: [] }, { id: 3, name: "Игры", childs: [] }] }];
 
-export const orderFixture = (orderId: number, actualStatus: string, day: number, terms: { calculation?: OrderCalculationDto | null; termsVersion?: number } = { calculation: orderCalculation(), termsVersion: 0 }) => ({
+export const orderFixture = (orderId: number, actualStatus: string, day: number, terms: { calculation?: OrderCalculationDto | null; termsVersion?: number; canCancel?: boolean; hasConfirmedPayment?: boolean } = { calculation: orderCalculation(), termsVersion: 0 }) => ({
   ...terms,
   orderId, actualStatus, totalPrice: 2500, prepaymentAmount: 0, createdAt: `2026-07-${String(day).padStart(2, "0")}T10:00:00.000Z`,
   userInfo: { id: 10, imageId: 0, login: "seller", phoneNumber: "+79990000000", mail: "seller@example.com" },
@@ -17,6 +17,20 @@ export const orderFixture = (orderId: number, actualStatus: string, day: number,
   transfer: { transferId: 51, addressId: 61, imageId: 0, address: "Тестовый адрес", price: 400, currency: "RUB" },
   images: [] as number[], deliveryUrl: "", histories: [{ status: "BOOKED", comment: null, changedAt: "2026-07-01T10:00:00Z" }],
 });
+
+export function buyerOrderFixture(id: number, status: string, day: number) {
+  if (status !== "BOOKED") return orderFixture(id, status, day);
+  return orderFixture(id, status, day, {
+    canCancel: true, hasConfirmedPayment: false, termsVersion: 0,
+    calculation: orderCalculation({ confirmedPaidAmount: "0.00", remainingAmount: "4500.00" }),
+  });
+}
+
+export function recordCancellation(order: ReturnType<typeof orderFixture>) {
+  order.actualStatus = "CANCELLED";
+  order.canCancel = false;
+  order.histories.push({ status: "CANCELLED", comment: null, changedAt: "2026-07-20T10:00:00Z" });
+}
 
 export const fulfillJson = async (route: Route, body: unknown, status = 200) => route.fulfill({
   status: route.request().method() === "OPTIONS" ? 204 : status,

@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, recordCancellation, buyerOrderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 
 const expectRecovery = async (dialog: Locator) => {
   await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
@@ -14,7 +14,7 @@ const expectRecovery = async (dialog: Locator) => {
 for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellation + GET BOOKED survives ${role === "purchase" ? "filter remount" : "another cancellation button"}`, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
-  const orders = [orderFixture(1, "BOOKED", 1)];
+  const orders = [buyerOrderFixture(1, "BOOKED", 1)];
   state[role === "purchase" ? "customerOrders" : "sellerOrders"] = orders;
   let writes = 0;
   await page.route("**/order/1/CANCELLED", route => {
@@ -48,7 +48,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellat
   await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();
   await expectRecovery(dialog);
   expect(writes).toBe(1);
-  orders[0].actualStatus = "CANCELLED";
+  recordCancellation(orders[0]);
   await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(writes).toBe(1);
@@ -57,7 +57,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellat
 test("pending cancellation survives form unmount, blocks the replacement, and settles after the lost response", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let writes = 0;
@@ -89,15 +89,15 @@ test("pending cancellation survives form unmount, blocks the replacement, and se
 test("another order has an independent cancellation; returning to the first retains recovery", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 393, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "BOOKED", 1), orderFixture(2, "BOOKED", 2)];
+  state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1), buyerOrderFixture(2, "BOOKED", 2)];
   const writes: number[] = [];
   await page.route("**/order/*/CANCELLED", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
     const id = Number(new URL(route.request().url()).pathname.split("/")[2]);
     writes.push(id);
     if (id === 1) return route.abort("connectionfailed");
-    state.customerOrders[1].actualStatus = "CANCELLED";
-    return fulfillJson(route, 1);
+    recordCancellation(state.customerOrders[1]);
+    return fulfillJson(route, 2);
   });
   await page.goto("/dashboard/purchase");
   const open = (id: number) => page.getByRole("article", { name: `Заказ №${id}`, exact: true }).getByRole("button", { name: "Отменить", exact: true }).click();
@@ -122,7 +122,7 @@ test("another order has an independent cancellation; returning to the first reta
 
 for (const response of ["lost", "late success", "late loss"] as const) test(`logout/login isolates cancellation and private input after ${response}`, async ({ page, baseURL }) => {
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let writes = 0, owner = 1, completed = false;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -176,7 +176,7 @@ for (const response of ["lost", "late success", "late loss"] as const) test(`log
 test("accepted cancellation still blocks a stale BOOKED form after filter remount", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "BOOKED", 1)];
+  state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let writes = 0;
   await page.route("**/order/1/CANCELLED", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
@@ -188,11 +188,13 @@ test("accepted cancellation still blocks a stale BOOKED form after filter remoun
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Причина отмены").fill("Принятая отмена");
   await dialog.getByRole("button", { name: "Отменить заказ", exact: true }).click();
+  await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await desktop.getByRole("button", { name: /Завершены/ }).click();
   await desktop.getByRole("button", { name: /^Все/ }).click();
   await desktop.getByRole("button", { name: "Отменить", exact: true }).click();
-  await expect(dialog.getByText("Заказ успешно отменён.", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
   await dialog.getByLabel("Причина отмены").fill("Случайный повтор");
   const submit = dialog.getByRole("button", { name: "Отменить заказ", exact: true });
   await expect(submit).toBeDisabled();
@@ -203,7 +205,7 @@ test("accepted cancellation still blocks a stale BOOKED form after filter remoun
 test("confirmed refusal preserves input across another seller button and allows explicit retry after GET BOOKED", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
-  state.sellerOrders = [orderFixture(1, "BOOKED", 1)];
+  state.sellerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   let writes = 0;
   await page.route("**/order/1/CANCELLED", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);

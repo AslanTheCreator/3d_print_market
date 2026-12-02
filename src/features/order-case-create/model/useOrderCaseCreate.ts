@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { imageApi } from "@/entities/image";
 import { useProfileUser } from "@/entities/user";
 import {
-  getAvailableOrderCaseKinds, orderApi, orderCasesApi, orderQueryKeys, useCreateOrderCase,
+  cancellationReserved, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, orderApi, readParticipantCases, orderQueryKeys, useCreateOrderCase,
   type ListOrdersDto, type OrderCaseKind, type OrderUserRole,
 } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -43,13 +43,13 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
   const casesKey = scope.key(orderQueryKeys.cases(orderId));
   const access = { userId, role, inOwnList: true };
   const current = () => scope.isCurrent() && latest.current.userId === userId;
-  const read = async () => {
+  const read = async (beforeCreate = false) => {
     // Прежний GET и staleTime не подтверждают возможность записи или её результат.
     await Promise.all([client.cancelQueries({ queryKey: listKey, exact: true }), client.cancelQueries({ queryKey: casesKey, exact: true })]);
     if (!current()) throw new Error("Сессия завершена");
     const [orders, cases] = await Promise.all([
       client.fetchQuery({ queryKey: listKey, staleTime: 0, retry: false, queryFn: ({ signal }) => role === "customer" ? orderApi.getCustomerOrders(signal) : orderApi.getSellerOrders(signal) }),
-      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, queryFn: ({ signal }) => orderCasesApi.list(orderId, signal) }),
+      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, signal, beforeCreate) }),
     ]);
     if (!current()) throw new Error("Сессия завершена");
     const order = Array.isArray(orders) ? orders.find((item: ListOrdersDto) => item.orderId === orderId) : undefined;
@@ -59,6 +59,14 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
       throw new Error("Участники заказа и обращений расходятся.");
     }
     if (cases.some(detail => detail.orderStatus != null && detail.orderStatus !== order.actualStatus)) throw new Error("Статусы заказа и обращений расходятся. Повторите чтение.");
+    const evidence = orderCaseEvidence(client, scope, orderId);
+    // Даже неполная запись OPEN объясняет запрет создания. Для разрешения нужна полная сверка.
+    if (evidence?.incomplete && !cases.some(detail => detail.orderCase?.state === "OPEN")) {
+      throw new Error("История обращений неполна. Повторите сверку.");
+    }
+    if (evidence?.cancelled && !cancellationHistoryAgrees(order, cases)) {
+      throw new Error("Решение обращения и история заказа требуют сверки.");
+    }
     return { order, cases };
   };
   const check = async () => {
@@ -84,12 +92,13 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     }
   };
   const submit = async (comment: string) => {
+    if (cancellationReserved(client, scope, orderId, false)) return;
     const draft = get();
     if (!current() || !mounted.current || !latest.current.available || !latest.current.profileReady || draft.busy || draft.outcome !== "draft" || !draft.kind || !comment.trim()) return;
     update({ busy: true, comment: comment.trim(), message: "" });
     let posting = false;
     try {
-      let snapshot = await read();
+      let snapshot = await read(true);
       if (!current() || !mounted.current || !latest.current.profileReady) return;
       if (!getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
         update({ message: "Действие больше недоступно. Заказ и история обновлены; проверьте статус и открытые обращения." });
@@ -103,7 +112,7 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
         update({ files: get().files.map((file, i) => i === index ? { ...file, imageIds } : file) });
         if (!mounted.current) return;
       }
-      if (evidence.length) snapshot = await read();
+      if (evidence.length) snapshot = await read(true);
       if (!current() || !mounted.current || !latest.current.profileReady) return;
       if (!getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
         update({ message: "После загрузки файлов состояние заказа изменилось. Создание обращения недоступно; файлы сохранены в заказе." });

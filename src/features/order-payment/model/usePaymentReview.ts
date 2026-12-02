@@ -4,7 +4,7 @@ import { isAxiosError } from "axios";
 import {
   readAdminOrderPage, adminOrderKeys, adminOrderCaseKeys, adminOrderCasesApi, hasAdminOrderCaseAccess,
   hasCurrentDeliveryVersion, hasAgentId, knownOpenAdminCase, type AdminOrderDto, type AdminOrderFilter,
-  casesAllowDelivery, getOrderPaymentActions, rememberReviewedCalculation, hasTermsVersion, invalidateDeliveryReads, orderPaymentApi,
+  cancellationReserved, casesAllowDelivery, getOrderPaymentActions, rememberReviewedCalculation, hasTermsVersion, invalidateDeliveryReads, orderPaymentApi,
   orderQueryKeys, orderTermsApi, readDeliveryCases, readDeliveryOrder, usePaymentTermsCheck,
   type ListOrdersDto, type ListOrdersModel, type OrderCaseDetail,
 } from "@/entities/order";
@@ -63,11 +63,11 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
     const delivery = [scope.key(["deliveryAttempt", "admin", agentId, id]), ...(actor === agentId ? [scope.key(["deliveryAttempt", "seller", id])] : [])];
     const buyerKeys = isAdmin && actor === buyerId ? ["prepayment", "full"].map(stage => scope.key(["customerPaymentAttempt", id, actor, stage])) : [];
     return paymentAttemptStore<ReviewAttempt>(client, scope, id, agentId, isAdmin ? adminReview : sellerReview,
-      [cancel, adminCancel, otherReview, ...delivery, ...buyerKeys], attempt => !!attempt?.blocked, () => {
-        const state = (!isAdmin || actor === agentId || actor === buyerId) && client.getQueryData<{ busy: boolean; accepted: boolean; recovery: string }>(cancel);
+      [cancel, adminCancel, otherReview, scope.key(orderQueryKeys.cases(id)), scope.key(orderQueryKeys.caseEvidence(id)), ...delivery, ...buyerKeys], attempt => !!attempt?.blocked, () => {
+        const cancelBlocked = (!isAdmin || actor === agentId || actor === buyerId) && cancellationReserved(client, scope, id);
         const cancellation = client.getQueryData<{ busy: boolean; accepted: boolean; unknown: boolean }>(adminCancel);
         const other = client.getQueryData<ReviewAttempt>(otherReview);
-        return buyerKeys.some(key => protectedAttempt(client.getQueryData<Attempt>(key))) || !!(other?.blocked && other.agentId === agentId) || !!(state && (state.busy || state.accepted || state.recovery !== "none")) ||
+        return buyerKeys.some(key => protectedAttempt(client.getQueryData<Attempt>(key))) || !!(other?.blocked && other.agentId === agentId) || cancelBlocked ||
           !!(cancellation && (cancellation.busy || cancellation.accepted || cancellation.unknown)) || delivery.some(key => {
             const attempt = client.getQueryData<{ busy: boolean; phase: string }>(key);
             return !!attempt && (attempt.busy || attempt.phase !== "idle");

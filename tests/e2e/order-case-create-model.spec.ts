@@ -30,7 +30,7 @@ test("B1/B2: exhaustive status/role/proof/prepayment matrix, first case and unkn
     // Passing undefined explicitly must preserve an absent legacy field.
     subject.paymentProofImageId = proof;
     const expected: OrderCaseKind[] = [];
-    if (proof === null && (status === "AWAITING_PREPAYMENT" || (status === "AWAITING_PAYMENT" && (prepayment === null || prepayment === 0)))) expected.push("CANCELLATION_REQUEST");
+    if (role === "seller" && proof === null && (status === "AWAITING_PREPAYMENT" || (status === "AWAITING_PAYMENT" && (prepayment === null || prepayment === 0)))) expected.push("CANCELLATION_REQUEST");
     if (proof === 77 && ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "ASSEMBLING", "ON_THE_WAY"].includes(status)) expected.push("DISPUTE");
     if (role === "customer" && status === "CANCELLED") expected.push("PAYMENT_APPEAL");
     expect(getAvailableOrderCaseKinds(subject, [], { ...access, role, userId: role === "seller" ? 10 : 1 })).toEqual(expected);
@@ -112,17 +112,17 @@ test("real workflow retains partial uploads across remount and does not repeat s
 test("shared busy/unknown guard blocks duplicate submits after remount; GET without new case never proves rejection", async () => {
   const { client, scope } = setup(); const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
   let posts = 0; let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-  orderApi.getCustomerOrders = async () => [order()]; orderCasesApi.list = async () => [];
+  orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => [];
   orderCasesApi.create = async () => { posts++; await gate; throw new ApiError("Lost", "NETWORK_ERROR"); };
   try {
-    const first = capture(client, scope); first.select("CANCELLATION_REQUEST");
+    const first = capture(client, scope); first.select("DISPUTE");
     const pending = first.submit("Причина & ? = +"); await expect.poll(() => posts).toBe(1);
     await capture(client, scope).submit("Duplicate"); expect(posts).toBe(1);
     release(); await pending;
     const restored = capture(client, scope); expect(restored.state.outcome).toBe("unknown");
     await restored.checkResult(); await restored.submit("Duplicate"); expect(posts).toBe(1);
     expect(capture(client, scope, 43).state.comment).toBe("");
-    orderCasesApi.list = async () => [detail("CANCELLATION_REQUEST")]; await restored.checkResult();
+    orderCasesApi.list = async () => [detail("DISPUTE")]; await restored.checkResult();
     expect(capture(client, scope).state.outcome).toBe("accepted");
   } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
 });
@@ -133,13 +133,13 @@ test("stale successful cache and foreign ownership cannot authorize POST; a late
   let posts = 0; let fresh = order("BOOKED"); let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
   orderApi.getCustomerOrders = async () => [fresh]; orderCasesApi.list = async () => [];
   orderCasesApi.create = async () => { posts++; await gate; };
-  client.setQueryData(scope.key(orderQueryKeys.customerOrders()), [order()]);
+  client.setQueryData(scope.key(orderQueryKeys.customerOrders()), [order("AWAITING_PAYMENT", 77)]);
   useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });
   const unbind = bindPrivateDataLifecycle(client, scope, () => {}, () => {});
   try {
-    const hook = capture(client, scope); hook.select("CANCELLATION_REQUEST"); await hook.submit("Reason"); expect(posts).toBe(0);
-    fresh = { ...order(), product: { sellerId: 1 } } as ListOrdersDto; await hook.submit("Reason"); expect(posts).toBe(0);
-    fresh = order(); const pending = hook.submit("Reason"); await expect.poll(() => posts).toBe(1);
+    const hook = capture(client, scope); hook.select("DISPUTE"); await hook.submit("Reason"); expect(posts).toBe(0);
+    fresh = { ...order("AWAITING_PAYMENT", 77), product: { sellerId: 1 } } as ListOrdersDto; await hook.submit("Reason"); expect(posts).toBe(0);
+    fresh = order("AWAITING_PAYMENT", 77); const pending = hook.submit("Reason"); await expect.poll(() => posts).toBe(1);
     useAuthStore.setState({ sessionRevision: initial.sessionRevision + 1 }); expect(scope.signal.aborted).toBe(false);
     useAuthStore.setState({ accountRevision: 2 }); release(); await pending;
     expect(client.getQueryCache().getAll().filter(query => query.queryKey[0] === "private")).toEqual([]);
@@ -148,11 +148,11 @@ test("stale successful cache and foreign ownership cannot authorize POST; a late
 
 test("missing baseline IDs never let an old matching case prove success after an unknown POST", async () => {
   const { client, scope } = setup(); const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
-  let cases: OrderCaseDetail[] = [{ orderCase: { kind: "CANCELLATION_REQUEST", state: "RESOLVED", openedBy: 1, openingComment: "Old reason" } }];
-  orderApi.getCustomerOrders = async () => [order()]; orderCasesApi.list = async () => cases;
+  let cases: OrderCaseDetail[] = [{ orderCase: { kind: "DISPUTE", state: "RESOLVED", openedBy: 1, openingComment: "Old reason" } }];
+  orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => cases;
   orderCasesApi.create = async () => { cases = [{ orderCase: { ...cases[0].orderCase, id: 8 } }]; throw new ApiError("Lost", "NETWORK_ERROR"); };
   try {
-    const hook = capture(client, scope); hook.select("CANCELLATION_REQUEST"); await hook.submit("Old reason");
+    const hook = capture(client, scope); hook.select("DISPUTE"); await hook.submit("Old reason");
     expect(capture(client, scope).state.outcome).toBe("unknown");
     await capture(client, scope).checkResult(); expect(capture(client, scope).state.outcome).toBe("unknown");
   } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
@@ -161,10 +161,10 @@ test("missing baseline IDs never let an old matching case prove success after an
 test("known rejection with failed GET blocks POST until explicit successful read, then permits explicit retry", async () => {
   const { client, scope } = setup(); const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
   let posts = 0, readFailure = false;
-  orderApi.getCustomerOrders = async () => [order()]; orderCasesApi.list = async () => { if (readFailure) throw new Error("GET unavailable"); return []; };
+  orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => { if (readFailure) throw new Error("GET unavailable"); return []; };
   orderCasesApi.create = async () => { posts++; readFailure = true; throw new ApiError("Invalid", "INVALID_REQUEST", 400); };
   try {
-    const hook = capture(client, scope); hook.select("CANCELLATION_REQUEST"); await hook.submit("Saved reason");
+    const hook = capture(client, scope); hook.select("DISPUTE"); await hook.submit("Saved reason");
     expect(capture(client, scope).state.outcome).toBe("rejected"); await hook.submit("Duplicate"); expect(posts).toBe(1);
     readFailure = false; await hook.checkResult(); expect(capture(client, scope).state.outcome).toBe("draft");
     await hook.submit("Saved reason"); expect(posts).toBe(2);
