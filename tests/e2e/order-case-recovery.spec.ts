@@ -58,7 +58,7 @@ for (const role of ["purchase", "sales"] as const) for (const late of [false, tr
     expect(route.request().method()).toBe("POST"); expect(route.request().headers().authorization).toMatch(/^Bearer /);
     expect(route.request().postData()).toBeNull(); const url = new URL(route.request().url()); posts.push(url);
     cases.push({ orderCase: { id: 20, orderId: 2, kind: "CANCELLATION_REQUEST", state: "OPEN", openingComment: url.searchParams.get("comment"), openedBy: 1 }, buyerId: role === "sales" ? 10 : 1, sellerId: role === "sales" ? 1 : 10, orderStatus: "AWAITING_PAYMENT" });
-    return fulfillJson(route, role === "purchase" ? 20 : null);
+    return fulfillJson(route, 20);
   });
   await page.goto(`/dashboard/${role}`);
   await expect(page.getByRole("button", { name: "Подробнее о заказе №2", exact: true }).first()).toBeVisible();

@@ -8,8 +8,9 @@ export function useCreateOrderCase() {
   const client = useQueryClient();
   const scope = usePrivateScope();
   return usePrivateMutation({
-    mutationFn: (request: CreateOrderCaseRequest) => orderCasesApi.create(request),
+    mutationFn: ({ signal, ...request }: CreateOrderCaseRequest & { signal?: AbortSignal }) => orderCasesApi.create(request, signal),
     retry: false,
+    networkMode: "always",
     onSuccess: (_, { orderId }) => {
       // Принятый POST не становится неудачным из-за refetch; чтением владеет сценарий.
       for (const key of [orderQueryKeys.customerOrders(), orderQueryKeys.sellerOrders(), orderQueryKeys.cases(orderId)]) {

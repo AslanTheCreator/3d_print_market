@@ -17,7 +17,8 @@ export function getOrderCaseFailure(error: unknown) {
   };
 }
 
-export function hasCreatedOrderCase(cases: readonly OrderCaseDetail[], baselineIds: readonly number[], kind: OrderCaseKind, comment: string, userId: number) {
+export function hasCreatedOrderCase(cases: readonly OrderCaseDetail[], baselineIds: readonly number[], kind: OrderCaseKind, comment: string, userId: number, orderId: number) {
+  if (!Number.isSafeInteger(orderId) || orderId <= 0) return false;
   return cases.some(({ orderCase }) => typeof orderCase?.id === "number" && Number.isSafeInteger(orderCase.id) && orderCase.id > 0 && !baselineIds.includes(orderCase.id) &&
-    orderCase.kind === kind && orderCase.openedBy === userId && orderCase.openingComment === comment.trim());
+    orderCase.orderId === orderId && orderCase.kind === kind && orderCase.openedBy === userId && orderCase.openingComment === comment.trim());
 }

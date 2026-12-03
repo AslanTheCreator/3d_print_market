@@ -1,3 +1,4 @@
+import { checkCaseRefresh } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail, OrderCaseKind } from "@/entities/order";
 import { fulfillJson, orderFixture, png, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
@@ -8,6 +9,140 @@ const form = (page: Page) => page.getByTestId("order-case-create");
 const submit = (page: Page) => form(page).getByRole("button", { name: "Отправить обращение", exact: true });
 const openDetails = async (page: Page) => page.getByRole("button", { name: "Подробнее о заказе №1", exact: true }).first().click();
 const files = ["one.png", "two.png"].map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
+
+for (const kind of ["DISPUTE", "PAYMENT_APPEAL"] as const) test(`F08-A: офлайн-submit ${kind} требует ручного подтверждения после reconnect`, async ({ page, context, baseURL }) => {
+  const state = await setup(page, baseURL, kind);
+  await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await form(page).getByLabel("Доказательства обращения").setInputFiles(files[0]);
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  await submit(page).click();
+  await expect(form(page)).toContainText("Обращение не отправлено");
+  expect(state.posts).toHaveLength(0);
+  const reads = state.reads;
+  await context.setOffline(false);
+  await expect.poll(() => state.reads).toBeGreaterThan(reads);
+  await page.waitForLoadState("networkidle");
+  expect(state.uploads).toHaveLength(0);
+  expect(state.posts).toHaveLength(0);
+  await page.getByRole("button", { name: "Закрыть детали заказа", exact: true }).click();
+  await openDetails(page);
+  await expect(form(page).getByLabel("Комментарий обращения")).toHaveValue(comment);
+  await submit(page).click();
+  await expect(form(page)).toContainText("Обращение создано. Заказ и история обновлены.");
+  expect(state.uploads).toHaveLength(1);
+  expect(state.posts).toHaveLength(1);
+});
+
+test("F08-A: поздний ответ предварительного GET после reconnect не запускает upload и POST", async ({ page, context, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE");
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await form(page).getByLabel("Доказательства обращения").setInputFiles(files[0]);
+  let release!: () => void, started!: () => void;
+  const received = new Promise<void>(resolve => { started = resolve; });
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/order/1/cases", async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    started();
+    await pending;
+    await fulfillJson(route, []);
+  });
+  try {
+    await submit(page).click();
+    await received;
+    await context.setOffline(true);
+    await expect(form(page)).toContainText("Обращение не отправлено");
+    await context.setOffline(false);
+  } finally { release(); }
+  await page.waitForLoadState("networkidle");
+  await expect(form(page).getByLabel("Комментарий обращения")).toHaveValue(comment);
+  expect(state.uploads).toHaveLength(0);
+  expect(state.posts).toHaveLength(0);
+});
+
+test("F08-A: ошибка третьего upload сохраняет два ID и требует ручного повтора", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE");
+  const selected = ["one", "two", "three", "four"].map(name => ({ ...files[0], name: name + ".png" }));
+  const received: string[] = [];
+  await page.route("**/images?tag=ORDER&entityId=1", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    expect(route.request().method()).toBe("POST");
+    received.push(/filename="([^"]+)"/.exec(route.request().postDataBuffer()!.toString())![1]);
+    return fulfillJson(route, received.length === 3 ? [103, 104] : [100 + received.length]);
+  });
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await form(page).getByLabel("Доказательства обращения").setInputFiles(selected);
+  await submit(page).click();
+  await expect(form(page)).toContainText("Не удалось прочитать заказ или загрузить файлы");
+  expect(received).toEqual(["one.png", "two.png", "three.png"]);
+  expect(state.posts).toHaveLength(0);
+  await page.getByRole("button", { name: "Закрыть детали заказа", exact: true }).click();
+  await openDetails(page);
+  await expect(form(page)).toContainText("two.png — загружен");
+  await expect(form(page)).toContainText("three.png — выбран");
+  await submit(page).click();
+  await expect(form(page)).toContainText("Обращение создано. Заказ и история обновлены.");
+  expect(received).toEqual(["one.png", "two.png", "three.png", "three.png", "four.png"]);
+  expect(state.posts.map(url => url.searchParams.getAll("imageIds"))).toEqual([["101", "102", "104", "105"]]);
+});
+
+test("F08-A: после потери сети при отправленном POST повторная сверка выполняет только GET", async ({ page, context, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE");
+  state.record = false;
+  let release!: () => void;
+  state.gate = new Promise(resolve => { release = resolve; });
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  try {
+    await submit(page).click();
+    await expect.poll(() => state.posts.length).toBe(1);
+    await context.setOffline(true);
+    await expect(form(page).getByRole("button", { name: "Проверить результат обращения" })).toBeEnabled();
+    await context.setOffline(false);
+  } finally { release(); }
+  await page.waitForLoadState("networkidle");
+  await form(page).getByRole("button", { name: "Проверить результат обращения" }).click();
+  await expect(form(page)).toContainText("Результат отправки не подтверждён");
+  await expect(submit(page)).toBeDisabled();
+  expect(state.posts).toHaveLength(1);
+});
+
+test("F08-A: только полная история заказа подтверждает квитанцию #90", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE");
+  let orderField = ',"orderId":null';
+  await page.route("**/order/orders/1/DISPUTED?*", route => {
+    if (route.request().method() === "POST") state.posts.push(new URL(route.request().url()));
+    return fulfillJson(route, 90);
+  });
+  await page.route("**/order/1/cases", route => {
+    if (route.request().method() !== "GET" || !state.posts.length) return fulfillJson(route, []);
+    const row = { id: 90, kind: "DISPUTE", state: "RESOLVED", openedBy: 1, openingComment: comment };
+    return route.fulfill({ contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" },
+      body: '[{"orderCase":' + JSON.stringify(row).slice(0, -1) + orderField + "}}]" });
+  });
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await submit(page).click();
+  const check = form(page).getByRole("button", { name: "Проверить результат обращения", exact: true });
+  const done = form(page).getByRole("button", { name: "Завершить", exact: true });
+  await expect(check).toBeEnabled();
+  await expect(page.getByTestId("order-case-card")).toContainText(comment);
+  for (const field of ["", ',"orderId":2', ',"orderId":1.0000000000000001']) {
+    await expect(done).toHaveCount(0);
+    orderField = field;
+    await check.click();
+    await expect(check).toBeEnabled();
+  }
+  await expect(done).toHaveCount(0);
+  orderField = ',"orderId":1';
+  await check.click();
+  await expect(done).toBeEnabled();
+  await expect(form(page)).toContainText("Обращение создано. Заказ и история обновлены.");
+  expect(state.posts).toHaveLength(1);
+});
 
 async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKind, role: "purchase" | "sales" = "purchase") {
   const account = await setupMobileAccount(page, baseURL);
@@ -33,7 +168,7 @@ async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKin
       if (requestKind !== "CANCELLATION_REQUEST") order.actualStatus = "DISPUTED";
     }
     if (state.failAfterPost) { state.readStatus = 500; account.ordersStatus = 500; }
-    return state.lost ? route.abort("connectionfailed") : fulfillJson(route, null);
+    return state.lost ? route.abort("connectionfailed") : fulfillJson(route, 100);
   };
   for (const path of ["/order/1/cancellation-request", "/order/orders/1/DISPUTED", "/order/1/payment-appeal"]) await page.route(`http://127.0.0.1:9${path}?*`, write);
   await page.route("**/images?tag=ORDER&entityId=1", route => {
@@ -230,4 +365,31 @@ test("unmount during upload saves the returned ID and stops before POST until ex
   expect(state.posts).toHaveLength(0); await submit(page).click();
   await expect(form(page).getByText("Обращение создано. Заказ и история обновлены.", { exact: true })).toBeVisible();
   expect(state.uploads).toHaveLength(1); expect(state.posts[0].searchParams.getAll("imageIds")).toEqual(["77"]);
+});
+
+for (const operation of ["DISPUTE", "PAYMENT_APPEAL", "upload"] as const) test(`F08-A ${operation}: один POST после refresh и reconnect`, async ({ page, baseURL }) => {
+  const kind = operation === "upload" ? "DISPUTE" : operation;
+  const state = await setup(page, baseURL, kind);
+  await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  if (operation === "upload") await form(page).getByLabel("Доказательства обращения").setInputFiles(files[0]);
+  const path = { DISPUTE: "**/order/orders/1/DISPUTED?*", PAYMENT_APPEAL: "**/order/1/payment-appeal?*", upload: "**/images?tag=ORDER&entityId=1" };
+  await checkCaseRefresh(page, baseURL!, path[operation], "POST", () => submit(page).click());
+  if (operation === "upload") expect(state.posts).toHaveLength(0);
+});
+
+for (const duplicate of [true, false]) test(`F08-A invalid upload (duplicate across files: ${duplicate}) prevents creation`, async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE");
+  let uploads = 0;
+  await page.route("**/images?tag=ORDER&entityId=1", route => {
+    if (route.request().method() === "POST") uploads++;
+    return fulfillJson(route, duplicate ? [101] : [101, 102]);
+  });
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await form(page).getByLabel("Доказательства обращения").setInputFiles(files);
+  await submit(page).click();
+  await expect(form(page).getByText(/Не удалось прочитать заказ или загрузить файлы/)).toBeVisible();
+  expect(uploads).toBe(duplicate ? 2 : 1);
+  expect(state.posts).toHaveLength(0);
 });

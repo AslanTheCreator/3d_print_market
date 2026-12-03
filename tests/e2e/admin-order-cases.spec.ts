@@ -1,6 +1,7 @@
+import { checkCaseRefresh } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import { adminCaseFixture, setupAdmin } from "./helpers/admin";
-import { expectNoOverflow } from "./helpers/mobileAccount";
+import { expectNoOverflow, fulfillJson } from "./helpers/mobileAccount";
 import type { OrderCaseKind, OrderCaseResolutionOutcome, OrderStatus } from "@/entities/order";
 
 const comment = "Решение администратора & ? = +";
@@ -21,6 +22,78 @@ async function close(page: Page, dirty = false) {
   if (dirty) page.once("dialog", dialog => dialog.accept());
   await drawer(page).getByRole("button", { name: "Закрыть обращение" }).click(); await expect(drawer(page)).toBeHidden();
 }
+
+for (const method of ["POST", "PUT"] as const) test(`F08-A ${method}: неполные детали при прямом submit требуют новой ручной отправки`, async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL);
+  await fill(page);
+  await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/review");
+  const detail = state.cases[0].orderCase!;
+  detail.version = 0;
+  detail.resolvedBy = null;
+  state.cases[0].paymentProofImageId = null;
+  const form = forms(page).getByRole("form", { name: method === "POST" ? "Решение обращения" : "Ссылка обсуждения" });
+  const button = method === "POST" ? accept(page) : forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" });
+  for (const field of ["orderId", "version"] as const) {
+    for (const value of [null, undefined]) {
+      const original = detail[field];
+      if (value === undefined) delete detail[field];
+      else detail[field] = value;
+      await form.evaluate(el => (el as HTMLFormElement).requestSubmit());
+      const retry = drawer(page).getByRole("button", { name: "Повторить", exact: true });
+      await expect(retry).toBeVisible();
+      await expect(button).toBeDisabled();
+      detail[field] = original;
+      await form.evaluate(el => (el as HTMLFormElement).requestSubmit());
+      await retry.click();
+      await expect(button).toBeEnabled();
+      expect(state.writes).toHaveLength(0);
+    }
+  }
+  for (const identity of ['"id":302', '"id":301.0000000000000001']) {
+    await page.route("**/admin/actions/order-cases/301", route => route.fulfill({
+      contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" },
+      body: JSON.stringify(state.cases[0]).replace('"id":301', identity),
+    }), { times: 1 });
+    await form.evaluate(el => (el as HTMLFormElement).requestSubmit());
+    await drawer(page).getByRole("button", { name: "Повторить", exact: true }).click();
+    await expect(button).toBeEnabled();
+    expect(state.writes).toHaveLength(0);
+  }
+  await button.click();
+  await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
+  expect(state.writes.map(write => write.method)).toEqual([method]);
+});
+
+test("F08-A: повреждённая позиция 40 сохраняет пагинацию и не оставляет строку #40 после обновления", async ({ page, baseURL }) => {
+  await setupAdmin(page, baseURL);
+  const warnings: string[] = [], offsets: string[] = [];
+  page.on("console", line => { if (/same key|duplicate key/i.test(line.text())) warnings.push(line.text()); });
+  let shorter = false;
+  await page.route("**/admin/actions/order-cases?*", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("limit")).toBe("50");
+    const offset = params.get("offset")!;
+    offsets.push(offset);
+    const ids = shorter || offset === "50" ? ["85"] : Array.from({ length: 50 }, (_, index) => index === 40 ? "10.0000000000000001" : String(50 - index));
+    return route.fulfill({ contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: "[" + ids.map(id => `{"caseId":${id},"orderId":17}`).join(",") + "]" });
+  });
+  await page.goto("/admin/order-cases");
+  const entries = page.getByRole("button", { name: /Открыть обращение #/ });
+  await expect(entries).toHaveCount(50);
+  await expect(entries.nth(40)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Открыть обращение #40", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Далее", exact: true }).click();
+  await expect(entries).toHaveCount(1);
+  expect(offsets).toContain("50");
+  await page.getByRole("button", { name: "Назад", exact: true }).click();
+  await expect(entries).toHaveCount(50);
+  shorter = true;
+  await page.getByRole("button", { name: "Обновить очередь", exact: true }).click();
+  await expect(entries).toHaveCount(1);
+  await expect(entries).toHaveAccessibleName("Открыть обращение #85");
+  expect(warnings).toEqual([]);
+});
 
 for (const scenario of [
   { kind: "CANCELLATION_REQUEST", previous: "AWAITING_PAYMENT", outcome: "CANCELLED", status: "CANCELLED" },
@@ -262,4 +335,12 @@ for (const width of [393, 1280]) test(`Drawer keyboard, dirty navigation, select
   const button = page.getByRole("button", { name: "Открыть обращение #301" }); await button.focus(); await page.keyboard.press("Enter");
   await expect(drawer(page)).toBeVisible(); await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
   await close(page, true); expect(state.writes).toHaveLength(0);
+});
+
+for (const command of ["resolve", "telegram-url"] as const) test(`F08-A ${command}: один запрос при refresh и reconnect`, async ({ page, baseURL }) => {
+  await setup(page, baseURL);
+  if (command === "resolve") await fill(page);
+  else await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/discuss");
+  const button = command === "resolve" ? accept(page) : forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" });
+  await checkCaseRefresh(page, baseURL!, `**/order-cases/301/${command}?*`, command === "resolve" ? "POST" : "PUT", () => button.click());
 });

@@ -1,3 +1,4 @@
+import { checkCaseRefresh } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail } from "@/entities/order";
 import { fulfillJson, orderFixture, setupMobileAccount, png, expectNoOverflow } from "./helpers/mobileAccount";
@@ -180,4 +181,11 @@ for (const mode of ["resolution during upload", "unmount during upload", "prefli
   } else await expect(payment(page).getByRole("status")).toContainText(mode === "preflight fails" ? "Не удалось прочитать" : /состояние спора изменилось|Состояние спора изменилось/);
   expect(state.posts).toHaveLength(mode === "resolution during POST" ? 1 : 0);
   expect(state.deletes).toBe(0); await expect(payment(page).getByLabel("Комментарий к подтверждению (необязательно)")).toHaveValue(comment);
+});
+
+test("F08-A заявка чека на ASSEMBLING не повторяется после refresh", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL);
+  await fill(page);
+  await checkCaseRefresh(page, baseURL!, "**/order/1/ASSEMBLING?*", "POST", () => submit(page).click());
+  expect(state.uploads).toBe(1);
 });

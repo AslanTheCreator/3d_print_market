@@ -26,7 +26,7 @@ export function AdminOrderCases() {
     </Tabs>
     <RequestFeedback pending={query.isFetching} error={query.error} retry={() => void query.refetch()} />
     {query.isSuccess && !query.isFetching && !query.data.length && <Alert severity="info">{page ? "На этой странице обращений нет. Вернитесь на предыдущую." : "Обращений в этой выборке нет."}</Alert>}
-    {query.data?.map((item, index) => <Paper key={item.caseId ?? index} variant="outlined" sx={{ p: 2 }}>
+    {query.data?.map((item, index) => <Paper key={item.caseId == null ? `invalid-${index}` : `case-${item.caseId}`} variant="outlined" sx={{ p: 2 }}>
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems={{ md: "center" }}>
         <Stack spacing={0.5} flex={1} minWidth={0}>
           <Typography fontWeight={700}>Обращение #{item.caseId ?? "не указан"} · Заказ #{item.orderId ?? "не указан"}</Typography>

@@ -12,6 +12,8 @@ import { parseRuntimeApiUrl } from "@/shared/config/env";
 import type { useAuthStore as AuthStore } from "@/entities/session/model/authStore";
 import type { tokenRefreshManager as Manager } from "@/shared/lib/token/tokenRefreshManager";
 import type { AuthSessionAdapter } from "@/shared/api/axios/authSessionAdapter";
+import * as caseResponse from "@/entities/order/api/orderCaseResponse";
+import { getSafeCaseTelegramUrl } from "@/entities/order/lib/getSafeCaseTelegramUrl";
 import { orderPath } from "@/entities/order/api/orderPath";
 import { orderTextResponse } from "@/entities/order/api/orderTextResponse";
 import { hasTermsVersion } from "@/entities/order/model/orderTerms";
@@ -299,4 +301,23 @@ test("old refresh settlement cannot release the new generation's pending refresh
   f.refreshes[1].resolve("fresh");
   expect(await b).toBe(true);
   expect(f.tokens).toEqual({ accessToken: "fresh", refreshToken: "refresh-B" });
+});
+
+for (const ending of ["refresh failure", "account change"] as const) test(`F08-A resolve terminates on ${ending} without replay`, async () => {
+  const f = fixture();
+  const { adminOrderCasesApi } = f.load<typeof import("@/entities/order/api/adminOrderCasesApi")>(
+    "src/entities/order/api/adminOrderCasesApi.ts", {
+      "@/shared/api": f, "./orderTextResponse": { orderTextResponse },
+      "./orderCaseResponse": caseResponse, "../lib/getSafeCaseTelegramUrl": { getSafeCaseTelegramUrl },
+    },
+  );
+  const result = Promise.allSettled([adminOrderCasesApi.resolve(85, { outcome: "BUYER", comment: "Решение" })]);
+  await expect.poll(() => f.refreshes.length).toBe(1);
+  if (ending === "account change") {
+    await f.store.getState().login("B", "fixture");
+    f.refreshes[0].resolve("old-A");
+  } else f.refreshes[0].reject(new Error("Refresh failed"));
+  expect((await result)[0].status).toBe("rejected");
+  expect(f.sent.map(request => request.url?.split("?")[0])).toEqual(["/admin/actions/order-cases/85/resolve"]);
+  expect(f.tokens.accessToken).toBe(ending === "account change" ? "access-B" : undefined);
 });

@@ -47,7 +47,7 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
   const target = available && profile.isSuccess ? getDisputePaymentCase(order, cases, access) : null;
   const mutation = usePrivateMutation({
     mutationFn: ({ orderId: targetOrderId, imageId, comment }: { orderId: number; imageId: number; comment: string }) =>
-      orderApi.confirmPaymentByCustomer(targetOrderId, imageId, comment),
+      orderApi.confirmPaymentByCustomer(targetOrderId, imageId, comment, false),
     retry: false,
     // Offline не должен откладывать запись до возврата сети после закрытия формы.
     networkMode: "always",
@@ -114,7 +114,7 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
       }
       if (!canContinue()) return;
       if (!get().imageId && draft.file) {
-        const [imageId] = await imageApi.saveOrderImage(draft.file, orderId, scope.signal);
+        const [imageId] = await imageApi.saveOrderImage(draft.file, orderId, scope.signal, true);
         if (!current()) return;
         update({ imageId });
       }

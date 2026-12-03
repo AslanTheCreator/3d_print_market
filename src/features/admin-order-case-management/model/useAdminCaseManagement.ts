@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
-  adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, orderQueryKeys, getAdminOrderCaseOutcomes,
+  InvalidCaseReceipt, adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, orderQueryKeys, getAdminOrderCaseOutcomes,
   getSafeCaseTelegramUrl, hasAdminOrderCaseAccess, useAdminOrderCaseDetail,
   type OrderCaseDetail, type OrderCaseResolutionOutcome,
 } from "@/entities/order";
@@ -74,13 +74,13 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       const fresh = await read(); if (!current()) return;
       readSucceeded = true;
       const draft = get(); const attempt = draft.attempt; if (!attempt) return;
-      const matched = matchesCaseAttempt(fresh, attempt);
+      const matched = !attempt.invalidReceipt && matchesCaseAttempt(fresh, attempt);
       if (matched && (attempt.status === "accepted" || attempt.status === "unknown")) {
         update({ attempt: { ...attempt, status: "accepted", checked: true, synced: false },
           ...(attempt.kind === "telegram" ? { baselineUrl: attempt.url } : {}), message: "Результат операции подтверждён актуальными деталями обращения." });
       } else if (attempt.status === "rejected" && !attempt.terminal && fresh.orderCase?.state === "OPEN") {
         update({ message: `${draft.failureMessage} Данные обновлены. Проверьте ввод; повтор возможен только явно.` });
-      } else if (fresh.orderCase?.state === "RESOLVED" && (!matched || attempt.status === "rejected")) {
+      } else if (!attempt.invalidReceipt && fresh.orderCase?.state === "RESOLVED" && (!matched || attempt.status === "rejected")) {
         update({ attempt: { ...attempt, status: "conflict", checked: true, synced: false }, message: `${draft.failureMessage} Обращение уже завершено. Показано серверное решение; ваш ввод сохранён, повторная отправка запрещена.` });
       } else if (attempt.kind === "telegram" && !attempt.terminal && (attempt.status === "accepted" || attempt.status === "unknown") &&
         fresh.orderCase?.state === "OPEN" && contextOf(fresh) === draft.context) {
@@ -111,6 +111,8 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   };
   const submit = async (kind: CaseCommand["kind"]) => {
     const draft = get();
+    const displayed = client.getQueryState<OrderCaseDetail>(detailKey);
+    if (displayed?.status !== "success" || displayed.fetchStatus !== "idle" || displayed.data?.orderCase?.state !== "OPEN" || !displayed.data.orderCase.kind) return;
     if (!callerCurrent() || !draft.initialized || draft.busy || draft.attempt || (kind === "telegram" && draft.telegramAttempt)) return;
     const url = getSafeCaseTelegramUrl(draft.url.trim());
     if (kind === "resolve" ? !draft.outcome || !draft.comment.trim() : !url) return;
@@ -118,7 +120,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     try {
       const fresh = await read(true);
       if (!callerCurrent()) return;
-      if (contextOf(fresh) !== draft.context || fresh.orderCase?.state !== "OPEN" ||
+      if (contextOf(fresh) !== draft.context || fresh.orderCase?.state !== "OPEN" || !fresh.orderCase.kind ||
         (kind === "resolve" && (!draft.outcome || !getAdminOrderCaseOutcomes(fresh).includes(draft.outcome)))) {
         update({ message: "Обращение изменилось. Действие недоступно; актуальные детали показаны, ввод сохранён." }); return;
       }
@@ -137,13 +139,13 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       const command: CaseCommand = kind === "resolve" && draft.outcome ? { caseId, kind, outcome: draft.outcome, comment: draft.comment.trim() } : { caseId, kind: "telegram", url: url! };
       update({ attempt: { ...command, status: "unknown", checked: false, synced: false } });
       posting = true;
-      await mutation.mutateAsync(command);
-      if (current()) update({ attempt: { ...command, status: "accepted", checked: false, synced: false } });
+      const returnedCaseId = await mutation.mutateAsync(command);
+      if (current()) update({ attempt: { ...command, returnedCaseId, status: "accepted", checked: false, synced: false } });
     } catch (error) {
       if (!current()) return;
       if (posting) {
         const failure = getAdminCaseFailure(error); const attempt = get().attempt!;
-        update({ attempt: { ...attempt, status: failure.status, terminal: failure.terminal }, message: failure.message, failureMessage: failure.message });
+        update({ attempt: { ...attempt, invalidReceipt: error instanceof InvalidCaseReceipt, status: failure.status, terminal: failure.terminal }, message: failure.message, failureMessage: failure.message });
       } else update({ message: "Не удалось проверить доступ или прочитать обращение. Ввод сохранён, запрос не отправлен." });
     } finally {
       try { if (posting && hasAccess()) await reconcile(); }
@@ -154,7 +156,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   const resolved = state.attempt?.kind === "resolve" && state.attempt.status === "accepted" && state.attempt.checked;
   return { state, detail, submit,
     dirty: !resolved && (!!state.comment || !!state.outcome || state.url !== state.baselineUrl),
-    canEdit: hasAccess() && state.initialized && !state.busy && !state.attempt && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN",
+    canEdit: hasAccess() && state.initialized && !state.busy && !state.attempt && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN" && !!detail.data.orderCase.kind,
     canEditTelegram: hasAccess() && !state.telegramAttempt,
     canContinueAfterTelegram: hasAccess() && !state.busy && state.attempt?.kind === "telegram" && !state.attempt.terminal && state.attempt.synced &&
       ((state.attempt.status === "accepted" && state.attempt.checked) || !!state.attempt.openChecked) && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN",

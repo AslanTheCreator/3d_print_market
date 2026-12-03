@@ -10,6 +10,7 @@ export { knownOpenAdminCase, hasCurrentDeliveryVersion, casesAllowDelivery, read
 export { OrderDeliveryTermsHistory } from "./ui/OrderDeliveryTermsHistory";
 export { editableDeliveryStatus, hasAgentId, hasTermsVersion, normalizeDeliveryAmount } from "./model/orderTerms";
 export type { DeliveryTermsContext, DeliveryTermsRequest, TermsOrder } from "./model/orderTerms";
+export { InvalidCaseReceipt } from "./api/orderCaseResponse";
 export { orderCasesApi } from "./api/orderCasesApi";
 export { adminOrderCasesApi } from "./api/adminOrderCasesApi";
 export { adminOrderCaseKeys, hasAdminOrderCaseAccess, useAdminOrderCases, useAdminOrderCaseDetail } from "./model/adminOrderCaseQueries";

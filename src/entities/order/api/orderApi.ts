@@ -32,9 +32,11 @@ export const orderApi = {
     orderId: number,
     imageId: number,
     comment: string = "",
+    replayAfterRefresh?: false,
   ) => {
     const { data } = await authClient.post<number>(
       `${API_URL}/${orderId}/ASSEMBLING?imageId=${imageId}&comment=${encodeURIComponent(comment)}`,
+      undefined, { replayAfterRefresh },
     );
     return data;
   },

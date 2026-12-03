@@ -42,11 +42,11 @@ test("four exact private contracts use signals, offset=page*50 and encoded query
   const signal = new AbortController().signal; let reads = 0, writes = 0;
   authClient.get = (async (url, config) => {
     expect(config?.signal).toBe(signal); reads++;
-    if (String(url).endsWith("/order-cases")) { expect(config?.params as Record<string, unknown>).toEqual({ state: "RESOLVED", limit: 50, offset: 100 }); return { data: [] }; }
-    expect(url).toBe("/admin/actions/order-cases/301"); return { data: adminCaseFixture() };
+    if (String(url).endsWith("/order-cases")) { expect(config?.params as Record<string, unknown>).toEqual({ state: "RESOLVED", limit: 50, offset: 100 }); return { data: "[]" }; }
+    expect(url).toBe("/admin/actions/order-cases/301"); return { data: JSON.stringify(adminCaseFixture()) };
   }) as typeof authClient.get;
-  authClient.put = (async (url, body) => { const value = new URL(String(url), "https://fixture.invalid"); expect(value.pathname).toBe("/admin/actions/order-cases/301/telegram-url"); expect([...value.searchParams]).toEqual([["url", "https://t.me/case?x=1&y=2"]]); expect(body).toBeUndefined(); writes++; return { data: 301 }; }) as typeof authClient.put;
-  authClient.post = (async (url, body) => { const value = new URL(String(url), "https://fixture.invalid"); expect(value.pathname).toBe("/admin/actions/order-cases/301/resolve"); expect([...value.searchParams]).toEqual([["outcome", "REJECTED"], ["comment", "Решение & ? = +"]]); expect(body).toBeUndefined(); writes++; return { data: null }; }) as typeof authClient.post;
+  authClient.put = (async (url, body) => { const value = new URL(String(url), "https://fixture.invalid"); expect(value.pathname).toBe("/admin/actions/order-cases/301/telegram-url"); expect([...value.searchParams]).toEqual([["url", "https://t.me/case?x=1&y=2"]]); expect(body).toBeUndefined(); writes++; return { data: "301", status: 200 }; }) as typeof authClient.put;
+  authClient.post = (async (url, body) => { const value = new URL(String(url), "https://fixture.invalid"); expect(value.pathname).toBe("/admin/actions/order-cases/301/resolve"); expect([...value.searchParams]).toEqual([["outcome", "REJECTED"], ["comment", "Решение & ? = +"]]); expect(body).toBeUndefined(); writes++; return { data: "301", status: 200 }; }) as typeof authClient.post;
   publicClient.post = async () => { throw new Error("Must not use public client"); };
   try {
     await adminOrderCasesApi.list("RESOLVED", 2, signal); await adminOrderCasesApi.detail(301, signal);
@@ -54,7 +54,7 @@ test("four exact private contracts use signals, offset=page*50 and encoded query
     await expect(adminOrderCasesApi.resolve(301, { outcome: "LEGACY" as OrderCaseResolutionOutcome, comment: "test" })).rejects.toThrow();
     await expect(adminOrderCasesApi.telegram(301, "https://t.me.evil.test/a")).rejects.toThrow();
     await expect(adminOrderCasesApi.list("OPEN", Number.MAX_SAFE_INTEGER)).rejects.toThrow();
-    authClient.get = (async () => ({ data: { orderCase: { id: 999 } } })) as typeof authClient.get;
+    authClient.get = (async () => ({ data: JSON.stringify({ orderCase: { id: 999 } }) })) as typeof authClient.get;
     await expect(adminOrderCasesApi.detail(301)).rejects.toThrow(); expect([reads, writes]).toEqual([2, 2]);
   } finally { Object.assign(authClient, { get: original.get, put: original.put, post: original.post }); publicClient.post = original.publicPost; }
 });
@@ -76,8 +76,8 @@ function setup() {
   const original = { detail: adminOrderCasesApi.detail, resolve: adminOrderCasesApi.resolve, telegram: adminOrderCasesApi.telegram, profile: userApi.getProfileUser };
   userApi.getProfileUser = async () => ({ id: 1, role: state.role }) as Awaited<ReturnType<typeof userApi.getProfileUser>>;
   adminOrderCasesApi.detail = async () => { if (state.readsFail) throw new Error("GET failed"); return state.detail; };
-  adminOrderCasesApi.resolve = async (_, request) => { state.posts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, state: "RESOLVED", outcome: request.outcome, resolutionComment: request.comment } }; };
-  adminOrderCasesApi.telegram = async (_, url) => { state.puts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, telegramUrl: url } }; };
+  adminOrderCasesApi.resolve = async (_, request) => { state.posts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, state: "RESOLVED", outcome: request.outcome, resolutionComment: request.comment } }; return 301; };
+  adminOrderCasesApi.telegram = async (_, url) => { state.puts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, telegramUrl: url } }; return 301; };
   const capture = () => {
     let hook!: ReturnType<typeof useAdminCaseManagement>;
     function Probe() { hook = useAdminCaseManagement(301, 1); return null; }
@@ -90,7 +90,7 @@ function setup() {
 
 test("one shared guard survives pending remount and blocks competing Telegram/resolve; accepted write stays accepted after GET fails", async () => {
   const ctx = setup(); let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-  adminOrderCasesApi.resolve = async () => { ctx.state.posts++; await gate; ctx.state.readsFail = true; };
+  adminOrderCasesApi.resolve = async () => { ctx.state.posts++; await gate; ctx.state.readsFail = true; return 301; };
   try {
     const pending = ctx.begin().submit("resolve"); await expect.poll(() => ctx.state.posts).toBe(1);
     await ctx.capture().submit("resolve"); await ctx.capture().submit("telegram"); expect(ctx.state.puts).toBe(0); expect(ctx.state.posts).toBe(1);
@@ -188,7 +188,7 @@ test("refresh keeps draft; account teardown discards all private/admin state and
   const ctx = setup(); const auth = useAuthStore.getState(); useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });
   const unbind = bindPrivateDataLifecycle(ctx.client, ctx.scope, () => {}, () => {});
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-  adminOrderCasesApi.resolve = async () => { ctx.state.posts++; await gate; };
+  adminOrderCasesApi.resolve = async () => { ctx.state.posts++; await gate; return 301; };
   try {
     const pending = ctx.begin().submit("resolve"); await expect.poll(() => ctx.state.posts).toBe(1);
     useAuthStore.setState({ sessionRevision: auth.sessionRevision + 1 }); expect(ctx.capture().state.comment).toBe("Решение & ? = +");
@@ -208,6 +208,7 @@ for (const unknown of [false, true]) test(`settled Telegram accepted=${!unknown}
     ctx.state.puts++; ctx.state.readsFail = true;
     ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, telegramUrl: url } };
     if (unknown) throw new ApiError("Lost", "NETWORK_ERROR");
+    return 301;
   };
   try {
     await ctx.begin().submit("telegram");
@@ -227,11 +228,28 @@ test("late Telegram PUT after account teardown cannot restore a guard or permit 
   const ctx = setup(); const auth = useAuthStore.getState(); useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });
   const unbind = bindPrivateDataLifecycle(ctx.client, ctx.scope, () => {}, () => {});
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-  adminOrderCasesApi.telegram = async () => { ctx.state.puts++; await gate; };
+  adminOrderCasesApi.telegram = async () => { ctx.state.puts++; await gate; return 301; };
   try {
     const pending = ctx.begin().submit("telegram"); await expect.poll(() => ctx.state.puts).toBe(1);
     const old = ctx.capture(); useAuthStore.setState({ accountRevision: 2 }); release(); await pending;
     old.continueAfterTelegram(); await old.submit("resolve");
     expect(ctx.state.posts).toBe(0); expect(ctx.client.getQueryCache().getAll()).toEqual([]);
   } finally { release(); unbind(); ctx.restore(); useAuthStore.setState(auth, true); }
+});
+
+for (const kind of ["resolve", "telegram"] as const) test(`F08-A: чужой ID ответа ${kind} сохраняет неопределённость при совпадающем GET`, async () => {
+  const original = adminOrderCasesApi[kind];
+  const ctx = setup();
+  const adapter = authClient.defaults.adapter;
+  authClient.defaults.adapter = async config => {
+    if (kind === "resolve") Object.assign(ctx.state.detail.orderCase!, { state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Решение & ? = +" });
+    else ctx.state.detail.orderCase!.telegramUrl = "https://t.me/case";
+    return { config, status: 200, statusText: "OK", headers: {}, data: "999" };
+  };
+  try {
+    Object.assign(adminOrderCasesApi, { [kind]: original });
+    await ctx.begin().submit(kind);
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state.attempt).toMatchObject({ status: "unknown", checked: false });
+  } finally { authClient.defaults.adapter = adapter; ctx.restore(); }
 });

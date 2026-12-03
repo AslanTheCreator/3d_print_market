@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getAvailableOrderCaseKinds, orderApi, orderCasesApi, orderQueryKeys, type CreateOrderCaseRequest, type ListOrdersDto, type OrderCaseDetail, type OrderCaseKind, type OrderStatus } from "@/entities/order";
 import { userKeys } from "@/entities/user";
 import { authClient, publicClient } from "@/shared/api";
@@ -59,11 +59,11 @@ test("three exact private POST contracts encode unicode/comment and repeated ima
     const parsed = new URL(String(url), "https://fixture.invalid");
     expect(parsed.pathname).toBe(paths[calls]); expect(parsed.searchParams.get("comment")).toBe("Причина & ? = +");
     expect(parsed.searchParams.getAll("imageIds")).toEqual(calls === 1 ? ["7", "9"] : []);
-    expect(parsed.searchParams.has("imageIds[]")).toBe(false); expect(body).toBeUndefined(); calls++; return { data: null };
+    expect(parsed.searchParams.has("imageIds[]")).toBe(false); expect(body).toBeUndefined(); calls++; return { data: "8", status: 200 };
   }) as typeof authClient.post;
   publicClient.post = async () => { throw new Error("Private writes must not use publicClient"); };
   try {
-    for (const request of requests) await orderCasesApi.create(request);
+    for (const request of requests) expect(await orderCasesApi.create(request)).toBe(8);
     await expect(orderCasesApi.create({ ...requests[0], comment: "   " })).rejects.toThrow();
     await expect(orderCasesApi.create({ ...requests[0], imageIds: [7] } as unknown as CreateOrderCaseRequest)).rejects.toThrow();
     await expect(orderCasesApi.create({ orderId: 42, kind: "DISPUTE", comment: "Reason", imageIds: [0] })).rejects.toThrow();
@@ -73,9 +73,9 @@ test("three exact private POST contracts encode unicode/comment and repeated ima
 
 test("N1 classifies code independently of generic 400/409; only new matching history confirms unknown POST", () => {
   const cases = [detail()];
-  expect(hasCreatedOrderCase(cases, [], "DISPUTE", "Причина & ? = +", 1)).toBe(true);
+  expect(hasCreatedOrderCase(cases, [], "DISPUTE", "Причина & ? = +", 1, 42)).toBe(true);
   for (const [ids, kind, comment, user] of [[[8], "DISPUTE", "Причина & ? = +", 1], [[], "PAYMENT_APPEAL", "Причина & ? = +", 1], [[], "DISPUTE", "Other", 1], [[], "DISPUTE", "Причина & ? = +", 2]] as const)
-    expect(hasCreatedOrderCase(cases, ids, kind, comment, user)).toBe(false);
+    expect(hasCreatedOrderCase(cases, ids, kind, comment, user, 42)).toBe(false);
   const messages = new Set(["ORDER_CASE_ALREADY_OPEN", "PAYMENT_APPEAL_ALREADY_EXISTS", "ORDER_CASE_INVALID_TRANSITION", "BAD_REQUEST", "INVALID_REQUEST"].map(code => getOrderCaseFailure(new ApiError("Server error", code, code.includes("ALREADY") ? 409 : 400)).message));
   expect(messages.size).toBe(5);
   expect(getOrderCaseFailure(new ApiError("Generic conflict", "UNKNOWN", 409))).toEqual({ outcome: "rejected", message: "Generic conflict" });
@@ -94,18 +94,66 @@ function setup() {
   return { client, scope };
 }
 
+test("F08-A: краткая потеря сети между upload останавливает исходный заказ и сохраняет подтверждённые ID", async () => {
+  const { client, scope } = setup();
+  const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create, upload: imageApi.saveOrderImage };
+  const posts: CreateOrderCaseRequest[] = [], uploaded: string[] = [];
+  const rows = new Map<number, OrderCaseDetail[]>();
+  const wasOnline = onlineManager.isOnline();
+  orderApi.getCustomerOrders = async () => [42, 43].map(orderId => ({ ...order("ON_THE_WAY", 77), orderId }));
+  orderCasesApi.list = async id => rows.get(id) ?? [];
+  imageApi.saveOrderImage = async file => {
+    uploaded.push(file.name);
+    if (uploaded.length === 2) {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    }
+    return [100 + uploaded.length];
+  };
+  orderCasesApi.create = async request => {
+    posts.push(request);
+    rows.set(request.orderId, [{ orderCase: { ...detail().orderCase, orderId: request.orderId, openingComment: request.comment } }]);
+    return 8;
+  };
+  try {
+    const first = capture(client, scope);
+    first.select("DISPUTE");
+    first.addFiles(["one", "two", "three"].map(name => new File([name], name)));
+    await first.submit("Первый");
+    expect(uploaded).toEqual(["one", "two"]);
+    expect(posts).toEqual([]);
+    const second = capture(client, scope, 43);
+    second.select("DISPUTE");
+    await second.submit("Второй");
+    expect(posts.map(request => request.orderId)).toEqual([43]);
+    const restored = capture(client, scope);
+    expect(restored.state).toMatchObject({ outcome: "draft", busy: false, comment: "Первый" });
+    await restored.submit("Первый");
+    expect(uploaded).toEqual(["one", "two", "three"]);
+    expect(posts[1]).toMatchObject({ orderId: 42, imageIds: [101, 102, 103] });
+    expect(posts).toHaveLength(2);
+  } finally {
+    onlineManager.setOnline(wasOnline);
+    Object.assign(orderCasesApi, { list: original.list, create: original.create });
+    orderApi.getCustomerOrders = original.orders;
+    imageApi.saveOrderImage = original.upload;
+    client.clear();
+    scope.dispose();
+  }
+});
+
 test("real workflow retains partial uploads across remount and does not repeat successful evidence uploads", async () => {
   const { client, scope } = setup(); const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create, upload: imageApi.saveOrderImage };
   let uploads = 0, posts = 0; let cases: OrderCaseDetail[] = [];
   orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => cases;
   imageApi.saveOrderImage = async () => { uploads++; if (uploads === 2) throw new Error("Upload failed"); return [uploads + 100]; };
-  orderCasesApi.create = async request => { posts++; expect(request.imageIds).toEqual([101, 103]); cases = [detail()]; };
+  orderCasesApi.create = async request => { posts++; expect(request.imageIds).toEqual([101, 103]); cases = [detail()]; return 8; };
   try {
     const first = capture(client, scope); first.select("DISPUTE"); first.addFiles([new File(["a"], "a.png"), new File(["b"], "b.png")]);
     await first.submit("Причина & ? = +"); expect(uploads).toBe(2); expect(posts).toBe(0);
     const restored = capture(client, scope); expect(restored.state.files[0].imageIds).toEqual([101]);
     await restored.submit("Причина & ? = +"); expect(uploads).toBe(3); expect(posts).toBe(1);
-    expect(capture(client, scope).state.outcome).toBe("accepted");
+    expect(capture(client, scope).state).toMatchObject({ outcome: "accepted", checked: true, returnedCaseId: 8 });
   } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; imageApi.saveOrderImage = original.upload; client.clear(); scope.dispose(); }
 });
 
@@ -132,7 +180,7 @@ test("stale successful cache and foreign ownership cannot authorize POST; a late
   const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
   let posts = 0; let fresh = order("BOOKED"); let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
   orderApi.getCustomerOrders = async () => [fresh]; orderCasesApi.list = async () => [];
-  orderCasesApi.create = async () => { posts++; await gate; };
+  orderCasesApi.create = async () => { posts++; await gate; return 8; };
   client.setQueryData(scope.key(orderQueryKeys.customerOrders()), [order("AWAITING_PAYMENT", 77)]);
   useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });
   const unbind = bindPrivateDataLifecycle(client, scope, () => {}, () => {});
@@ -169,4 +217,31 @@ test("known rejection with failed GET blocks POST until explicit successful read
     readFailure = false; await hook.checkResult(); expect(capture(client, scope).state.outcome).toBe("draft");
     await hook.submit("Saved reason"); expect(posts).toBe(2);
   } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
+});
+
+for (const malformed of [false, true]) test(`F08-A: контроль истории с возвращённым ID или повреждённым ответом (${malformed})`, async () => {
+  const { client, scope } = setup();
+  const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, adapter: authClient.defaults.adapter };
+  let rows: OrderCaseDetail[] = [], posts = 0;
+  orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)];
+  orderCasesApi.list = async () => rows;
+  authClient.defaults.adapter = async config => {
+    posts++; rows = [detail()];
+    return { config, status: 200, statusText: "OK", headers: {}, data: malformed ? "8.0" : "90" };
+  };
+  try {
+    const hook = capture(client, scope); hook.select("DISPUTE"); await hook.submit("Причина & ? = +");
+    expect(capture(client, scope).state).toMatchObject({ outcome: malformed ? "unknown" : "accepted", checked: false, returnedCaseId: malformed ? undefined : 90 });
+    rows = [{ ...detail(), orderCase: { ...detail().orderCase, id: 90 } }];
+    await capture(client, scope).checkResult();
+    // Исчезнувший OPEN #8 делает историю неполной даже при точном ID ответа.
+    expect(capture(client, scope).state.checked).toBe(false);
+    rows = [detail("DISPUTE", "RESOLVED"), ...rows];
+    await capture(client, scope).checkResult();
+    expect(capture(client, scope).state.checked).toBe(!malformed);
+    await capture(client, scope).submit("Ещё раз"); expect(posts).toBe(1);
+  } finally {
+    orderCasesApi.list = original.list; orderApi.getCustomerOrders = original.orders; authClient.defaults.adapter = original.adapter;
+    client.clear(); scope.dispose();
+  }
 });
