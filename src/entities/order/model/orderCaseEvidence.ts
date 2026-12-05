@@ -9,14 +9,16 @@ interface Evidence {
   closedThrough: number;
   closedVersion?: number | null;
   cancelled: boolean;
+  cancelledFor?: Pick<OrderCaseDetail, "buyerId" | "sellerId">;
   incomplete: boolean;
+  appealExists?: boolean;
 }
 
 export function orderCaseEvidence(client: QueryClient, scope: PrivateScope, id: number) {
   return client.getQueryData<Evidence>(scope.key(orderQueryKeys.caseEvidence(id)));
 }
 
-export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: number, rows: OrderCaseDetail[]) {
+export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: number, rows: OrderCaseDetail[], addressed = false) {
   if (!scope.isCurrent()) throw new Error("Сессия изменилась");
   const previous = orderCaseEvidence(client, scope, id);
   const open = new Map(previous?.open.map(detail => [detail.orderCase!.id!, detail]));
@@ -25,6 +27,7 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
   let closedThrough = previousFloor;
   let closedVersion = previous?.closedVersion;
   let cancelled = previous?.cancelled ?? false;
+  let cancelledFor = previous?.cancelledFor;
   let incomplete = false;
   const resolved = new Set<number>();
   const visible = rows.filter(detail => {
@@ -36,6 +39,14 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
       return true;
     }
     seen.add(c.id);
+    if (c.state === "OPEN" && !addressed && c.id <= previousFloor && !open.has(c.id)) {
+      const terminal = client.getQueryData<OrderCaseDetail>(scope.key(["adminCaseEvidence", c.id]));
+      if (terminal?.orderCase?.state === "RESOLVED" && terminal.orderCase.orderId === id) {
+        if (terminal.orderCase.kind !== c.kind || (detail.buyerId != null && terminal.buyerId !== detail.buyerId) ||
+          (detail.sellerId != null && terminal.sellerId !== detail.sellerId)) incomplete = true;
+        return false;
+      }
+    }
     const known = open.get(c.id);
     const old = known?.orderCase;
     if (known && old && (old.kind !== c.kind ||
@@ -62,7 +73,10 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
         closedThrough = c.id;
         closedVersion = c.version;
       }
-      if (c.kind === "CANCELLATION_REQUEST" && c.outcome === "CANCELLED") cancelled = true;
+      if (c.kind === "CANCELLATION_REQUEST" && c.outcome === "CANCELLED") {
+        cancelled = true;
+        if (detail.buyerId && detail.sellerId) cancelledFor = { buyerId: detail.buyerId, sellerId: detail.sellerId };
+      }
     }
     return true;
   });
@@ -73,11 +87,16 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
     closedThrough = previousFloor;
     closedVersion = previous?.closedVersion;
     cancelled = previous?.cancelled ?? false;
+    cancelledFor = previous?.cancelledFor;
   }
+  if (addressed && incomplete) throw new Error("Детали расходятся с историей заказа.");
+  const historyIncomplete = incomplete || (addressed && !!previous?.incomplete);
+  const appealExists = previous?.appealExists || rows.some(({ orderCase: c }) => c?.orderId === id && !!c.id &&
+    c.kind === "PAYMENT_APPEAL" && (c.state === "OPEN" || c.state === "RESOLVED"));
   const key = scope.key(orderQueryKeys.caseEvidence(id));
-  if (closedThrough || open.size || cancelled || incomplete) {
+  if (closedThrough || open.size || cancelled || historyIncomplete || appealExists) {
     client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
-    client.setQueryData<Evidence>(key, { open: [...open.values()], closedThrough, closedVersion, cancelled, incomplete });
+    client.setQueryData<Evidence>(key, { open: [...open.values()], closedThrough, closedVersion, cancelled, cancelledFor, incomplete: historyIncomplete, appealExists });
   } else if (previous) client.removeQueries({ queryKey: key, exact: true });
 
   if (!incomplete && previous?.open.some(detail => resolved.has(detail.orderCase!.id!))) {
@@ -89,9 +108,56 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
   return [...visible, ...[...open].filter(([caseId]) => !displayed.has(caseId)).map(([, detail]) => detail)];
 }
 
-export async function readParticipantCases(client: QueryClient, scope: PrivateScope, id: number, signal: AbortSignal, forDisplay = false) {
+// Адресные детали не являются полной историей заказа. Храним последнюю проверенную
+// версию отдельно от обычного кэша GET, но учитываем общую границу завершений F06.
+export function observeAdminCase(client: QueryClient, scope: PrivateScope, id: number, detail: OrderCaseDetail) {
+  const c = detail.orderCase;
+  if (!scope.isCurrent() || c?.id !== id || !c.orderId || c.version == null) throw new Error("Идентичность обращения не подтверждена");
+  const key = scope.key(["adminCaseEvidence", id]);
+  const previous = client.getQueryData<OrderCaseDetail>(key);
+  const old = previous?.orderCase;
+  if (old && (old.orderId !== c.orderId || (old.kind != null && old.kind !== c.kind) ||
+    (old.previousOrderStatus != null && old.previousOrderStatus !== c.previousOrderStatus) || (previous?.buyerId != null && previous.buyerId !== detail.buyerId) || (previous?.sellerId != null && previous.sellerId !== detail.sellerId))) {
+    throw new Error("Изменились заказ, тип или участники обращения. Проверьте детали повторно.");
+  }
+  if (previous && old?.state === "RESOLVED" && (c.state !== "RESOLVED" || c.version < old.version!)) return previous;
+  if (old?.state === "RESOLVED" && ((old.resolvedBy != null && c.resolvedBy != null && c.resolvedBy !== old.resolvedBy) ||
+    (old.outcome != null && c.outcome !== old.outcome) || (old.resolutionComment != null && old.resolutionComment !== c.resolutionComment))) {
+    throw new Error("Детали противоречат известному решению. Повторите проверку.");
+  }
+  if (old?.version != null && (c.version < old.version || (old.state === "OPEN" && c.state === "RESOLVED" && c.version === old.version))) {
+    throw new Error("Версия деталей обращения устарела. Повторите проверку.");
+  }
+  const history = orderCaseEvidence(client, scope, c.orderId);
+  if (c.state === "OPEN" && id <= (history?.closedThrough ?? 0)) throw new Error("Обращение было завершено. Обновите детали.");
+  if (c.state === "OPEN" || c.state === "RESOLVED") {
+    const participant = history?.open.find(row => row.orderCase?.id === id);
+    if (participant && (participant.orderCase?.kind !== c.kind ||
+      (participant.orderCase?.previousOrderStatus != null && participant.orderCase.previousOrderStatus !== c.previousOrderStatus) || (participant.buyerId != null && participant.buyerId !== detail.buyerId) ||
+      (participant.sellerId != null && participant.sellerId !== detail.sellerId) || (participant.orderCase?.version ?? 0) > c.version)) {
+      throw new Error("Детали расходятся с историей заказа. Повторите проверку.");
+    }
+    // Адресный GET дополняет историю только положительным наблюдением.
+    if (c.kind && detail.buyerId && detail.sellerId) {
+      if (c.state === "RESOLVED" && c.kind === "CANCELLATION_REQUEST" &&
+        c.outcome !== "CANCELLED" && c.outcome !== "REJECTED") {
+        throw new Error("Исход запроса отмены требует сверки.");
+      }
+      observeOrderCases(client, scope, c.orderId, [detail], true);
+    }
+    client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
+    // Пропуск автора в новом DTO допускает чтение, но не стирает ранее проверенное авторство.
+    const evidence = old?.state === "RESOLVED" && old.resolvedBy != null && c.resolvedBy == null
+      ? { ...detail, orderCase: { ...c, resolvedBy: old.resolvedBy } } : detail;
+    client.setQueryData(key, evidence);
+  }
+  return detail;
+}
+
+export async function readParticipantCases(client: QueryClient, scope: PrivateScope, id: number, signal: AbortSignal, forDisplay = false, inspect?: (rows: OrderCaseDetail[]) => void) {
   const rows = await orderCasesApi.list(id, signal);
   signal.throwIfAborted();
+  if (scope.isCurrent()) inspect?.(rows);
   const displayed = observeOrderCases(client, scope, id, rows);
   if (!forDisplay && (orderCaseEvidence(client, scope, id)?.incomplete ||
       displayed.some(detail => !rows.includes(detail)))) throw new Error("История обращений неполна. Повторите сверку.");

@@ -303,7 +303,8 @@ test("old refresh settlement cannot release the new generation's pending refresh
   expect(f.tokens).toEqual({ accessToken: "fresh", refreshToken: "refresh-B" });
 });
 
-for (const ending of ["refresh failure", "account change"] as const) test(`F08-A resolve terminates on ${ending} without replay`, async () => {
+for (const operation of ["resolve", "telegram", "DISPUTE", "PAYMENT_APPEAL"] as const)
+for (const ending of ["refresh failure", "account change"] as const) test(`F08 ${operation} terminates on ${ending} without replay`, async () => {
   const f = fixture();
   const { adminOrderCasesApi } = f.load<typeof import("@/entities/order/api/adminOrderCasesApi")>(
     "src/entities/order/api/adminOrderCasesApi.ts", {
@@ -311,13 +312,21 @@ for (const ending of ["refresh failure", "account change"] as const) test(`F08-A
       "./orderCaseResponse": caseResponse, "../lib/getSafeCaseTelegramUrl": { getSafeCaseTelegramUrl },
     },
   );
-  const result = Promise.allSettled([adminOrderCasesApi.resolve(85, { outcome: "BUYER", comment: "Решение" })]);
+  const { orderCasesApi } = f.load<typeof import("@/entities/order/api/orderCasesApi")>("src/entities/order/api/orderCasesApi.ts", {
+    "@/shared/api": f, "./orderTextResponse": { orderTextResponse }, "./orderCaseResponse": caseResponse,
+  });
+  const paths = { resolve: "/admin/actions/order-cases/85/resolve", telegram: "/admin/actions/order-cases/85/telegram-url",
+    DISPUTE: "/order/orders/85/DISPUTED", PAYMENT_APPEAL: "/order/85/payment-appeal" };
+  const request = operation === "resolve" ? adminOrderCasesApi.resolve(85, { outcome: "BUYER", comment: "Решение" })
+    : operation === "telegram" ? adminOrderCasesApi.telegram(85, "https://t.me/discuss")
+    : orderCasesApi.create({ kind: operation, orderId: 85, comment: "Причина" });
+  const result = Promise.allSettled([request]);
   await expect.poll(() => f.refreshes.length).toBe(1);
   if (ending === "account change") {
     await f.store.getState().login("B", "fixture");
     f.refreshes[0].resolve("old-A");
   } else f.refreshes[0].reject(new Error("Refresh failed"));
   expect((await result)[0].status).toBe("rejected");
-  expect(f.sent.map(request => request.url?.split("?")[0])).toEqual(["/admin/actions/order-cases/85/resolve"]);
+  expect(f.sent.map(request => request.url?.split("?")[0])).toEqual([paths[operation]]);
   expect(f.tokens.accessToken).toBe(ending === "account change" ? "access-B" : undefined);
 });

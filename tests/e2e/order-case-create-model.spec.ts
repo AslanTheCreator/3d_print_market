@@ -7,10 +7,11 @@ import { userKeys } from "@/entities/user";
 import { authClient, publicClient } from "@/shared/api";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
-import { getOrderCaseFailure, hasCreatedOrderCase } from "@/features/order-case-create/model/result";
+import { getOrderCaseFailure, matchCreatedCase, type CreationIntent } from "@/features/order-case-create/model/result";
 import { useOrderCaseCreate } from "@/features/order-case-create/model/useOrderCaseCreate";
 import { bindPrivateDataLifecycle } from "@/app/providers/privateDataLifecycle";
 import { useAuthStore } from "@/entities/session/model/authStore";
+import { caseHttpError } from "./helpers/caseError";
 import { imageApi } from "@/entities/image";
 
 const order = (actualStatus: OrderStatus = "AWAITING_PAYMENT", proof: number | null | undefined = null, prepaymentAmount: number | null = 0) => ({
@@ -73,13 +74,14 @@ test("three exact private POST contracts encode unicode/comment and repeated ima
 
 test("N1 classifies code independently of generic 400/409; only new matching history confirms unknown POST", () => {
   const cases = [detail()];
-  expect(hasCreatedOrderCase(cases, [], "DISPUTE", "Причина & ? = +", 1, 42)).toBe(true);
+  const intent: CreationIntent = { orderId: 42, actor: 1, floor: 0, baselineKnown: true, images: [], kind: "DISPUTE", comment: "Причина & ? = +", previousStatus: "AWAITING_PAYMENT" };
+  expect(matchCreatedCase(cases, intent, "DISPUTED").confirmed).toBe(true);
   for (const [ids, kind, comment, user] of [[[8], "DISPUTE", "Причина & ? = +", 1], [[], "PAYMENT_APPEAL", "Причина & ? = +", 1], [[], "DISPUTE", "Other", 1], [[], "DISPUTE", "Причина & ? = +", 2]] as const)
-    expect(hasCreatedOrderCase(cases, ids, kind, comment, user, 42)).toBe(false);
-  const messages = new Set(["ORDER_CASE_ALREADY_OPEN", "PAYMENT_APPEAL_ALREADY_EXISTS", "ORDER_CASE_INVALID_TRANSITION", "BAD_REQUEST", "INVALID_REQUEST"].map(code => getOrderCaseFailure(new ApiError("Server error", code, code.includes("ALREADY") ? 409 : 400)).message));
+    expect(matchCreatedCase(cases, { ...intent, floor: Math.max(0, ...ids), kind, comment, actor: user }, "DISPUTED").confirmed).toBe(false);
+  const messages = new Set(["ORDER_CASE_ALREADY_OPEN", "PAYMENT_APPEAL_ALREADY_EXISTS", "ORDER_CASE_INVALID_TRANSITION", "BAD_REQUEST", "INVALID_REQUEST"].map(code => getOrderCaseFailure(caseHttpError(code.includes("ALREADY") ? 409 : 400, code), "PAYMENT_APPEAL").message));
   expect(messages.size).toBe(5);
-  expect(getOrderCaseFailure(new ApiError("Generic conflict", "UNKNOWN", 409))).toEqual({ outcome: "rejected", message: "Generic conflict" });
-  for (const status of [undefined, 408, 500]) expect(getOrderCaseFailure(new ApiError("Lost", undefined, status)).outcome).toBe("unknown");
+  expect(getOrderCaseFailure(caseHttpError(409, "UNKNOWN"), "DISPUTE").outcome).toBe("unknown");
+  for (const status of [undefined, 408, 500]) expect(getOrderCaseFailure(new ApiError("Lost", undefined, status), "DISPUTE").outcome).toBe("unknown");
 });
 
 function capture(client: QueryClient, scope: ReturnType<typeof createPrivateScope>, orderId = 42) {
@@ -145,9 +147,9 @@ test("F08-A: краткая потеря сети между upload остана
 test("real workflow retains partial uploads across remount and does not repeat successful evidence uploads", async () => {
   const { client, scope } = setup(); const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create, upload: imageApi.saveOrderImage };
   let uploads = 0, posts = 0; let cases: OrderCaseDetail[] = [];
-  orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => cases;
+  orderApi.getCustomerOrders = async () => [order(posts ? "DISPUTED" : "AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => cases;
   imageApi.saveOrderImage = async () => { uploads++; if (uploads === 2) throw new Error("Upload failed"); return [uploads + 100]; };
-  orderCasesApi.create = async request => { posts++; expect(request.imageIds).toEqual([101, 103]); cases = [detail()]; return 8; };
+  orderCasesApi.create = async request => { posts++; expect(request.imageIds).toEqual([101, 103]); cases = [{ ...detail(), caseImages: request.imageIds }]; return 8; };
   try {
     const first = capture(client, scope); first.select("DISPUTE"); first.addFiles([new File(["a"], "a.png"), new File(["b"], "b.png")]);
     await first.submit("Причина & ? = +"); expect(uploads).toBe(2); expect(posts).toBe(0);
@@ -170,6 +172,7 @@ test("shared busy/unknown guard blocks duplicate submits after remount; GET with
     const restored = capture(client, scope); expect(restored.state.outcome).toBe("unknown");
     await restored.checkResult(); await restored.submit("Duplicate"); expect(posts).toBe(1);
     expect(capture(client, scope, 43).state.comment).toBe("");
+    orderApi.getCustomerOrders = async () => [order("DISPUTED", 77)];
     orderCasesApi.list = async () => [detail("DISPUTE")]; await restored.checkResult();
     expect(capture(client, scope).state.outcome).toBe("accepted");
   } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
@@ -210,7 +213,7 @@ test("known rejection with failed GET blocks POST until explicit successful read
   const { client, scope } = setup(); const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
   let posts = 0, readFailure = false;
   orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)]; orderCasesApi.list = async () => { if (readFailure) throw new Error("GET unavailable"); return []; };
-  orderCasesApi.create = async () => { posts++; readFailure = true; throw new ApiError("Invalid", "INVALID_REQUEST", 400); };
+  orderCasesApi.create = async () => { posts++; readFailure = true; throw caseHttpError(400, "INVALID_REQUEST"); };
   try {
     const hook = capture(client, scope); hook.select("DISPUTE"); await hook.submit("Saved reason");
     expect(capture(client, scope).state.outcome).toBe("rejected"); await hook.submit("Duplicate"); expect(posts).toBe(1);
@@ -223,8 +226,8 @@ for (const malformed of [false, true]) test(`F08-A: контроль истор�
   const { client, scope } = setup();
   const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, adapter: authClient.defaults.adapter };
   let rows: OrderCaseDetail[] = [], posts = 0;
-  orderApi.getCustomerOrders = async () => [order("AWAITING_PAYMENT", 77)];
   orderCasesApi.list = async () => rows;
+  orderApi.getCustomerOrders = async () => [order(posts ? "DISPUTED" : "AWAITING_PAYMENT", 77)];
   authClient.defaults.adapter = async config => {
     posts++; rows = [detail()];
     return { config, status: 200, statusText: "OK", headers: {}, data: malformed ? "8.0" : "90" };
@@ -245,3 +248,84 @@ for (const malformed of [false, true]) test(`F08-A: контроль истор�
     client.clear(); scope.dispose();
   }
 });
+
+for (const kind of ["DISPUTE", "PAYMENT_APPEAL"] as const) {
+  const previousStatus = kind === "DISPUTE" ? "ON_THE_WAY" : "CANCELLED";
+  const finalStatus = kind === "DISPUTE" ? "FAILED" : "CANCELLED";
+  const resolved = (id: number): OrderCaseDetail => ({ caseImages: [77], orderStatus: finalStatus,
+    orderCase: { ...detail(kind, "RESOLVED").orderCase, id, previousOrderStatus: previousStatus, outcome: "BUYER", version: 1 } });
+  test(`F08-B ${kind}: граница, ID ответа, автор, доказательства и завершение до GET`, () => {
+    const intent: CreationIntent = { kind, previousStatus, actor: 1, floor: 8, orderId: 42, images: [77], comment: "Причина & ? = +", baselineKnown: true };
+    const row = resolved(9);
+    for (const patch of [{ actor: 3 }, { orderId: 88 }, { images: [78] }, { floor: 9 }, { baselineKnown: false }]) {
+      expect(matchCreatedCase([row], { ...intent, ...patch }, finalStatus).confirmed).toBe(false);
+    }
+    expect(matchCreatedCase([row], intent, "BOOKED").confirmed).toBe(false);
+    expect(matchCreatedCase([row], intent, finalStatus, 10).confirmed).toBe(false);
+    expect(matchCreatedCase([row, resolved(10)], intent, finalStatus, 9).confirmed).toBe(true);
+    expect(matchCreatedCase([row], intent, finalStatus).confirmed).toBe(true);
+  });
+  for (const orderRead of ["fresh", "stale", "failed"]) test(`F08-B ${kind}: исчезновение кандидата после remount, GET заказа ${orderRead}`, async () => {
+    const { client, scope } = setup();
+    const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
+    let posts = 0;
+    let rows: OrderCaseDetail[] = [];
+    orderApi.getCustomerOrders = async () => {
+      if (rows.length === 2 && orderRead === "failed") throw new Error("GET заказа недоступен");
+      return [order(rows.length === 2 && orderRead === "stale" ? "DISPUTED" : posts ? finalStatus : previousStatus, 77)];
+    };
+    orderCasesApi.list = async () => rows;
+    orderCasesApi.create = async () => { posts++; rows = [resolved(9), resolved(10)]; throw new Error("Нет ответа"); };
+    try {
+      const hook = capture(client, scope);
+      hook.select(kind);
+      await hook.submit("Причина & ? = +");
+      expect(capture(client, scope).state).toMatchObject({ outcome: "unknown", ambiguous: true, checked: false });
+      client.removeQueries({ queryKey: scope.key(orderQueryKeys.cases(42)), exact: true });
+      client.removeQueries({ queryKey: scope.key(orderQueryKeys.customerOrders()), exact: true });
+      const nextScope = createPrivateScope(2, () => true);
+      expect(capture(client, nextScope).state.outcome).toBe("draft");
+      nextScope.dispose();
+      rows = [resolved(9)];
+      await capture(client, scope).checkResult();
+      await capture(client, scope).submit("Повтор");
+      expect(capture(client, scope).state).toMatchObject({ ambiguous: true, checked: false, outcome: "unknown" });
+      expect(posts).toBe(1);
+    } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
+  });
+  test(`F08-B ${kind}: пустая история и постороннее решение после 409 не разрешают второй POST`, async () => {
+    const { client, scope } = setup();
+    const original = { list: orderCasesApi.list, orders: orderApi.getCustomerOrders, create: orderCasesApi.create };
+    let posts = 0;
+    let rows: OrderCaseDetail[] = [];
+    orderApi.getCustomerOrders = async () => [order(previousStatus, 77)];
+    orderCasesApi.list = async () => rows;
+    orderCasesApi.create = async request => {
+      posts++;
+      if (kind === "PAYMENT_APPEAL") rows = [9, 10].map(id => {
+        const row = resolved(id);
+        return { ...row, orderCase: { ...row.orderCase, openingComment: request.comment } };
+      });
+      throw caseHttpError(409, kind === "DISPUTE" ? "ORDER_CASE_ALREADY_OPEN" : "PAYMENT_APPEAL_ALREADY_EXISTS");
+    };
+    try {
+      const hook = capture(client, scope);
+      hook.select(kind);
+      await hook.submit("Причина");
+      if (kind === "PAYMENT_APPEAL") expect(capture(client, scope).state).toMatchObject({ outcome: "draft", ambiguous: false, appealExists: true });
+      await capture(client, scope).checkResult();
+      rows = [detail("CANCELLATION_REQUEST", "RESOLVED")];
+      await capture(client, scope).checkResult();
+      await capture(client, scope).submit("Повтор");
+      expect(posts).toBe(1);
+      if (kind === "PAYMENT_APPEAL") {
+        expect(capture(client, scope).appealExists).toBeTruthy();
+        orderApi.getCustomerOrders = async () => [order("ON_THE_WAY", 77)];
+        orderCasesApi.create = async request => { expect(request.kind).toBe("DISPUTE"); posts++; return 99; };
+        capture(client, scope).select("DISPUTE");
+        await capture(client, scope).submit("Новый спор");
+        expect(posts).toBe(2);
+      } else expect(capture(client, scope).state.outcome).toBe("rejected");
+    } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
+  });
+}

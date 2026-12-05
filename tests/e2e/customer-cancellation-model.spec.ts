@@ -3,10 +3,11 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { InternalAxiosRequestConfig } from "axios";
 import { authClient } from "@/shared/api";
 import { createPrivateScope } from "@/shared/lib/query";
-import { customerCancellation, competingOrderWrite, orderQueryKeys, postCustomerCancellation, type OrderStatus } from "@/entities/order";
+import { customerCancellation, competingOrderWrite, orderCaseWriteBlocked, orderQueryKeys, postCustomerCancellation, type OrderStatus } from "@/entities/order";
 import { customerPaymentState } from "@/features/order-payment/model/customerPaymentState";
+import { adminCaseFixture } from "./helpers/admin";
 import { orderCalculation } from "./helpers/orderCalculation";
-import { observeOrderCases, readParticipantCases } from "@/entities/order/model/orderCaseEvidence";
+import { observeAdminCase, observeOrderCases, orderCaseEvidence, readParticipantCases } from "@/entities/order/model/orderCaseEvidence";
 import { cancellationHistoryAgrees, cancellationReserved, orderCasesApi, getOrderPaymentBreakdown, type OrderCaseKind, type OrderCaseDetail } from "@/entities/order";
 
 const direct = ["BOOKED", "AWAITING_PREPAYMENT", "AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "AWAITING_PAYMENT_APPROVAL"];
@@ -193,4 +194,71 @@ test("F06: взаимный резерв одной покупки и незав
       }
     }
   } finally { client.clear(); scope.dispose(); }
+});
+
+for (const outcome of ["REJECTED", "CANCELLED"] as const) test(`F08-B: адресный ${outcome} дополняет неполную историю заказа`, () => {
+  const client = new QueryClient();
+  const scope = createPrivateScope(1, () => true);
+  const open = adminCaseFixture(301, "CANCELLATION_REQUEST", "AWAITING_PAYMENT", 201);
+  const next = adminCaseFixture(302, "DISPUTE", "AWAITING_PAYMENT", 201);
+  const terminal: OrderCaseDetail = { ...open, orderStatus: outcome === "CANCELLED" ? "CANCELLED" : open.orderStatus,
+    orderCase: { ...open.orderCase, state: "RESOLVED", version: 2, resolvedBy: 1, outcome } };
+  try {
+    observeOrderCases(client, scope, 201, outcome === "CANCELLED" ? [{}] : [open, {}]);
+    observeAdminCase(client, scope, 301, terminal);
+    expect(orderCaseEvidence(client, scope, 201)).toMatchObject({ incomplete: true, open: [], cancelled: outcome === "CANCELLED" });
+    client.removeQueries({ queryKey: scope.key(orderQueryKeys.cases(201)), exact: true });
+    observeOrderCases(client, scope, 201, []);
+    expect(cancellationReserved(client, scope, 201)).toBe(outcome === "CANCELLED");
+    expect(observeOrderCases(client, scope, 201, [open])).toEqual([]);
+    expect(cancellationReserved(client, scope, 201)).toBe(outcome === "CANCELLED");
+    observeOrderCases(client, scope, 201, [next, {}]);
+    // Статус заказа в деталях относится к моменту чтения: после решения уже открыт новый спор.
+    observeAdminCase(client, scope, 301, { ...terminal, orderStatus: "DISPUTED" });
+    expect(orderCaseEvidence(client, scope, 201)?.open.map(row => row.orderCase?.id)).toEqual([302]);
+    expect(orderCaseEvidence(client, scope, 201)?.incomplete).toBe(true);
+    expect(cancellationReserved(client, scope, 202)).toBe(false);
+    const unrelated = { ...open, orderCase: { ...open.orderCase, orderId: 202 } };
+    observeOrderCases(client, scope, 202, [unrelated]);
+    expect(orderCaseEvidence(client, scope, 202)?.open.map(row => row.orderCase?.id)).toEqual([301]);
+  } finally { client.clear(); scope.dispose(); }
+});
+
+test("F08-B: создание учитывает резервы чека, review, доставки и отмены только своего заказа", () => {
+  const client = new QueryClient();
+  const scope = createPrivateScope(1, () => true);
+  const other = createPrivateScope(2, () => true);
+  try {
+    const cases: [readonly unknown[], object][] = [
+      [orderQueryKeys.reviewAttempt(42), { blocked: true, phase: "unknown" }],
+      [orderQueryKeys.adminReviewAttempt(10, 42), { blocked: true, phase: "preparing" }],
+      [["customerPaymentAttempt", 42, 1, "full"], { phase: "unknown" }],
+      [["customerPaymentAttempt", 42, 1, "prepayment"], { busy: true }],
+      [["deliveryAttempt", "seller", 42], { phase: "unknown" }],
+      [["deliveryAttempt", "admin", 10, 42], { phase: "pending" }],
+      [["adminOrderCancel", 10, 42], { unknown: true }],
+    ];
+    const create = scope.key(["orderCaseCreate", 42]);
+    client.setQueryData(create, { busy: true });
+    expect(competingOrderWrite(client, scope, 42, 10, 1, { create: "DISPUTE" })).toBe(false);
+    for (const [key, value] of cases) {
+      client.setQueryData(scope.key(key), value);
+      expect(competingOrderWrite(client, scope, 42, 10, 1, { create: "DISPUTE" })).toBe(true);
+      expect(competingOrderWrite(client, scope, 43, 10, 1, { create: "DISPUTE" })).toBe(false);
+      expect(competingOrderWrite(client, other, 42, 10, 1, { create: "DISPUTE" })).toBe(false);
+      client.removeQueries({ queryKey: scope.key(key), exact: true });
+      expect(competingOrderWrite(client, scope, 42, 10, 1, { create: "DISPUTE" })).toBe(false);
+    }
+    for (const attempt of [{ busy: true }, { outcome: "unknown" }, { outcome: "accepted", checked: false }]) {
+      client.setQueryData(create, attempt);
+      expect(customerPaymentState(client, scope, 42, 10, 1, "full").otherBusy()).toBe(true);
+      expect(orderCaseWriteBlocked(client, scope, 42)).toBe(true);
+    }
+    client.setQueryData(create, { outcome: "rejected", rejection: "BAD_REQUEST" });
+    expect(orderCaseWriteBlocked(client, scope, 42)).toBe(false);
+    client.setQueryData(create, { outcome: "accepted", checked: true });
+    expect(orderCaseWriteBlocked(client, scope, 42)).toBe(false);
+    client.setQueryData(create, { outcome: "rejected", rejection: "ORDER_CASE_ALREADY_OPEN" });
+    expect(cancellationReserved(client, scope, 42, { ownCreate: true })).toBe(true);
+  } finally { client.clear(); scope.dispose(); other.dispose(); }
 });

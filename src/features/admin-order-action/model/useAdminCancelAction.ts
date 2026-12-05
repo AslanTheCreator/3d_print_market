@@ -121,7 +121,7 @@ export function useAdminCancelAction({ order, session, changed }: {
 
   const checkResult = async () => {
     const current = getState();
-    if (reviewBlocked() || current.busy || (!current.unknown && !current.accepted) || !isCurrent() || !hasAccess()) return false;
+    if (current.busy || (!current.unknown && !current.accepted) || !isCurrent() || !hasAccess()) return false;
     update({ busy: true, error: undefined });
     try { return current.accepted ? await refresh() : await readResult(); }
     catch (error) { update({ error }); return false; }

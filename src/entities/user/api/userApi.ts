@@ -21,8 +21,17 @@ export const userApi = {
     });
     return data ?? [];
   },
-  async getProfileUser(signal?: AbortSignal): Promise<UserProfileModel> {
-    const { data } = await authClient.get<UserProfileModel>(API_URL_PROFILE, { signal });
+  async getProfileUser(signal?: AbortSignal, exactActor = false): Promise<UserProfileModel> {
+    const { data } = await authClient.get<UserProfileModel>(API_URL_PROFILE, { signal, ...(exactActor && {
+      responseType: "text" as const,
+      transformResponse(raw: string, _headers: unknown, status?: number) {
+        if (status !== 200) { try { return JSON.parse(raw); } catch { return raw; } }
+        return JSON.parse(raw, (key, value, context?: { source?: string }) => {
+          if (key === "id" && (!Number.isSafeInteger(value) || value <= 0 || context?.source !== String(value))) throw new Error("Некорректный ID профиля");
+          return value;
+        });
+      },
+    }) });
     return data;
   },
   async updateUser(userData: UserUpdateModel): Promise<number> {

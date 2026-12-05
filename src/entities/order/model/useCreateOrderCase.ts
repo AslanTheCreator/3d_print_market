@@ -8,7 +8,10 @@ export function useCreateOrderCase() {
   const client = useQueryClient();
   const scope = usePrivateScope();
   return usePrivateMutation({
-    mutationFn: ({ signal, ...request }: CreateOrderCaseRequest & { signal?: AbortSignal }) => orderCasesApi.create(request, signal),
+    mutationFn: ({ signal, beforeSend, ...request }: CreateOrderCaseRequest & { signal?: AbortSignal; beforeSend?: () => void }) => {
+      beforeSend?.();
+      return orderCasesApi.create(request, signal);
+    },
     retry: false,
     networkMode: "always",
     onSuccess: (_, { orderId }) => {

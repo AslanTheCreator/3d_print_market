@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  adminOrderCaseKeys, adminOrderCasesApi, adminOrderKeys, cancellationReserved, casesAllowDelivery, hasAdminOrderCaseAccess,
+  adminOrderCaseKeys, readAdminCase, adminOrderKeys, cancellationReserved, casesAllowDelivery, hasAdminOrderCaseAccess,
   hasAgentId, hasTermsVersion, invalidateDeliveryReads, knownOpenAdminCase, orderQueryKeys, orderTermsApi,
   readDeliveryCases, readDeliveryOrder, type AdminOrderFilter, type AdminOrderDto,
   type DeliveryTermsRequest, type OrderCaseDetail, type TermsOrder,
@@ -69,7 +69,7 @@ export function useDeliveryTermsEditor({ order, context, available }: EditorProp
       const caseId = cachedCase();
       if (caseId) {
         const detail = await client.fetchQuery({ queryKey: adminOrderCaseKeys.detail(scope.id, caseId), retry: false, staleTime: 0,
-          queryFn: ({ signal }) => adminOrderCasesApi.detail(caseId, signal) });
+          queryFn: ({ signal }) => readAdminCase(client, scope, caseId, signal) });
         if (detail.orderCase?.orderId !== orderId || detail.orderCase.state !== "RESOLVED" || cachedCase()) throw new Error(openCase);
       }
     }

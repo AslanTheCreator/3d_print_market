@@ -14,8 +14,8 @@ async function fill(page: Page, outcome: OrderCaseResolutionOutcome = "REJECTED"
   await forms(page).getByRole("combobox", { name: "Исход", exact: true }).click(); await page.getByRole("option", { name: labels[outcome], exact: true }).click();
   await forms(page).getByLabel("Комментарий решения", { exact: true }).fill(comment);
 }
-async function setup(page: Page, baseURL?: string, kind: OrderCaseKind = "CANCELLATION_REQUEST", previous: OrderStatus = "AWAITING_PAYMENT") {
-  const state = await setupAdmin(page, baseURL); state.cases = [adminCaseFixture(301, kind, previous)]; state.orders[0].actualStatus = state.cases[0].orderStatus!;
+async function setup(page: Page, baseURL?: string, kind: OrderCaseKind = "CANCELLATION_REQUEST", previous: OrderStatus = "AWAITING_PAYMENT", version = 1) {
+  const state = await setupAdmin(page, baseURL); state.cases = [adminCaseFixture(301, kind, previous)]; state.cases[0].orderCase!.version = version; state.orders[0].actualStatus = state.cases[0].orderStatus!;
   await page.goto("/admin/order-cases"); await open(page); return state;
 }
 async function close(page: Page, dirty = false) {
@@ -24,7 +24,7 @@ async function close(page: Page, dirty = false) {
 }
 
 for (const method of ["POST", "PUT"] as const) test(`F08-A ${method}: неполные детали при прямом submit требуют новой ручной отправки`, async ({ page, baseURL }) => {
-  const state = await setup(page, baseURL);
+  const state = await setup(page, baseURL, "CANCELLATION_REQUEST", "AWAITING_PAYMENT", 0);
   await fill(page);
   await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/review");
   const detail = state.cases[0].orderCase!;
@@ -59,6 +59,9 @@ for (const method of ["POST", "PUT"] as const) test(`F08-A ${method}: непол
     await expect(button).toBeEnabled();
     expect(state.writes).toHaveLength(0);
   }
+  await button.click();
+  await expect(forms(page).getByRole("status")).toContainText("Данные обращения изменились");
+  expect(state.writes).toHaveLength(0);
   await button.click();
   await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
   expect(state.writes.map(write => write.method)).toEqual([method]);
@@ -191,7 +194,7 @@ for (const mode of ["lost applied", "lost not applied", "accepted GET failure", 
     await forms(page).getByRole("button", { name: "Проверить результат операции" }).click();
     if (mode === "lost not applied") {
       await expect(forms(page).getByRole("status")).toContainText("Результат пока не подтверждён");
-      state.cases[0].orderCase = { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: comment };
+      state.cases[0].orderCase = { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "REJECTED", version: 2, resolvedBy: 1, resolutionComment: comment };
       await forms(page).getByRole("button", { name: "Проверить результат операции" }).click();
     }
     await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
@@ -214,9 +217,9 @@ test("pending resolve blocks duplicate POST, competing PUT, Escape and close", a
 
 for (const code of ["ORDER_CASE_ALREADY_RESOLVED", "ORDER_CASE_INVALID_TRANSITION", "ORDER_CASE_INVALID_OUTCOME"] as const) test(`${code}: control GET and server decision preserve rejected input`, async ({ page, baseURL }) => {
   const state = await setup(page, baseURL); state.caseWriteStatus = code === "ORDER_CASE_ALREADY_RESOLVED" ? 409 : 400; state.caseWriteCode = code;
-  if (code === "ORDER_CASE_ALREADY_RESOLVED") state.caseCompeting = { ...adminCaseFixture(), orderCase: { ...adminCaseFixture().orderCase, state: "RESOLVED", outcome: "BUYER", resolutionComment: "Решение другого администратора", resolvedBy: 9 } };
+  if (code === "ORDER_CASE_ALREADY_RESOLVED") state.caseCompeting = { ...state.cases[0], orderCase: { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "REJECTED", version: 2, resolutionComment: "Решение другого администратора", resolvedBy: 9 } };
   await fill(page); await accept(page).click();
-  await expect(forms(page).getByRole("status")).toContainText(code === "ORDER_CASE_ALREADY_RESOLVED" ? "Другой администратор уже завершил" : code === "ORDER_CASE_INVALID_TRANSITION" ? "Состояние или версия" : "Этот исход недопустим");
+  await expect(forms(page).getByRole("status")).toContainText(code === "ORDER_CASE_ALREADY_RESOLVED" ? "другой ADMIN #9" : code === "ORDER_CASE_INVALID_TRANSITION" ? "Состояние или версия" : "Этот исход недопустим");
   await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment); expect(state.writes).toHaveLength(1);
   if (code === "ORDER_CASE_ALREADY_RESOLVED") { await expect(drawer(page).getByTestId("order-case-card")).toContainText("Решение другого администратора"); await expect(accept(page)).toBeDisabled(); }
   else { state.caseWriteStatus = 200; await expect(accept(page)).toBeEnabled(); await accept(page).click(); await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён"); }
@@ -224,16 +227,16 @@ for (const code of ["ORDER_CASE_ALREADY_RESOLVED", "ORDER_CASE_INVALID_TRANSITIO
 
 test("fresh detail prevents a stale decision when another admin resolves before submit", async ({ page, baseURL }) => {
   const state = await setup(page, baseURL); await fill(page);
-  state.cases[0].orderCase = { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "CANCELLED", resolutionComment: "Решено ранее" };
+  state.cases[0].orderCase = { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "CANCELLED", version: 2, resolutionComment: "Решено ранее" };
   await accept(page).click(); await expect(forms(page).getByRole("status")).toContainText("Обращение изменилось"); expect(state.writes).toHaveLength(0);
   await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment); await expect(accept(page)).toBeDisabled();
 });
 
 test("Telegram ALREADY_RESOLVED shows the competing decision and retains the unsaved URL", async ({ page, baseURL }) => {
   const state = await setup(page, baseURL); state.caseWriteStatus = 409; state.caseWriteCode = "ORDER_CASE_ALREADY_RESOLVED";
-  state.caseCompeting = { ...adminCaseFixture(), orderCase: { ...adminCaseFixture().orderCase, state: "RESOLVED", outcome: "BUYER", resolutionComment: "Конкурентное решение" } };
+  state.caseCompeting = { ...state.cases[0], orderCase: { ...state.cases[0].orderCase, state: "RESOLVED", version: 2, resolvedBy: 9, outcome: "REJECTED", resolutionComment: "Конкурентное решение" } };
   await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/unsaved"); await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
-  await expect(forms(page).getByRole("status")).toContainText("Другой администратор уже завершил");
+  await expect(forms(page).getByRole("status")).toContainText("другой ADMIN #9");
   await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/unsaved");
   await expect(drawer(page).getByTestId("order-case-card")).toContainText("Конкурентное решение"); expect(state.writes).toHaveLength(1);
 });
@@ -253,7 +256,7 @@ test("concurrent Telegram edit requires explicit review and untouched field foll
   const state = await setup(page, baseURL);
   await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/draft"); state.cases[0].orderCase!.telegramUrl = "https://t.me/newer";
   await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
-  await expect(forms(page).getByRole("status")).toContainText("Ссылка изменена другим администратором");
+  await expect(forms(page).getByRole("status")).toContainText("Сохранённая ссылка изменилась");
   await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/draft"); expect(state.writes).toHaveLength(0);
   await expect(drawer(page).getByRole("link", { name: "Обсуждение в Telegram" })).toHaveAttribute("href", "https://t.me/newer");
   await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
@@ -343,4 +346,78 @@ for (const command of ["resolve", "telegram-url"] as const) test(`F08-A ${comman
   else await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/discuss");
   const button = command === "resolve" ? accept(page) : forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" });
   await checkCaseRefresh(page, baseURL!, `**/order-cases/301/${command}?*`, command === "resolve" ? "POST" : "PUT", () => button.click());
+});
+
+for (const method of ["POST", "PUT"] as const) test(`F08-B ADMIN ${method}: HTTP 418 оставляет только GET даже после неудачной сверки`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: method === "POST" ? 393 : 1280, height: 900 });
+  const state = await setup(page, baseURL);
+  state.caseWriteStatus = 418;
+  state.caseWriteCode = "ORDER_CASE_INVALID_TRANSITION";
+  if (method === "POST") { await fill(page); await accept(page).click(); }
+  else {
+    await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/recheck");
+    await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
+  }
+  const check = forms(page).getByRole("button", { name: "Проверить результат операции" });
+  await expect(check).toBeEnabled();
+  state.caseReadStatus = 503;
+  await check.click();
+  const retry = drawer(page).getByRole("button", { name: "Повторить", exact: true });
+  await expect(retry).toBeEnabled();
+  state.caseReadStatus = 200;
+  await retry.click();
+  await expect(check).toBeEnabled();
+  await check.click();
+  await expect(check).toBeEnabled();
+  await forms(page).getByRole("form", { name: method === "POST" ? "Решение обращения" : "Ссылка обсуждения" })
+    .evaluate(el => (el as HTMLFormElement).requestSubmit());
+  expect(state.writes.map(write => write.method)).toEqual([method]);
+});
+
+for (const command of ["resolve", "telegram"] as const) test(`F08-B: ${command} после GC восстанавливает только GET`, async ({ page, baseURL }) => {
+  await page.clock.install();
+  const state = await setup(page, baseURL);
+  state.caseAbort = true;
+  const url = "https://t.me/discussion";
+  if (command === "resolve") {
+    await fill(page);
+    await accept(page).click();
+  } else {
+    await forms(page).getByLabel("Telegram-ссылка").fill(url);
+    await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
+  }
+  const check = forms(page).getByRole("button", { name: "Проверить результат операции" });
+  await expect(check).toBeEnabled();
+  await close(page, true);
+  await page.clock.fastForward(310_000);
+  await open(page);
+  await expect(check).toBeEnabled();
+  await check.click();
+  await expect(check).toBeEnabled();
+  await forms(page).getByRole("form", { name: command === "resolve" ? "Решение обращения" : "Ссылка обсуждения" })
+    .evaluate(el => (el as HTMLFormElement).requestSubmit());
+  const item = state.cases[0].orderCase!;
+  if (command === "resolve") Object.assign(item, { state: "RESOLVED", version: 2, outcome: "REJECTED", resolvedBy: 1, resolutionComment: comment });
+  else item.telegramUrl = url;
+  await check.click();
+  await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
+  expect(state.writes.map(write => write.method)).toEqual([command === "resolve" ? "POST" : "PUT"]);
+});
+
+test("две вкладки одного ADMIN сохраняют ввод без утверждения об авторе ссылки", async ({ page, context, baseURL }) => {
+  const first = await setup(page, baseURL);
+  await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/first");
+  const other = await context.newPage();
+  const second = await setupAdmin(other, baseURL);
+  second.cases = first.cases;
+  await other.goto("/admin/order-cases");
+  await open(other);
+  await forms(other).getByLabel("Telegram-ссылка").fill("https://t.me/second");
+  await forms(other).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
+  await expect(forms(other).getByRole("status")).toContainText("Результат операции подтверждён");
+  await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
+  await expect(forms(page).getByRole("status")).toContainText("Сохранённая ссылка изменилась");
+  await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/first");
+  expect(first.writes).toHaveLength(0);
+  expect(second.writes.map(write => write.method)).toEqual(["PUT"]);
 });

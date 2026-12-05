@@ -26,6 +26,6 @@ export function customerPaymentState(client: QueryClient, scope: PrivateScope, o
   const key = scope.key([...prefix, stage]);
   const other = scope.key([...prefix, stage === "full" ? "prepayment" : "full"]);
   const adminReview = scope.key(orderQueryKeys.adminReviewAttempt(agentId, orderId));
-  return paymentAttemptStore(client, scope, orderId, agentId, key, [other, adminReview, scope.key(orderQueryKeys.cancelAttempt(orderId)), scope.key(orderQueryKeys.cases(orderId)), scope.key(orderQueryKeys.caseEvidence(orderId))], protectedAttempt,
+  return paymentAttemptStore(client, scope, orderId, agentId, key, [scope.key(["orderCaseCreate", orderId]), other, adminReview, scope.key(orderQueryKeys.cancelAttempt(orderId)), scope.key(orderQueryKeys.cases(orderId)), scope.key(orderQueryKeys.caseEvidence(orderId))], protectedAttempt,
     () => cancellationReserved(client, scope, orderId) || protectedAttempt(client.getQueryData<Attempt>(other)) || !!client.getQueryData<{ blocked: boolean }>(adminReview)?.blocked);
 }

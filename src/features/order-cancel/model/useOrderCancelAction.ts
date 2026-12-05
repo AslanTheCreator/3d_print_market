@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
-import { orderCaseEvidence, getOrderStatusMeta, hasTermsVersion, orderApi, orderQueryKeys, useCancelOrder } from "@/entities/order";
+import { orderCaseWriteBlocked, getOrderStatusMeta, hasTermsVersion, orderApi, orderQueryKeys, useCancelOrder } from "@/entities/order";
 import type { ListOrdersDto, OrderCancel, OrderStatus } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
@@ -16,6 +16,7 @@ interface OrderCancelActionResult {
   cancelOrder: (params: OrderCancel, onOperationSuccess?: () => void) => Promise<void>;
   isPending: boolean;
   reviewBlocked: boolean;
+  caseBlocked: boolean;
   isAccepted: boolean;
   draft: { reason: string; comment: string };
   setDraft: (draft: Partial<CancelActionState["draft"]>) => void;
@@ -57,15 +58,13 @@ export const useOrderCancelAction = ({
   const actionHash = hashKey(actionKey);
   const reviewKey = scope.key(orderQueryKeys.reviewAttempt(order.orderId));
   const adminReviewKey = scope.key(orderQueryKeys.adminReviewAttempt(order.product.sellerId, order.orderId));
-  const hashes = [actionHash, hashKey(reviewKey), hashKey(adminReviewKey), hashKey(scope.key(orderQueryKeys.caseEvidence(order.orderId)))];
+  const hashes = [actionHash, hashKey(scope.key(["orderCaseCreate", order.orderId])), hashKey(reviewKey), hashKey(adminReviewKey), hashKey(scope.key(orderQueryKeys.caseEvidence(order.orderId)))];
   const subscribe = (notify: () => void) => queryClient.getQueryCache().subscribe(event => {
     if (hashes.includes(event.query.queryHash)) notify();
   });
   const getState = () => queryClient.getQueryData<CancelActionState>(actionKey) ?? initialState;
-  const caseBlocked = () => {
-    const known = orderCaseEvidence(queryClient, scope, order.orderId);
-    return !!known && (known.open.length > 0 || known.cancelled || known.incomplete);
-  };
+  const caseBlocked = () => orderCaseWriteBlocked(queryClient, scope, order.orderId);
+  const caseRestriction = useSyncExternalStore(subscribe, caseBlocked, caseBlocked);
   const reviewBlocked = () => caseBlocked() || !!queryClient.getQueryData<{ blocked: boolean }>(reviewKey)?.blocked ||
     !!queryClient.getQueryData<{ blocked: boolean }>(adminReviewKey)?.blocked;
   const state = useSyncExternalStore(subscribe, getState, getState);
@@ -138,10 +137,15 @@ export const useOrderCancelAction = ({
     }
     const version = cached?.termsVersion;
     update({ busy: true, versionAtStart: hasTermsVersion(version) ? version : undefined, recoveryMessage: "" });
+    let dispatched = false;
     try {
-      await mutation.mutateAsync({ orderId: order.orderId, ...params });
+      await mutation.mutateAsync({ orderId: order.orderId, ...params, beforeSend: () => {
+        if (!isCurrent() || reviewBlocked() || currentOrder.current.actualStatus !== "BOOKED") throw new Error("Условия отмены изменились");
+        dispatched = true;
+      } });
       if (scope.isCurrent()) complete(onOperationSuccess);
     } catch (error) {
+      if (!dispatched) return;
       // Ошибка показана уведомлением; caller сохраняет ввод для повтора.
       if (!scope.isCurrent()) return;
       if (isCurrent()) showNotification("Не удалось подтвердить отмену заказа. Проверяем результат.", "error");
@@ -157,6 +161,7 @@ export const useOrderCancelAction = ({
     cancelOrder,
     isPending: state.busy,
     reviewBlocked: blocked,
+    caseBlocked: caseRestriction,
     isAccepted: state.accepted,
     draft: state.draft,
     setDraft: draft => update({ draft: { ...getState().draft, ...draft } }),

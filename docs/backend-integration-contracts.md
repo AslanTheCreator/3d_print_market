@@ -293,6 +293,21 @@ resolve и GIVEAWAY_WINDOW_OVERLAP для создания/настроек ро
 | 400 | GIVEAWAY_WINDOW_OVERLAP | Пересечение включённых периодов; подсветить даты |
 | 400 | BAD_REQUEST / INVALID_REQUEST | Пустой comment — BAD_REQUEST; часть общей валидации — INVALID_REQUEST |
 
+В Java v1.39 создание DISPUTE и PAYMENT_APPEAL, resolve и изменение Telegram-ссылки
+выполняются в транзакциях. Обе записи ADMIN требуют OPEN. Для создания учитывается
+ORDER_CASE_ALREADY_OPEN, для апелляции дополнительно PAYMENT_APPEAL_ALREADY_EXISTS.
+Для записей ADMIN используется ORDER_CASE_ALREADY_RESOLVED, для resolve также
+ORDER_CASE_INVALID_OUTCOME. Общие подтверждённые отказы включают 400 BAD_REQUEST,
+INVALID_REQUEST, ORDER_CASE_INVALID_TRANSITION и 403 ACCESS_DENIED. На клиенте
+401 TOKEN_INVALID_OR_EXPIRED учитывается после успешного refresh той же сессии.
+Привязка 404 ORDER_NOT_FOUND и IMAGE_NOT_FOUND к этим четырём операциям не подтверждена.
+Неизвестные пары сохраняют необходимость сверки.
+
+У 409 создания отсутствует ID блокирующего обращения. У resolve отсутствует
+expectedVersion, у Telegram-ссылки — автор последнего изменения. Без ID операции
+одинаковые попытки одного аккаунта из разных вкладок могут быть неразличимы.
+Транзакции и конкуренция на работающем профиле legacy требуют интеграционной приёмки.
+
 Допустимые исходы решения сохраняются из бизнес-правил выше. N2 закрыт полем
 currency в OrderCaseDetail; его отсутствие в старом ответе не разрешает угадывать валюту.
 

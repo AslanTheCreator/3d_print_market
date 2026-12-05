@@ -1,7 +1,13 @@
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { observeAdminCase } from "@/entities/order/model/orderCaseEvidence";
+import { usePaymentReview } from "@/features/order-payment/model/usePaymentReview";
+import { reviewTerms } from "@/features/order-payment/model/reviewEvidence";
+import { adminCaseFixture, adminOrderFixture } from "./helpers/admin";
 import { expect, test } from "@playwright/test";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { adminOrderKeys, invalidateDeliveryReads, orderQueryKeys } from "@/entities/order";
-import { createPrivateScope } from "@/shared/lib/query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { adminOrderKeys, invalidateDeliveryReads, orderPaymentApi, orderQueryKeys, type AdminOrderDto } from "@/entities/order";
+import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
 
 test("admin review refreshes visible global, agent and participant reads without touching another agent or session", async () => {
   const client = new QueryClient();
@@ -48,4 +54,30 @@ test("admin clears only the participant row belonging to the reviewed agent", as
     scope.dispose();
     client.clear();
   }
+});
+
+test("F08-B: уже открытый review ADMIN проверяет серверную отмену при прямом submit", async () => {
+  const client = new QueryClient();
+  const scope = createPrivateScope(1, () => true);
+  const order = { ...adminOrderFixture(201, "AWAITING_PAYMENT_APPROVAL"), paymentProofImageId: 77 } as AdminOrderDto;
+  const context = { role: "admin", session: 1, agentId: 2, filter: { page: 0 } } as const;
+  client.setQueryData(["admin", 1, "access"], { role: "ADMIN", id: 1 });
+  client.setQueryData(adminOrderKeys.list(1, context.filter), [order]);
+  let hook!: ReturnType<typeof usePaymentReview>;
+  function Probe() { hook = usePaymentReview(order, true, context, 1); return null; }
+  const original = { approve: orderPaymentApi.approve, returnPayment: orderPaymentApi.returnPayment };
+  let posts = 0;
+  const unexpected = async () => { posts++; throw new Error("Несовместимая запись"); };
+  try {
+    Object.assign(orderPaymentApi, { approve: unexpected, returnPayment: unexpected });
+    renderToString(createElement(QueryClientProvider, { client }, createElement(PrivateScopeContext.Provider, { value: scope }, createElement(Probe))));
+    expect(hook.actions.actions).toEqual(["approve", "return"]);
+    const detail = adminCaseFixture(301, "CANCELLATION_REQUEST", "AWAITING_PAYMENT_APPROVAL", 201);
+    detail.orderStatus = "CANCELLED";
+    Object.assign(detail.orderCase!, { state: "RESOLVED", version: 5, outcome: "CANCELLED", resolvedBy: 9 });
+    observeAdminCase(client, scope, 301, detail);
+    for (const action of ["approve", "return"] as const) await hook.submit(action, "Чек", reviewTerms(order), () => true);
+    expect(client.getQueryState(scope.key(orderQueryKeys.adminReviewAttempt(2, 201)))).toBeUndefined();
+    expect(posts).toBe(0);
+  } finally { Object.assign(orderPaymentApi, original); client.clear(); scope.dispose(); }
 });

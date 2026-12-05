@@ -53,7 +53,7 @@ const quickReasons = {
 };
 
 export const CancelOrderDialog = (props: CancelOrderDialogProps) => props.userRole === "customer"
-  ? <BuyerCancelDialog {...props} /> : <SellerCancelDialog {...props} />;
+  ? <BuyerCancelDialog {...props} /> : <SellerCancelWithAction {...props} />;
 
 function BuyerCancelDialog(props: CancelOrderDialogProps) {
   const action = useBuyerCancellation(props.order, props.open);
@@ -67,13 +67,17 @@ function BuyerCancelDialog(props: CancelOrderDialogProps) {
     historyError={history.isError} retryHistory={() => void Promise.all([history.refetch(), action.refreshOrder()])} />;
 }
 
-function SellerCancelDialog(props: CancelOrderDialogProps) {
+function SellerCancelWithAction(props: CancelOrderDialogProps) {
   const action = useOrderCancelAction(props);
-  return <CancelForm {...props} cancelOrderAction={action} ready mode={props.order.actualStatus === "BOOKED" ? "direct" : "unavailable"} />;
+  return <SellerCancelDialog {...props} cancelOrderAction={action} />;
+}
+
+export function SellerCancelDialog(props: CancelOrderDialogProps & { cancelOrderAction: ReturnType<typeof useOrderCancelAction> }) {
+  return <CancelForm {...props} ready mode={props.order.actualStatus === "BOOKED" ? "direct" : "unavailable"} />;
 }
 
 const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancelOrderAction, ready, mode, openCase, historyError, retryHistory }:
-  CancelOrderDialogProps & { cancelOrderAction: ReturnType<typeof useOrderCancelAction>; ready: boolean; mode: CustomerCancellation;
+  CancelOrderDialogProps & { cancelOrderAction: Omit<ReturnType<typeof useOrderCancelAction>, "caseBlocked">; ready: boolean; mode: CustomerCancellation;
     openCase?: OrderCaseDetail; historyError?: boolean; retryHistory?: () => void }) => {
   const actionsAvailable = useOrderActionsAvailable(order.orderId);
   const lock = useRef(false);

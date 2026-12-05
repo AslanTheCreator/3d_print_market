@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { adminReviewFixture } from "./helpers/adminPaymentReview";
-import { adminOrderFixture, setupAdmin } from "./helpers/admin";
+import { adminCaseFixture, adminOrderFixture, setupAdmin } from "./helpers/admin";
 import { fulfillJson } from "./helpers/mobileAccount";
 
 for (const prepayment of [true, false]) for (const action of ["approve", "return"] as const) {
@@ -347,7 +347,13 @@ test("OPEN rejection survives closing review until the identified case is resolv
   await expect(check).toBeEnabled();
   await expect(sendBack).toBeDisabled();
   expect(posts).toHaveLength(1);
-  state.cases[0].orderCase!.state = "RESOLVED";
+  const resolved = state.cases[0].orderCase!;
+  resolved.state = "RESOLVED";
+  await check.click();
+  await expect(check).toBeEnabled();
+  await expect(sendBack).toBeDisabled();
+  expect(posts).toHaveLength(1);
+  resolved.version = (resolved.version ?? 0) + 1;
   await check.click();
   await reason.fill("Новый запрос");
   await expect(sendBack).toBeEnabled();
@@ -425,4 +431,30 @@ test("the same admin review can be reconciled on the actual second page", async 
   await check.click();
   await expect(dialog.getByText("Решение подтверждено историей заказа.")).toBeVisible();
   expect(posts).toHaveLength(1);
+});
+
+for (const list of ["общий", "агент"]) test(`ADMIN вне сторон заказа: ${list} список не допускает approve или return отменённого заказа`, async ({ page, baseURL }) => {
+  const state = await setupAdmin(page, baseURL);
+  const detail = adminCaseFixture(301, "CANCELLATION_REQUEST", "AWAITING_PAYMENT_APPROVAL", 201);
+  Object.assign(detail.orderCase!, { state: "RESOLVED", version: 5, outcome: "CANCELLED", resolvedBy: 9, resolutionComment: "Отменён" });
+  detail.orderStatus = "CANCELLED";
+  state.cases = [detail];
+  const order = adminOrderFixture(201, "AWAITING_PAYMENT_APPROVAL");
+  order.paymentProofImageId = 77;
+  state.orders = [order];
+  await page.goto("/admin/order-cases?state=RESOLVED&page=0");
+  await page.getByRole("button", { name: "Открыть обращение #301" }).click();
+  await expect(page.getByTestId("order-case-card")).toContainText("Отменён");
+  await page.getByRole("button", { name: "Закрыть обращение" }).click();
+  if (list === "общий") await page.getByRole("link", { name: "Заказы", exact: true }).click();
+  else {
+    await page.locator('a[href="/admin/agents"]').first().click();
+    await page.locator('a[href="/admin/agents/2"]').click();
+    await page.getByRole("tab", { name: "Заказы", exact: true }).click();
+  }
+  await page.getByRole("combobox", { name: "Статус заказа" }).click();
+  await page.getByRole("option", { name: "Все статусы" }).click();
+  await page.getByRole("button", { name: "Открыть заказ #201" }).click();
+  await expect(page.getByRole("button", { name: "Проверить оплату" })).toBeDisabled();
+  expect(state.writes).toHaveLength(0);
 });

@@ -4,7 +4,7 @@ import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { authClient, publicClient } from "@/shared/api";
 import {
-  adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, getAdminOrderCaseOutcomes, getSafeCaseTelegramUrl,
+  adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, readAdminCase, caseRejectionCode, getAdminOrderCaseOutcomes, getSafeCaseTelegramUrl,
   orderQueryKeys, type OrderCaseDetail, type OrderCaseResolutionOutcome, type OrderStatus,
 } from "@/entities/order";
 import { userApi } from "@/entities/user";
@@ -13,7 +13,8 @@ import { bindPrivateDataLifecycle } from "@/app/providers/privateDataLifecycle";
 import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { useAdminCaseManagement } from "@/features/admin-order-case-management/model/useAdminCaseManagement";
-import { matchesCaseAttempt, getAdminCaseFailure } from "@/features/admin-order-case-management/model/result";
+import { caseHttpError } from "./helpers/caseError";
+import { caseIdentity, matchesCaseAttempt, getAdminCaseFailure } from "@/features/admin-order-case-management/model/result";
 import { formatCaseAmount } from "@/widgets/admin-orders/model/formatCaseAmount";
 import { adminCaseFixture } from "./helpers/admin";
 
@@ -59,13 +60,13 @@ test("four exact private contracts use signals, offset=page*50 and encoded query
   } finally { Object.assign(authClient, { get: original.get, put: original.put, post: original.post }); publicClient.post = original.publicPost; }
 });
 
-test("N1 codes are distinct from generic HTTP errors; matching resolution requires state, outcome and exact comment, not order status", () => {
-  const command = { caseId: 301, kind: "resolve" as const, outcome: "REJECTED" as const, comment: "Причина" };
-  const detail = adminCaseFixture(301, "CANCELLATION_REQUEST"); detail.orderCase = { ...detail.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Причина" };
+test("N1 codes are distinct from generic HTTP errors; matching resolution requires the matching terminal state, outcome, actor, order status and exact comment", () => {
+  const detail = adminCaseFixture(301, "CANCELLATION_REQUEST"); detail.orderCase = { ...detail.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Причина", resolvedBy: 1, version: 2 };
+  const command = { caseId: 301, kind: "resolve", outcome: "REJECTED", comment: "Причина", actor: 1, identity: caseIdentity(detail), version: 1, orderStatus: detail.orderStatus, status: "unknown", checked: false, synced: false } as const;
   expect(matchesCaseAttempt(detail, command)).toBe(true);
   for (const patch of [{ state: "OPEN" }, { outcome: "CANCELLED" }, { resolutionComment: "Other" }, { id: 999 }]) expect(matchesCaseAttempt({ ...detail, orderCase: { ...detail.orderCase, ...patch } } as OrderCaseDetail, command)).toBe(false);
-  expect(new Set(["ORDER_CASE_ALREADY_RESOLVED", "ORDER_CASE_INVALID_TRANSITION", "ORDER_CASE_INVALID_OUTCOME"].map(code => getAdminCaseFailure(new ApiError("Generic", code, 409)).message)).size).toBe(3);
-  expect(getAdminCaseFailure(new ApiError("Generic conflict", "OTHER", 409)).message).toBe("Generic conflict");
+  expect(new Set(["ORDER_CASE_ALREADY_RESOLVED", "ORDER_CASE_INVALID_TRANSITION", "ORDER_CASE_INVALID_OUTCOME"].map(code => getAdminCaseFailure(caseHttpError(code === "ORDER_CASE_ALREADY_RESOLVED" ? 409 : 400, code), "resolve").message)).size).toBe(3);
+  expect(getAdminCaseFailure(caseHttpError(409, "OTHER"), "resolve").status).toBe("unknown");
 });
 
 function setup() {
@@ -76,7 +77,7 @@ function setup() {
   const original = { detail: adminOrderCasesApi.detail, resolve: adminOrderCasesApi.resolve, telegram: adminOrderCasesApi.telegram, profile: userApi.getProfileUser };
   userApi.getProfileUser = async () => ({ id: 1, role: state.role }) as Awaited<ReturnType<typeof userApi.getProfileUser>>;
   adminOrderCasesApi.detail = async () => { if (state.readsFail) throw new Error("GET failed"); return state.detail; };
-  adminOrderCasesApi.resolve = async (_, request) => { state.posts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, state: "RESOLVED", outcome: request.outcome, resolutionComment: request.comment } }; return 301; };
+  adminOrderCasesApi.resolve = async (_, request) => { state.posts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, state: "RESOLVED", outcome: request.outcome, resolutionComment: request.comment, version: 2, resolvedBy: 1 } }; return 301; };
   adminOrderCasesApi.telegram = async (_, url) => { state.puts++; state.detail = { ...state.detail, orderCase: { ...state.detail.orderCase, telegramUrl: url } }; return 301; };
   const capture = () => {
     let hook!: ReturnType<typeof useAdminCaseManagement>;
@@ -96,7 +97,7 @@ test("one shared guard survives pending remount and blocks competing Telegram/re
     await ctx.capture().submit("resolve"); await ctx.capture().submit("telegram"); expect(ctx.state.puts).toBe(0); expect(ctx.state.posts).toBe(1);
     release(); await pending; expect(ctx.capture().state.attempt).toMatchObject({ status: "accepted", checked: false });
     await ctx.capture().submit("resolve"); expect(ctx.state.posts).toBe(1);
-    ctx.state.readsFail = false; ctx.state.detail.orderCase = { ...ctx.state.detail.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Решение & ? = +" };
+    ctx.state.readsFail = false; ctx.state.detail.orderCase = { ...ctx.state.detail.orderCase, state: "RESOLVED", resolvedBy: 1, version: 2, outcome: "REJECTED", resolutionComment: "Решение & ? = +" };
     await ctx.capture().checkResult(); expect(ctx.capture().state.attempt).toMatchObject({ status: "accepted", checked: true, synced: true });
   } finally { release(); ctx.restore(); }
 });
@@ -106,7 +107,7 @@ for (const status of [undefined, 408, 500]) test(`unknown POST ${status}: OPEN n
   try {
     await ctx.begin().submit("resolve"); await ctx.capture().checkResult(); await ctx.capture().submit("resolve");
     expect(ctx.capture().state.attempt?.status).toBe("unknown"); expect(ctx.state.posts).toBe(1);
-    ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Решение & ? = +" } };
+    ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, state: "RESOLVED", resolvedBy: 1, version: 2, outcome: "REJECTED", resolutionComment: "Решение & ? = +" } };
     await ctx.capture().checkResult(); expect(ctx.capture().state.attempt?.checked).toBe(true); expect(ctx.state.detail.orderStatus).toBe("AWAITING_PAYMENT");
   } finally { ctx.restore(); }
 });
@@ -123,7 +124,7 @@ test("Telegram loss compares saved URL, preserves draft through remount and unlo
 
 test("ALREADY_RESOLVED never unlocks either command even if a lagging GET still returns OPEN", async () => {
   const ctx = setup();
-  adminOrderCasesApi.telegram = async () => { ctx.state.puts++; throw new ApiError("Resolved", "ORDER_CASE_ALREADY_RESOLVED", 409); };
+  adminOrderCasesApi.telegram = async () => { ctx.state.puts++; throw caseHttpError(409, "ORDER_CASE_ALREADY_RESOLVED"); };
   try {
     await ctx.begin().submit("telegram"); await ctx.capture().checkResult(); await ctx.capture().submit("resolve"); await ctx.capture().submit("telegram");
     expect(ctx.capture().state.attempt).toMatchObject({ status: "rejected", terminal: true });
@@ -155,11 +156,11 @@ test("fresh preflight rejects stale policy, changed case context and revoked/fai
 });
 
 test("known rejection stays locked after failed control GET, then permits only an explicit retry; competing decision retains original input", async () => {
-  const ctx = setup(); adminOrderCasesApi.resolve = async () => { ctx.state.posts++; ctx.state.readsFail = true; throw new ApiError("Invalid", "ORDER_CASE_INVALID_OUTCOME", 400); };
+  const ctx = setup(); adminOrderCasesApi.resolve = async () => { ctx.state.posts++; ctx.state.readsFail = true; throw caseHttpError(400, "ORDER_CASE_INVALID_OUTCOME"); };
   try {
     await ctx.begin().submit("resolve"); expect(ctx.capture().state.attempt?.status).toBe("rejected"); await ctx.capture().submit("resolve"); expect(ctx.state.posts).toBe(1);
     ctx.state.readsFail = false; await ctx.capture().checkResult(); expect(ctx.capture().state.attempt).toBeNull();
-    adminOrderCasesApi.resolve = async () => { ctx.state.posts++; ctx.state.detail.orderCase = { ...ctx.state.detail.orderCase, state: "RESOLVED", outcome: "CANCELLED", resolutionComment: "Other admin" }; throw new ApiError("Conflict", "ORDER_CASE_ALREADY_RESOLVED", 409); };
+    adminOrderCasesApi.resolve = async () => { ctx.state.posts++; ctx.state.detail.orderCase = { ...ctx.state.detail.orderCase, state: "RESOLVED", outcome: "CANCELLED", resolvedBy: 9, version: 2, resolutionComment: "Other admin" }; throw caseHttpError(409, "ORDER_CASE_ALREADY_RESOLVED"); };
     await ctx.capture().submit("resolve"); expect(ctx.capture().state).toMatchObject({ comment: "Решение & ? = +", attempt: { status: "conflict", checked: true } }); expect(ctx.state.posts).toBe(2);
   } finally { ctx.restore(); }
 });
@@ -198,7 +199,7 @@ test("refresh keeps draft; account teardown discards all private/admin state and
 
 test("offline does not queue POST for a later reconnect", async () => {
   const ctx = setup(); const online = onlineManager.isOnline(); adminOrderCasesApi.resolve = async () => { ctx.state.posts++; throw new ApiError("Offline", "NETWORK_ERROR"); };
-  try { const hook = ctx.begin(); onlineManager.setOnline(false); await hook.submit("resolve"); expect(ctx.capture().state.busy).toBe(false); onlineManager.setOnline(true); await ctx.capture().submit("resolve"); expect(ctx.state.posts).toBe(1); }
+  try { const hook = ctx.begin(); onlineManager.setOnline(false); await hook.submit("resolve"); expect(ctx.capture().state.busy).toBe(false); expect(ctx.state.posts).toBe(0); onlineManager.setOnline(true); await ctx.capture().submit("resolve"); expect(ctx.state.posts).toBe(1); }
   finally { onlineManager.setOnline(online); ctx.restore(); }
 });
 
@@ -252,4 +253,150 @@ for (const kind of ["resolve", "telegram"] as const) test(`F08-A: чужой ID 
     await ctx.capture().checkResult();
     expect(ctx.capture().state.attempt).toMatchObject({ status: "unknown", checked: false });
   } finally { authClient.defaults.adapter = adapter; ctx.restore(); }
+});
+
+for (const operation of ["DISPUTE", "PAYMENT_APPEAL", "resolve", "telegram"] as const) test(`F08-B ${operation}: только подтверждённые пары маршрута и refresh`, () => {
+  const classify = (http: number, code: string, refreshed = false) => caseRejectionCode(caseHttpError(http, code, code, refreshed), operation);
+  for (const http of [408, 418, 503, 404]) {
+    for (const code of ["BAD_REQUEST", "ORDER_CASE_INVALID_TRANSITION", "IMAGE_NOT_FOUND", "ORDER_NOT_FOUND"]) expect(classify(http, code)).toBeUndefined();
+  }
+  expect(classify(400, "NEW_CODE")).toBeUndefined();
+  const conflicting = caseHttpError(503, "BAD_REQUEST");
+  conflicting.response!.data.status = 400;
+  expect(caseRejectionCode(conflicting, operation)).toBeUndefined();
+  expect(classify(403, "ACCESS_DENIED")).toBe("ACCESS_DENIED");
+  expect(classify(400, "ORDER_CASE_INVALID_TRANSITION")).toBe("ORDER_CASE_INVALID_TRANSITION");
+  expect(classify(401, "TOKEN_INVALID_OR_EXPIRED")).toBeUndefined();
+  expect(classify(401, "TOKEN_INVALID_OR_EXPIRED", true)).toBe("TOKEN_INVALID_OR_EXPIRED");
+  expect(classify(400, "ORDER_CASE_INVALID_OUTCOME")).toBe(operation === "resolve" ? "ORDER_CASE_INVALID_OUTCOME" : undefined);
+  expect(classify(409, "PAYMENT_APPEAL_ALREADY_EXISTS")).toBe(operation === "PAYMENT_APPEAL" ? "PAYMENT_APPEAL_ALREADY_EXISTS" : undefined);
+  expect(classify(409, "ORDER_CASE_ALREADY_RESOLVED")).toBe(operation === "resolve" || operation === "telegram" ? "ORDER_CASE_ALREADY_RESOLVED" : undefined);
+});
+
+for (const author of [1, 9, null]) test(`F08-B resolve: потерянный POST и одинаковый текст, resolvedBy=${author}`, async () => {
+  const ctx = setup();
+  adminOrderCasesApi.resolve = async (_, request) => {
+    ctx.state.posts++;
+    ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, state: "RESOLVED", version: 5,
+      outcome: request.outcome, resolutionComment: request.comment, resolvedBy: author } };
+    throw new Error("Соединение потеряно");
+  };
+  try {
+    await ctx.begin().submit("resolve");
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state.attempt?.status).toBe(author === 1 ? "accepted" : author === 9 ? "conflict" : "unknown");
+    if (author === 9) expect(ctx.capture().state.message).toContain("другой ADMIN #9");
+    expect(ctx.capture().canEdit).toBe(false);
+    const terminal = structuredClone(ctx.state.detail);
+    ctx.client.removeQueries({ queryKey: adminOrderCaseKeys.detail(1, 301), exact: true });
+    for (const version of [4, 5, 6]) {
+      ctx.state.detail = adminCaseFixture(301, "CANCELLATION_REQUEST", "AWAITING_PAYMENT");
+      ctx.state.detail.orderCase!.version = version;
+      const observed = await readAdminCase(ctx.client, ctx.scope, 301, new AbortController().signal);
+      expect(observed).toEqual(terminal);
+      ctx.client.setQueryData(adminOrderCaseKeys.detail(1, 301), observed);
+      await ctx.capture().submit("resolve");
+      await ctx.capture().submit("telegram");
+    }
+    expect([ctx.state.posts, ctx.state.puts]).toEqual([1, 0]);
+  } finally { ctx.restore(); }
+});
+
+for (const command of ["resolve", "telegram"] as const) test(`F08-B ${command}: свежий GET с изменённым контекстом останавливает запись`, async () => {
+  const changes: ((d: OrderCaseDetail) => void)[] = [
+    d => { d.buyerId = 77; }, d => { d.sellerId = 77; }, d => { d.orderCase!.orderId = 77; },
+    d => { d.orderCase!.id = 77; }, d => { d.orderCase!.kind = "DISPUTE"; },
+    d => { d.orderCase!.version = 2; }, d => { d.orderCase!.version = 0; },
+    d => { d.orderStatus = "FAILED"; }, d => { d.orderCase!.previousOrderStatus = "BOOKED"; },
+    d => { d.caseImages = [777]; }, d => { d.orderCase!.state = "RESOLVED"; },
+  ];
+  for (const change of changes) {
+    const ctx = setup();
+    try {
+      const hook = ctx.begin();
+      ctx.state.detail = structuredClone(ctx.state.detail);
+      change(ctx.state.detail);
+      await hook.submit(command);
+      expect([ctx.state.posts, ctx.state.puts]).toEqual([0, 0]);
+      expect(ctx.capture().state.outcome).toBe("REJECTED");
+    } finally { ctx.restore(); }
+  }
+});
+
+test("F08-B: после CANCELLED устаревшая история покупок оставляет сверку GET доступной", async () => {
+  const ctx = setup();
+  let histories: { status: string; changedAt: string }[] = [];
+  try {
+    await ctx.client.fetchQuery({ queryKey: ctx.scope.key(orderQueryKeys.customerOrders()),
+      queryFn: async () => [{ orderId: 201, actualStatus: "CANCELLED", histories }] });
+    const form = ctx.begin();
+    form.edit({ outcome: "CANCELLED" });
+    adminOrderCasesApi.resolve = async (_, request) => {
+      ctx.state.posts++;
+      ctx.state.detail = { ...ctx.state.detail, orderStatus: "CANCELLED", orderCase: { ...ctx.state.detail.orderCase,
+        state: "RESOLVED", outcome: request.outcome, resolutionComment: request.comment, resolvedBy: 1, version: 2 } };
+      return 301;
+    };
+    await form.submit("resolve");
+    expect(ctx.capture().state.attempt).toMatchObject({ checked: true, synced: false });
+    histories = [{ status: "CANCELLED", changedAt: "02.12.2026 10:00:00" }];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state.attempt).toMatchObject({ checked: true, synced: true });
+    expect(ctx.state.posts).toBe(1);
+  } finally { ctx.restore(); }
+});
+
+test("F08-B: новый caseId того же заказа и другой заказ независимы от завершения и позднего GET", async () => {
+  const ctx = setup();
+  try {
+    const closed = adminCaseFixture(301);
+    closed.orderCase = { ...closed.orderCase, version: 5, state: "RESOLVED", resolvedBy: 9, outcome: "BUYER" };
+    closed.orderStatus = "FAILED";
+    const read = (id: number) => readAdminCase(ctx.client, ctx.scope, id, new AbortController().signal);
+    ctx.state.detail = closed;
+    await read(301);
+    for (const [id, orderId] of [[302, 201], [17, 202]]) {
+      ctx.state.detail = adminCaseFixture(id, "DISPUTE", "ON_THE_WAY", orderId);
+      expect((await read(id)).orderCase).toMatchObject({ id, orderId, state: "OPEN" });
+    }
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    adminOrderCasesApi.detail = async () => { await gate; return closed; };
+    const pending = read(301);
+    ctx.scope.dispose();
+    ctx.client.clear();
+    release();
+    await expect(pending).rejects.toThrow();
+    expect(ctx.client.getQueryCache().getAll()).toHaveLength(0);
+  } finally { ctx.restore(); }
+});
+
+test("F08-B: пропущенный автор после очистки деталей позволяет прочитать решение, противоречивый автор требует сверки", async () => {
+  const ctx = setup();
+  try {
+    const read = () => readAdminCase(ctx.client, ctx.scope, 301, new AbortController().signal);
+    ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, state: "RESOLVED",
+      version: 5, outcome: "REJECTED", resolvedBy: 9, resolutionComment: "Решение" } };
+    await read();
+    ctx.client.removeQueries({ queryKey: adminOrderCaseKeys.detail(1, 301), exact: true });
+    ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, resolvedBy: null } };
+    expect((await read()).orderCase).toMatchObject({ state: "RESOLVED", resolvedBy: null, resolutionComment: "Решение" });
+    ctx.state.detail = { ...ctx.state.detail, orderCase: { ...ctx.state.detail.orderCase, resolvedBy: 1 } };
+    await expect(read()).rejects.toThrow("противоречат");
+    expect([ctx.state.posts, ctx.state.puts]).toEqual([0, 0]);
+  } finally { ctx.restore(); }
+});
+
+test("F08-B: просмотр без ввода не оставляет операцию, после подтверждения работает обычный GC", async () => {
+  const ctx = setup();
+  const key = ["admin", 1, "case-operation", 301];
+  ctx.client.setQueryDefaults(key, { gcTime: 10 });
+  try {
+    ctx.capture();
+    expect(ctx.client.getQueryState(key)).toBeUndefined();
+    await ctx.begin().submit("resolve");
+    expect(ctx.capture().state.attempt).toMatchObject({ synced: true, checked: true });
+    await expect.poll(() => ctx.client.getQueryState(key)).toBeUndefined();
+    expect(ctx.client.getQueryData(ctx.scope.key(["adminCaseEvidence", 301]))).toMatchObject({ orderCase: { state: "RESOLVED" } });
+  } finally { ctx.restore(); }
 });

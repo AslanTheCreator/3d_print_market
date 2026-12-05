@@ -109,7 +109,10 @@ export const useCancelOrder = () => {
   const scope = usePrivateScope();
 
   return usePrivateMutation({
-    mutationFn: ({ orderId, ...body }: OrderCancel & { orderId: number }) => orderApi.cancelOrder(orderId, body),
+    mutationFn: ({ orderId, beforeSend, ...body }: OrderCancel & { orderId: number; beforeSend?: () => void }) => {
+      beforeSend?.();
+      return orderApi.cancelOrder(orderId, body);
+    },
     onSuccess: () => invalidateOrdersLists(queryClient, scope),
     onError: logMutationError("Ошибка отмены заказа:"),
   });

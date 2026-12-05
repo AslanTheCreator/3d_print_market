@@ -1,21 +1,27 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { onlineManager, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   InvalidCaseReceipt, adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, orderQueryKeys, getAdminOrderCaseOutcomes,
-  getSafeCaseTelegramUrl, hasAdminOrderCaseAccess, useAdminOrderCaseDetail,
-  type OrderCaseDetail, type OrderCaseResolutionOutcome,
+  getSafeCaseTelegramUrl, readAdminCase, hasAdminOrderCaseAccess, useAdminOrderCaseDetail,
+  cancellationHistoryAgrees, type ListOrdersDto, type OrderCaseDetail, type OrderCaseResolutionOutcome,
 } from "@/entities/order";
 import { userApi } from "@/entities/user";
 import { usePrivateMutation, usePrivateScope } from "@/shared/lib/query";
-import { getAdminCaseFailure, matchesCaseAttempt, type CaseAttempt, type CaseCommand } from "./result";
+import { caseContext, caseIdentity, getAdminCaseFailure, matchesCaseAttempt, type CaseAttempt, type CaseCommand } from "./result";
 
 interface CaseDraft {
-  initialized: boolean; context: string; comment: string; outcome: OrderCaseResolutionOutcome | "";
+  initialized: boolean; context: string; identity: string; comment: string; outcome: OrderCaseResolutionOutcome | "";
   url: string; baselineUrl: string; busy: boolean; attempt: CaseAttempt | null; telegramAttempt: CaseAttempt | null; message: string; failureMessage: string;
 }
-const contextOf = (detail: OrderCaseDetail) => JSON.stringify([detail.orderCase?.id, detail.orderCase?.orderId, detail.orderCase?.kind, detail.orderCase?.previousOrderStatus]);
-const initial = (detail?: OrderCaseDetail): CaseDraft => ({ initialized: !!detail, context: detail ? contextOf(detail) : "", comment: "", outcome: "",
+const hasIdentity = (detail?: OrderCaseDetail) => !!(detail?.buyerId && detail.sellerId && detail.orderCase?.id && detail.orderCase.orderId && detail.orderCase.kind);
+const initial = (detail?: OrderCaseDetail): CaseDraft => ({ initialized: hasIdentity(detail), identity: detail ? caseIdentity(detail) : "", context: detail ? caseContext(detail) : "", comment: "", outcome: "",
   url: detail?.orderCase?.telegramUrl ?? "", baselineUrl: detail?.orderCase?.telegramUrl ?? "", busy: false, attempt: null, telegramAttempt: null, message: "", failureMessage: "" });
+
+function retainDraft(draft: CaseDraft) {
+  if (draft.busy) return true;
+  if (draft.attempt?.synced && draft.attempt.checked) return false;
+  return !!(draft.attempt || draft.telegramAttempt || draft.comment || draft.outcome || draft.url !== draft.baselineUrl);
+}
 
 export function useAdminCaseManagement(caseId: number, session: number | null) {
   const client = useQueryClient(); const scope = usePrivateScope();
@@ -24,15 +30,22 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   const detailKey = adminOrderCaseKeys.detail(session, caseId);
   const mounted = useRef(true); const latest = useRef({ caseId, session }); latest.current = { caseId, session };
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const { data: state } = useQuery({ queryKey: key, queryFn: () => initial(),
-    initialData: () => initial(client.getQueryData(detailKey)), enabled: false, staleTime: Infinity, gcTime: Infinity });
+  const cache = client.getQueryCache();
+  const empty = useMemo(() => initial(detail.data), [detail.data]);
+  const get = () => client.getQueryData<CaseDraft>(key) ?? empty;
+  const state = useSyncExternalStore(cache.subscribe.bind(cache), get, get);
   const current = () => scope.isCurrent() && scope.id === session && session !== null;
   const hasAccess = () => current() && hasAdminOrderCaseAccess(client, session);
   const callerCurrent = () => hasAccess() && mounted.current && latest.current.caseId === caseId && latest.current.session === session;
-  const get = () => client.getQueryData<CaseDraft>(key) ?? initial();
-  const update = (patch: Partial<CaseDraft>) => { if (current()) client.setQueryData<CaseDraft>(key, previous => ({ ...(previous ?? initial()), ...patch })); };
+  const update = (patch: Partial<CaseDraft>) => { if (current()) {
+    const previous = get();
+    const next = { ...previous, ...patch };
+    if (retainDraft(previous) !== retainDraft(next)) client.removeQueries({ queryKey: key, exact: true });
+    cache.build(client, { queryKey: key, ...(retainDraft(next) && { gcTime: Infinity }) });
+    client.setQueryData(key, next);
+  } };
   useEffect(() => {
-    if (!state.initialized && detail.isSuccess && detail.data.orderCase?.id === caseId && scope.isCurrent() && scope.id === session) {
+    if (!state.initialized && detail.isSuccess && hasIdentity(detail.data) && detail.data.orderCase?.id === caseId && scope.isCurrent() && scope.id === session) {
       client.setQueryData(key, initial(detail.data));
     } else if (state.initialized && detail.isSuccess && !detail.isFetching && !state.busy && !state.attempt &&
       state.url === state.baselineUrl && scope.isCurrent() && scope.id === session) {
@@ -43,17 +56,20 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   const mutation = usePrivateMutation({ mutationFn: (command: CaseCommand) => command.kind === "resolve"
     ? adminOrderCasesApi.resolve(command.caseId, command) : adminOrderCasesApi.telegram(command.caseId, command.url),
     retry: false, networkMode: "always" });
-  const read = async (verifyAccess = false) => {
+  const read = async (verifyAccess = false, attempt?: AbortSignal) => {
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
+    const combined = (signal: AbortSignal) => attempt ? AbortSignal.any([attempt, signal]) : signal;
     if (verifyAccess) {
+      await client.cancelQueries({ queryKey: ["admin", session, "access"], exact: true });
+      if (!hasAccess()) throw new Error("Доступ ADMIN утрачен");
       await client.fetchQuery({ queryKey: ["admin", session, "access"], staleTime: 0, retry: false, networkMode: "always",
-        queryFn: ({ signal }) => userApi.getProfileUser(signal) });
+        queryFn: ({ signal }) => userApi.getProfileUser(combined(signal), true) });
       if (!hasAccess()) throw new Error("Доступ ADMIN утрачен");
     }
     await client.cancelQueries({ queryKey: detailKey, exact: true });
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
     const fresh = await client.fetchQuery({ queryKey: detailKey, staleTime: 0, retry: false, networkMode: "always",
-      queryFn: ({ signal }) => adminOrderCasesApi.detail(caseId, signal) });
+      queryFn: ({ signal }) => readAdminCase(client, scope, caseId, combined(signal)) });
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
     return fresh;
   };
@@ -66,7 +82,19 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
     await Promise.all(keys.map(queryKey => client.invalidateQueries({ queryKey, refetchType: "none" })));
     const results = await Promise.allSettled(keys.map(queryKey => client.refetchQueries({ queryKey, type: "all" }, { throwOnError: true })));
-    if (results.some(result => result.status === "rejected")) throw new Error("Не все связанные данные обновлены");
+    const pending = keys.some(queryKey => client.getQueryCache().findAll({ queryKey }).some(query =>
+      !query.isDisabled() && !query.isStatic() && (query.state.status !== "success" || query.state.fetchStatus !== "idle" || query.state.isInvalidated)));
+    if (!hasAccess() || pending || results.some(result => result.status === "rejected")) throw new Error("Не все связанные данные обновлены");
+    const item = fresh.orderCase;
+    if (kind === "resolve" && item?.kind === "CANCELLATION_REQUEST" && item.state === "RESOLVED" && item.outcome === "CANCELLED") {
+      for (const queryKey of [adminOrderKeys.all(session), scope.key(orderQueryKeys.customerOrders()), scope.key(orderQueryKeys.sellerOrders())]) {
+        for (const [, rows] of client.getQueriesData<ListOrdersDto[]>({ queryKey })) {
+          if (Array.isArray(rows) && rows.some(order => order.orderId === item.orderId && !cancellationHistoryAgrees(order))) {
+            throw new Error("История заказа ещё не подтверждает отмену");
+          }
+        }
+      }
+    }
   };
   const reconcile = async () => {
     let readSucceeded = false;
@@ -74,16 +102,20 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       const fresh = await read(); if (!current()) return;
       readSucceeded = true;
       const draft = get(); const attempt = draft.attempt; if (!attempt) return;
+      if (caseIdentity(fresh) !== attempt.identity) throw new Error("Идентичность обращения изменилась");
       const matched = !attempt.invalidReceipt && matchesCaseAttempt(fresh, attempt);
       if (matched && (attempt.status === "accepted" || attempt.status === "unknown")) {
         update({ attempt: { ...attempt, status: "accepted", checked: true, synced: false },
-          ...(attempt.kind === "telegram" ? { baselineUrl: attempt.url } : {}), message: "Результат операции подтверждён актуальными деталями обращения." });
+          ...(attempt.kind === "telegram" ? { baselineUrl: attempt.url } : {}), message: attempt.kind === "telegram" ? "Результат операции подтверждён текущим значением ссылки. Автор изменения ссылки в деталях не указан." : "Результат операции подтверждён актуальными деталями обращения." });
       } else if (attempt.status === "rejected" && !attempt.terminal && fresh.orderCase?.state === "OPEN") {
         update({ message: `${draft.failureMessage} Данные обновлены. Проверьте ввод; повтор возможен только явно.` });
+      } else if (fresh.orderCase?.state === "RESOLVED" && attempt.kind === "resolve" &&
+        (fresh.orderCase.resolvedBy == null || (fresh.orderCase.resolvedBy === attempt.actor && !matched)) && attempt.status !== "rejected") {
+        update({ attempt: { ...attempt, status: "unknown", checked: false, terminal: true }, message: "Обращение завершено. Авторство или результат вашей операции не подтверждены. Доступна проверка деталей." });
       } else if (!attempt.invalidReceipt && fresh.orderCase?.state === "RESOLVED" && (!matched || attempt.status === "rejected")) {
-        update({ attempt: { ...attempt, status: "conflict", checked: true, synced: false }, message: `${draft.failureMessage} Обращение уже завершено. Показано серверное решение; ваш ввод сохранён, повторная отправка запрещена.` });
+        update({ attempt: { ...attempt, status: "conflict", checked: true, synced: false }, message: `${draft.failureMessage} Обращение уже завершено. ${fresh.orderCase.resolvedBy != null && fresh.orderCase.resolvedBy !== attempt.actor ? `Решение принял другой ADMIN #${fresh.orderCase.resolvedBy}.` : "Показано серверное решение."} Ваш ввод сохранён, повторная отправка запрещена.` });
       } else if (attempt.kind === "telegram" && !attempt.terminal && (attempt.status === "accepted" || attempt.status === "unknown") &&
-        fresh.orderCase?.state === "OPEN" && contextOf(fresh) === draft.context) {
+        fresh.orderCase?.state === "OPEN" && caseIdentity(fresh) === attempt.identity) {
         // Текущее значение не доказывает исход PUT. Оно позволяет независимо рассмотреть OPEN-обращение.
         update({ attempt: { ...attempt, openChecked: true, checked: false, synced: false }, baselineUrl: fresh.orderCase.telegramUrl ?? "",
           message: `${draft.failureMessage} ${attempt.status === "accepted" ? "Запрос принят, но текущая ссылка отличается от отправленной." : "Результат пока не подтверждён."} Обращение открыто. После обновления связанных данных можно продолжить рассмотрение без повторного PUT.` });
@@ -104,7 +136,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       if (!readSucceeded && cached && draft.attempt && hasAccess()) {
         try {
           await synchronize(cached, draft.attempt.kind);
-          if (current() && get().attempt) update({ attempt: { ...get().attempt!, synced: true } });
+          // Связанные списки обновлены, но адресные детали всё ещё требуют сверки.
         } catch { /* Сообщение выше сохраняет необходимость повторить чтение. */ }
       }
     }
@@ -117,10 +149,24 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     const url = getSafeCaseTelegramUrl(draft.url.trim());
     if (kind === "resolve" ? !draft.outcome || !draft.comment.trim() : !url) return;
     update({ busy: true, message: "", failureMessage: "" }); let posting = false;
+    const connection = new AbortController();
+    const unsubscribe = onlineManager.subscribe(online => { if (!online) connection.abort(); });
+    if (!onlineManager.isOnline() || globalThis.navigator?.onLine === false) connection.abort();
+    const actorBefore = client.getQueryData<{ id?: number }>(["admin", session, "access"])?.id;
     try {
-      const fresh = await read(true);
+      connection.signal.throwIfAborted();
+      const fresh = await read(true, connection.signal);
+      connection.signal.throwIfAborted();
+      const actor = client.getQueryData<{ id?: number }>(["admin", session, "access"])?.id;
+      if (!actor || !Number.isSafeInteger(actor) || actor <= 0 || actor !== actorBefore) throw new Error("Автор действия не подтверждён");
       if (!callerCurrent()) return;
-      if (contextOf(fresh) !== draft.context || fresh.orderCase?.state !== "OPEN" || !fresh.orderCase.kind ||
+      if (fresh.orderCase?.version == null || displayed.data.orderCase.version == null || fresh.orderCase.version < displayed.data.orderCase.version) {
+        update({ message: "Получена устаревшая версия обращения. Повторите проверку деталей." }); return;
+      }
+      if (caseIdentity(fresh) !== draft.identity || !fresh.buyerId || !fresh.sellerId || !fresh.orderStatus) {
+        update({ message: "Изменилась идентичность обращения. Сверьте заказ и участников. Запрос не отправлен." }); return;
+      }
+      if (fresh.orderCase?.state !== "OPEN" || !fresh.orderCase.kind ||
         (kind === "resolve" && (!draft.outcome || !getAdminOrderCaseOutcomes(fresh).includes(draft.outcome)))) {
         update({ message: "Обращение изменилось. Действие недоступно; актуальные детали показаны, ввод сохранён." }); return;
       }
@@ -132,22 +178,28 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
           update({ url: savedUrl, baselineUrl: savedUrl, message: "Эта ссылка уже сохранена в обращении. Повторная запись не требуется." }); return;
         }
         if (saved !== baseline) {
-          update({ baselineUrl: savedUrl, ...(draft.url === draft.baselineUrl ? { url: savedUrl } : {}),
-            message: "Ссылка изменена другим администратором. Ввод сохранён. Сверьте актуальную ссылку в деталях и при необходимости повторите сохранение явно." }); return;
+          update({ context: caseContext(fresh), baselineUrl: savedUrl, ...(draft.url === draft.baselineUrl ? { url: savedUrl } : {}),
+            message: "Сохранённая ссылка изменилась. Ввод сохранён. Сверьте актуальную ссылку в деталях и при необходимости повторите сохранение явно." }); return;
         }
       }
+      if (caseContext(fresh) !== draft.context) {
+        update({ context: caseContext(fresh), message: "Данные обращения изменились. Проверьте актуальные условия и доказательства, затем подтвердите действие заново." }); return;
+      }
       const command: CaseCommand = kind === "resolve" && draft.outcome ? { caseId, kind, outcome: draft.outcome, comment: draft.comment.trim() } : { caseId, kind: "telegram", url: url! };
-      update({ attempt: { ...command, status: "unknown", checked: false, synced: false } });
+      const attempt: CaseAttempt = { ...command, actor, identity: caseIdentity(fresh), version: fresh.orderCase.version!,
+        orderStatus: fresh.orderStatus, status: "unknown", checked: false, synced: false };
+      update({ attempt });
       posting = true;
       const returnedCaseId = await mutation.mutateAsync(command);
-      if (current()) update({ attempt: { ...command, returnedCaseId, status: "accepted", checked: false, synced: false } });
+      if (current()) update({ attempt: { ...attempt, returnedCaseId, status: "accepted", checked: false, synced: false } });
     } catch (error) {
       if (!current()) return;
       if (posting) {
-        const failure = getAdminCaseFailure(error); const attempt = get().attempt!;
+        const failure = getAdminCaseFailure(error, kind); const attempt = get().attempt!;
         update({ attempt: { ...attempt, invalidReceipt: error instanceof InvalidCaseReceipt, status: failure.status, terminal: failure.terminal }, message: failure.message, failureMessage: failure.message });
       } else update({ message: "Не удалось проверить доступ или прочитать обращение. Ввод сохранён, запрос не отправлен." });
     } finally {
+      unsubscribe();
       try { if (posting && hasAccess()) await reconcile(); }
       finally { update({ busy: false }); }
     }
@@ -156,7 +208,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   const resolved = state.attempt?.kind === "resolve" && state.attempt.status === "accepted" && state.attempt.checked;
   return { state, detail, submit,
     dirty: !resolved && (!!state.comment || !!state.outcome || state.url !== state.baselineUrl),
-    canEdit: hasAccess() && state.initialized && !state.busy && !state.attempt && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN" && !!detail.data.orderCase.kind,
+    canEdit: hasAccess() && state.initialized && !state.busy && !state.attempt && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN" && !!detail.data.orderCase.kind && caseIdentity(detail.data) === state.identity && !!detail.data.buyerId && !!detail.data.sellerId && !!detail.data.orderStatus,
     canEditTelegram: hasAccess() && !state.telegramAttempt,
     canContinueAfterTelegram: hasAccess() && !state.busy && state.attempt?.kind === "telegram" && !state.attempt.terminal && state.attempt.synced &&
       ((state.attempt.status === "accepted" && state.attempt.checked) || !!state.attempt.openChecked) && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN",
@@ -173,8 +225,8 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       const fresh = query?.data;
       if (callerCurrent() && !draft.busy && attempt?.kind === "telegram" && !attempt.terminal && attempt.synced &&
         ((attempt.status === "accepted" && attempt.checked) || ((attempt.status === "accepted" || attempt.status === "unknown") && attempt.openChecked)) &&
-        query?.status === "success" && query.fetchStatus === "idle" && fresh?.orderCase?.state === "OPEN" && contextOf(fresh) === draft.context) {
-        update({ attempt: null, telegramAttempt: attempt.checked ? draft.telegramAttempt : attempt, failureMessage: "" });
+        query?.status === "success" && query.fetchStatus === "idle" && fresh?.orderCase?.state === "OPEN" && caseIdentity(fresh) === attempt.identity) {
+        update({ context: caseContext(fresh), attempt: null, telegramAttempt: attempt.checked ? draft.telegramAttempt : attempt, failureMessage: "" });
       }
     },
   };

@@ -9,7 +9,8 @@ import {
   useOrderConfirmationAction,
 } from "@/features/order-confirmation";
 import { SellerPaymentReview } from "@/features/order-payment";
-import { CancelOrderDialog } from "./CancelOrderDialog";
+import { useOrderCancelAction } from "@/features/order-cancel";
+import { SellerCancelDialog } from "./CancelOrderDialog";
 import ShippingDialog from "./ShippingDialog";
 
 import { useOrderActionsRecovery } from "../model/orderActionsContext";
@@ -24,6 +25,8 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 
+  const cancelAction = useOrderCancelAction({ order, userRole: "seller" });
+  const cancelBlocked = cancelAction.caseBlocked && !cancelAction.requiresCheck;
   const confirmationAction = useOrderConfirmationAction();
   const isPreorder = order.product.availability === "PREORDER";
   const { canConfirmOrder, canShipOrder, canCancel } =
@@ -75,8 +78,8 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
               variant="text"
               color="error"
               startIcon={<Cancel />}
-              disabled={!actionsAvailable}
-              onClick={() => setCancelDialogOpen(true)}
+              disabled={!actionsAvailable || cancelBlocked}
+              onClick={() => { if (!cancelBlocked) setCancelDialogOpen(true); }}
               size="small"
               sx={{ px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}
             >
@@ -103,7 +106,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
         order={order}
       />
 
-      <CancelOrderDialog
+      <SellerCancelDialog cancelOrderAction={cancelAction}
         open={cancelDialogOpen}
         onClose={() => setCancelDialogOpen(false)}
         order={order}

@@ -1,13 +1,13 @@
-import { useEffect, useRef } from "react";
-import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { imageApi } from "@/entities/image";
 import { useProfileUser } from "@/entities/user";
 import {
-  InvalidCaseReceipt, cancellationReserved, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, orderApi, readParticipantCases, orderQueryKeys, useCreateOrderCase,
+  InvalidCaseReceipt, cancellationReserved, competingOrderWrite, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, orderApi, readParticipantCases, orderQueryKeys, useCreateOrderCase,
   type ListOrdersDto, type OrderCaseKind, type OrderUserRole,
 } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
-import { hasCreatedOrderCase, getOrderCaseFailure } from "./result";
+import { creationCandidates, matchCreatedCase, getOrderCaseFailure, type CreationIntent } from "./result";
 
 interface Evidence { file: File; imageIds?: number[] }
 interface CaseDraft {
@@ -19,32 +19,43 @@ interface CaseDraft {
   checked: boolean;
   returnedCaseId?: number;
   invalidReceipt?: boolean;
-  baselineIds: number[];
-  baselineKnown: boolean;
+  intent?: CreationIntent;
+  ambiguous?: boolean;
+  rejection?: string;
+  appealExists?: boolean;
   message: string;
 }
-const initial: CaseDraft = { returnedCaseId: undefined, invalidReceipt: false, kind: null, comment: "", files: [], busy: false, outcome: "draft", checked: false, baselineIds: [], baselineKnown: true, message: "" };
+const initial: CaseDraft = { returnedCaseId: undefined, invalidReceipt: false, kind: null, comment: "", files: [], busy: false, outcome: "draft", checked: false, intent: undefined, ambiguous: false, rejection: undefined, message: "" };
 
-export function useOrderCaseCreate(orderId: number, role: OrderUserRole, available: boolean) {
+export function useOrderCaseCreate(orderId: number, role: OrderUserRole, available: boolean, sellerId?: number, buyerId?: number) {
   const client = useQueryClient();
   const scope = usePrivateScope();
   const profile = useProfileUser();
   const userId = profile.data?.id ?? null;
   const mutation = useCreateOrderCase();
   const mounted = useRef(true);
-  const latest = useRef({ available, userId, profileReady: profile.isSuccess });
-  latest.current = { available, userId, profileReady: profile.isSuccess };
+  const latest = useRef({ orderId, role, available, userId, profileReady: profile.isSuccess });
+  latest.current = { orderId, role, available, userId, profileReady: profile.isSuccess };
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const key = scope.key(["orderCaseCreate", orderId]);
-  const { data: state } = useQuery({ queryKey: key, queryFn: () => initial, initialData: initial, enabled: false, staleTime: Infinity, gcTime: Infinity });
   const get = () => client.getQueryData<CaseDraft>(key) ?? initial;
+  const cache = client.getQueryCache();
+  const state = useSyncExternalStore(cache.subscribe.bind(cache), get, get);
   const update = (patch: Partial<CaseDraft>) => {
-    if (scope.isCurrent()) client.setQueryData<CaseDraft>(key, previous => ({ ...(previous ?? initial), ...patch }));
+    if (!scope.isCurrent()) return;
+    cache.build(client, { queryKey: key, gcTime: Infinity });
+    client.setQueryData<CaseDraft>(key, previous => ({ ...(previous ?? initial), ...patch }));
   };
   const listKey = scope.key(role === "customer" ? orderQueryKeys.customerOrders() : orderQueryKeys.sellerOrders());
   const casesKey = scope.key(orderQueryKeys.cases(orderId));
   const access = { userId, role, inOwnList: true };
   const current = () => scope.isCurrent() && latest.current.userId === userId;
+  const sameView = () => mounted.current && latest.current.orderId === orderId && latest.current.role === role && latest.current.profileReady;
+  const writeBlocked = (row?: ListOrdersDto) =>
+    cancellationReserved(client, scope, orderId, { ownCreate: true, allowAfterCancellation: get().kind === "PAYMENT_APPEAL" }) ||
+    competingOrderWrite(client, scope, orderId, row?.product.sellerId ?? sellerId,
+      role === "seller" ? row?.userInfo.id ?? buyerId : userId ?? undefined, { create: get().kind });
+  const blocked = useSyncExternalStore(cache.subscribe.bind(cache), writeBlocked, () => false);
   const read = async (attempt?: AbortSignal) => {
     // Прежний GET и staleTime не подтверждают возможность записи или её результат.
     await Promise.all([client.cancelQueries({ queryKey: listKey, exact: true }), client.cancelQueries({ queryKey: casesKey, exact: true })]);
@@ -52,12 +63,22 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     attempt?.throwIfAborted();
     const readSignal = (signal: AbortSignal) => attempt ? AbortSignal.any([signal, attempt]) : signal;
     const fresh = { staleTime: 0, retry: false, networkMode: "always" as const };
-    const [orders, cases] = await Promise.all([
+    const [orderRead, historyRead] = await Promise.allSettled([
       client.fetchQuery({ ...fresh, queryKey: listKey, queryFn: ({ signal }) => role === "customer" ? orderApi.getCustomerOrders(readSignal(signal)) : orderApi.getSellerOrders(readSignal(signal)) }),
-      client.fetchQuery({ ...fresh, queryKey: casesKey, queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, readSignal(signal), !!attempt) }),
+      client.fetchQuery({ ...fresh, queryKey: casesKey, queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, readSignal(signal), !!attempt, rows => {
+        const draft = get();
+        if (!current() || !draft.intent || draft.intent.actor !== userId || draft.ambiguous ||
+          (draft.outcome !== "unknown" && draft.outcome !== "accepted")) return;
+        const ids = creationCandidates(rows, draft.intent, draft.returnedCaseId).map(row => row.orderCase!.id);
+        if (new Set(ids).size > 1) update({ ambiguous: true, checked: false });
+      }) }),
     ]);
     if (!current()) throw new Error("Сессия завершена");
     attempt?.throwIfAborted();
+    if (orderRead.status === "rejected") throw orderRead.reason;
+    if (historyRead.status === "rejected") throw historyRead.reason;
+    const orders = orderRead.value;
+    const cases = historyRead.value;
     const order = Array.isArray(orders) ? orders.find((item: ListOrdersDto) => item.orderId === orderId) : undefined;
     if (!order) throw new Error("Заказ отсутствует в актуальном списке вашей роли.");
     if (cases.some(detail => (detail.sellerId != null && detail.sellerId !== order.product.sellerId) ||
@@ -83,8 +104,18 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
         throw new Error("История не подтверждает принадлежность обращений заказу.");
       }
       const draft = get();
-      const candidates = draft.returnedCaseId === undefined ? cases : cases.filter(row => row.orderCase?.id === draft.returnedCaseId);
-      const found = !draft.invalidReceipt && draft.baselineKnown && !!draft.kind && !!userId && hasCreatedOrderCase(candidates, draft.baselineIds, draft.kind, draft.comment, userId, orderId);
+      if (draft.rejection === "ORDER_CASE_ALREADY_OPEN") {
+        update({ message: "По заказу уже открыто обращение. Ответ 409 не содержит ID. История обновлена, повтор заблокирован до достоверной связи с решением." });
+        return;
+      }
+      const pendingResult = draft.outcome === "accepted" || draft.outcome === "unknown";
+      const match = pendingResult && draft.intent && draft.intent.actor === userId && draft.intent.orderId === orderId
+        ? matchCreatedCase(cases, draft.intent, order.actualStatus, draft.returnedCaseId) : undefined;
+      if (draft.ambiguous || match?.ambiguous) {
+        update({ ambiguous: true, checked: false, message: "Найдено несколько подходящих обращений. Связь с отправкой не установлена. Доступна только проверка истории." });
+        return;
+      }
+      const found = !draft.invalidReceipt && match?.confirmed;
       if ((draft.outcome === "accepted" || draft.outcome === "unknown") && found) {
         update({ outcome: "accepted", checked: true, message: "Обращение создано. Заказ и история обновлены." });
       } else if (draft.outcome === "accepted") {
@@ -92,8 +123,8 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
       } else if (draft.outcome === "unknown") {
         update({ message: "Результат отправки не подтверждён. Повторная отправка заблокирована; проверьте результат позже." });
       } else {
-        const allowed = draft.kind && getAvailableOrderCaseKinds(order, cases, access).includes(draft.kind);
-        update({ outcome: "draft", message: `${draft.message} Данные обновлены.${allowed ? " Можно повторить отправку явно." : " Создание этого обращения сейчас недоступно."}` });
+        const allowed = draft.kind && !(draft.kind === "PAYMENT_APPEAL" && draft.appealExists) && getAvailableOrderCaseKinds(order, cases, access).includes(draft.kind);
+        update({ outcome: "draft", intent: undefined, message: `${draft.rejection === "PAYMENT_APPEAL_ALREADY_EXISTS" ? "Обращение об оплате после отмены уже создавалось." : draft.message} Данные обновлены.${allowed ? " Можно повторить отправку явно." : " Создание этого обращения сейчас недоступно."}` });
       }
     } catch {
       update({ checked: false, message: get().outcome === "accepted"
@@ -102,9 +133,10 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     }
   };
   const submit = async (comment: string) => {
-    if (cancellationReserved(client, scope, orderId, false)) return;
+    if (writeBlocked()) return;
     const draft = get();
-    if (!current() || !mounted.current || !latest.current.available || !latest.current.profileReady || draft.busy || draft.outcome !== "draft" || !draft.kind || !comment.trim()) return;
+    if (draft.kind === "PAYMENT_APPEAL" && (draft.appealExists || orderCaseEvidence(client, scope, orderId)?.appealExists)) return;
+    if (!current() || !Number.isSafeInteger(userId) || !userId || userId <= 0 || !mounted.current || !latest.current.available || !latest.current.profileReady || draft.busy || draft.outcome !== "draft" || !draft.kind || !comment.trim()) return;
     update({ busy: true, comment: comment.trim(), message: "" });
     const connection = new AbortController();
     const signal = AbortSignal.any([connection.signal, scope.signal]);
@@ -114,8 +146,8 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     try {
       signal.throwIfAborted();
       let snapshot = await read(signal);
-      if (!current() || !mounted.current || !latest.current.profileReady) return;
-      if (!getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
+      if (!current() || !sameView()) return;
+      if (writeBlocked(snapshot.order) || !getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
         update({ message: "Действие больше недоступно. Заказ и история обновлены; проверьте статус и открытые обращения." });
         return;
       }
@@ -127,22 +159,28 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
         if (!current()) return;
         if (get().files.some(file => file.imageIds?.includes(imageIds[0]))) throw new Error("Один ID получен для разных файлов");
         update({ files: get().files.map((file, i) => i === index ? { ...file, imageIds } : file) });
-        if (!mounted.current) return;
+        if (!sameView()) return;
       }
       if (evidence.length) snapshot = await read(signal);
       signal.throwIfAborted();
-      if (!current() || !mounted.current || !latest.current.profileReady) return;
-      if (!getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
+      if (!current() || !sameView()) return;
+      if (writeBlocked(snapshot.order) || !getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
         update({ message: "После загрузки файлов состояние заказа изменилось. Создание обращения недоступно; файлы сохранены в заказе." });
         return;
       }
-      update({
-        baselineIds: snapshot.cases.flatMap(detail => detail.orderCase?.id != null ? [detail.orderCase.id] : []),
-        baselineKnown: snapshot.cases.every(detail => typeof detail.orderCase?.id === "number" && Number.isSafeInteger(detail.orderCase.id) && detail.orderCase.id > 0),
-      });
-      const imageIds = get().files.flatMap(file => file.imageIds ?? []);
-      posting = true;
-      const common = { orderId, comment: comment.trim(), signal };
+      const imageIds = draft.kind === "CANCELLATION_REQUEST" ? [] : get().files.flatMap(file => file.imageIds ?? []);
+      if (draft.kind === "PAYMENT_APPEAL" && orderCaseEvidence(client, scope, orderId)?.appealExists) return;
+      const floor = snapshot.cases.reduce((max, row) => Math.max(max, row.orderCase?.id ?? 0), orderCaseEvidence(client, scope, orderId)?.closedThrough ?? 0);
+      update({ intent: { orderId, actor: userId, kind: draft.kind, comment: comment.trim(), images: imageIds,
+        sellerId: snapshot.order.product.sellerId, buyerId: role === "customer" ? userId : snapshot.order.userInfo.id,
+        previousStatus: snapshot.order.actualStatus, floor, baselineKnown: snapshot.cases.every(row => row.orderCase?.orderId === orderId && !!row.orderCase.id) },
+        rejection: undefined, returnedCaseId: undefined, invalidReceipt: false, checked: false, ambiguous: false });
+      const beforeSend = () => {
+        signal.throwIfAborted();
+        if (!current() || !sameView() || writeBlocked(snapshot.order)) throw new Error("Условия создания изменились");
+        posting = true;
+      };
+      const common = { orderId, comment: comment.trim(), signal, beforeSend };
       const returnedCaseId = await mutation.mutateAsync(draft.kind === "CANCELLATION_REQUEST" ? { ...common, kind: draft.kind } : {
         ...common, kind: draft.kind, imageIds,
       });
@@ -152,7 +190,8 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     } catch (error) {
       if (!current()) return;
       if (posting) {
-        update({ ...getOrderCaseFailure(error), invalidReceipt: error instanceof InvalidCaseReceipt });
+        const failure = getOrderCaseFailure(error, draft.kind);
+        update({ ...failure, appealExists: draft.appealExists || failure.rejection === "PAYMENT_APPEAL_ALREADY_EXISTS", invalidReceipt: error instanceof InvalidCaseReceipt });
         await check();
       } else update({ message: connection.signal.aborted
         ? "Соединение прервано. Обращение не отправлено. Черновик сохранён. После восстановления сети нажмите «Отправить обращение»."
@@ -160,7 +199,7 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     } finally { unsubscribe(); update({ busy: false }); }
   };
   return {
-    state, userId, profile, submit,
+    state, userId, profile, submit, blocked, appealExists: state.appealExists || orderCaseEvidence(client, scope, orderId)?.appealExists,
     select: (kind: OrderCaseKind) => {
       const draft = get();
       if (!draft.busy && draft.outcome === "draft") update({ kind, message: "" });
@@ -168,9 +207,12 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     setComment: (comment: string) => { if (!get().busy && get().outcome === "draft") update({ comment }); },
     addFiles: (files: File[]) => { if (!get().busy && get().outcome === "draft" && get().kind !== "CANCELLATION_REQUEST") update({ files: [...get().files, ...files.map(file => ({ file }))] }); },
     removeFile: (index: number) => { if (!get().busy && get().outcome === "draft" && !get().files[index]?.imageIds) update({ files: get().files.filter((_, i) => i !== index) }); },
-    finish: () => { if (!get().busy && get().outcome === "accepted" && get().checked) update(initial); },
+    finish: () => { if (current() && !get().busy && get().outcome === "accepted" && get().checked) {
+      if (get().appealExists) update({ ...initial, appealExists: true });
+      else client.removeQueries({ queryKey: key, exact: true });
+    } },
     checkResult: async () => {
-      if (!current() || get().busy || get().outcome === "draft") return;
+      if (!current() || get().busy || (get().outcome === "draft" && !get().appealExists)) return;
       update({ busy: true });
       try { await check(); } finally { update({ busy: false }); }
     },

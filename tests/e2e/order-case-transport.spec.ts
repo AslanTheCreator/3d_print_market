@@ -21,6 +21,8 @@ test("case GETs validate source tokens and keep incomplete rows distinct from an
       await expect(adminOrderCasesApi.detail(85)).rejects.toThrow();
     }
     for (const token of invalidIds) {
+      raw = detail().replace('"resolvedBy":null', `"state":"RESOLVED","resolvedBy":${token}`);
+      expect((await adminOrderCasesApi.detail(85)).orderCase?.resolvedBy).toBeNull();
       for (const field of ["caseId", "orderId", "openedBy"]) {
         raw = `[{"caseId":17},{"${field}":${token}}]`;
         expect(await adminOrderCasesApi.list("OPEN", 0)).toEqual([{ caseId: 17 }, {}]);

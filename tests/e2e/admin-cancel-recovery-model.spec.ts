@@ -1,3 +1,6 @@
+import { NotificationProvider } from "@/shared/ui/notification";
+import { useOrderCancelAction } from "@/features/order-cancel";
+import { orderApi, orderQueryKeys } from "@/entities/order";
 import { expect, test } from "@playwright/test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
@@ -135,4 +138,33 @@ for (const outcome of ["accepted", "lost"] as const) test(`late CANCEL ${outcome
     expect(capture(client, scopeB).unknown).toBe(false); expect(capture(client, scopeB).accepted).toBe(false);
     expect(capture(client, scopeB).busy).toBe(false); scopeB.dispose();
   } finally { adminOrderApi.act = original.act; adminOrderApi.find = original.find; unbind(); client.clear(); useAuthStore.setState(initial, true); }
+});
+
+test("F08-B: открытая форма отмены продавца перечитывает 409 перед POST", async () => {
+  const client = new QueryClient();
+  const scope = createPrivateScope(1, () => true);
+  const key = scope.key(["orderCaseCreate", 201]);
+  const order = { orderId: 201, product: { sellerId: 1 }, actualStatus: "BOOKED" as const };
+  const original = orderApi.cancelOrder;
+  const posts: number[] = [];
+  orderApi.cancelOrder = async id => { posts.push(id); return id; };
+  function capture(id: number) {
+    let action!: ReturnType<typeof useOrderCancelAction>;
+    function Probe() { action = useOrderCancelAction({ order: { ...order, orderId: id }, userRole: "seller" }); return null; }
+    renderToString(createElement(QueryClientProvider, { client }, createElement(PrivateScopeContext.Provider, { value: scope },
+      createElement(NotificationProvider, null, createElement(Probe)))));
+    return action;
+  }
+  try {
+    const open = capture(201);
+    expect(open.reviewBlocked).toBe(false);
+    client.setQueryData(key, { rejection: "ORDER_CASE_ALREADY_OPEN", outcome: "rejected" });
+    client.removeQueries({ queryKey: scope.key(orderQueryKeys.cases(201)), exact: true });
+    const body = { closureReason: "OTHER", comment: "Причина отмены" };
+    await open.cancelOrder(body);
+    expect(capture(201).reviewBlocked).toBe(true);
+    await capture(201).cancelOrder(body);
+    await capture(202).cancelOrder(body);
+    expect(posts).toEqual([202]);
+  } finally { orderApi.cancelOrder = original; client.clear(); scope.dispose(); }
 });

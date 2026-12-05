@@ -530,3 +530,35 @@ test("editing the return reason during a history conflict preserves it for the s
   await expect(reason).toHaveValue("Сумма оплаты не совпала");
   expect(fixture.posts).toEqual([]);
 });
+
+for (const first of ["review", "case"]) test(`F05/F08: встречная запись заблокирована после ${first}`, async ({ page, baseURL }) => {
+  const { fixture, dialog, sendBack, reason } = await reviewFixture(page, baseURL, true);
+  let casePosts = 0;
+  await page.route("**/order/orders/51/DISPUTED?*", route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    casePosts++;
+    return route.abort("connectionfailed");
+  });
+  if (first === "review") {
+    fixture.responseStatus = 503;
+    await reason.fill("Проверка оплаты");
+    await sendBack.click();
+    await expect(dialog.getByRole("button", { name: "Проверить результат", exact: true })).toBeEnabled();
+  }
+  await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await page.getByRole("button", { name: "Подробнее о заказе №51", exact: true }).first().click();
+  const form = page.getByTestId("order-case-create");
+  await form.getByRole("button", { name: "Открыть спор", exact: true }).click();
+  await form.getByLabel("Комментарий обращения").fill("Проверка чека");
+  const submit = form.getByRole("button", { name: "Отправить обращение" });
+  if (first === "review") {
+    await expect(submit).toBeDisabled();
+    await form.locator("form").evaluate(el => (el as HTMLFormElement).requestSubmit());
+  } else {
+    await submit.click();
+    await expect(form.getByRole("button", { name: "Проверить результат обращения" })).toBeEnabled();
+    await page.getByRole("button", { name: "Закрыть детали заказа" }).click();
+    await expect(page.getByRole("button", { name: "Подтвердить предоплату", exact: true }).last()).toBeDisabled();
+  }
+  expect([casePosts, fixture.posts.length]).toEqual(first === "review" ? [0, 1] : [1, 0]);
+});

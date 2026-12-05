@@ -114,12 +114,12 @@ test("F08-A: только полная история заказа подтве�
   const state = await setup(page, baseURL, "DISPUTE");
   let orderField = ',"orderId":null';
   await page.route("**/order/orders/1/DISPUTED?*", route => {
-    if (route.request().method() === "POST") state.posts.push(new URL(route.request().url()));
+    if (route.request().method() === "POST") { state.posts.push(new URL(route.request().url())); state.order.actualStatus = "FAILED"; }
     return fulfillJson(route, 90);
   });
   await page.route("**/order/1/cases", route => {
     if (route.request().method() !== "GET" || !state.posts.length) return fulfillJson(route, []);
-    const row = { id: 90, kind: "DISPUTE", state: "RESOLVED", openedBy: 1, openingComment: comment };
+    const row = { id: 90, kind: "DISPUTE", state: "RESOLVED", outcome: "BUYER", openedBy: 1, openingComment: comment };
     return route.fulfill({ contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" },
       body: '[{"orderCase":' + JSON.stringify(row).slice(0, -1) + orderField + "}}]" });
   });
@@ -246,7 +246,7 @@ for (const failure of [
   { code: "ORDER_CASE_INVALID_TRANSITION", status: 400, message: "Статус заказа, подтверждение оплаты или состояние обращения изменились" },
   { code: "BAD_REQUEST", status: 400, message: "Проверьте непустой комментарий" },
   { code: "INVALID_REQUEST", status: 400, message: "Данные обращения не прошли проверку" },
-  { code: "OTHER_CONFLICT", status: 409, message: "Generic backend error" },
+  { code: "OTHER_CONFLICT", status: 409, message: "Результат отправки не подтверждён" },
 ]) test(`N1 ${failure.code} keeps comment and updates both reads without an automatic POST retry`, async ({ page, baseURL }) => {
   const state = await setup(page, baseURL, "PAYMENT_APPEAL"); state.failure = failure;
   await form(page).getByRole("button", { name: labels.PAYMENT_APPEAL, exact: true }).click();
@@ -392,4 +392,102 @@ for (const duplicate of [true, false]) test(`F08-A invalid upload (duplicate acr
   await expect(form(page).getByText(/Не удалось прочитать заказ или загрузить файлы/)).toBeVisible();
   expect(uploads).toBe(duplicate ? 2 : 1);
   expect(state.posts).toHaveLength(0);
+});
+
+for (const kind of ["DISPUTE", "PAYMENT_APPEAL"] as const) test(`F08-B ${kind}: HTTP 418 и неудачный GET оставляют один POST`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: kind === "DISPUTE" ? 393 : 1280, height: 900 });
+  const state = await setup(page, baseURL, kind);
+  state.failure = { status: 418, code: "ORDER_CASE_INVALID_TRANSITION" };
+  await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await submit(page).click();
+  const check = form(page).getByRole("button", { name: "Проверить результат обращения" });
+  await expect(check).toBeEnabled();
+  state.readStatus = 503;
+  await check.click();
+  await expect(form(page)).toContainText("Не удалось проверить результат");
+  state.readStatus = 200;
+  await check.click();
+  await expect(check).toBeEnabled();
+  await form(page).getByRole("form").evaluate(el => (el as HTMLFormElement).requestSubmit());
+  await expect(submit(page)).toBeDisabled();
+  expect(state.posts).toHaveLength(1);
+});
+
+for (const kind of ["DISPUTE", "PAYMENT_APPEAL"] as const) test(`F08-B ${kind}: две записи после потери ответа остаются неоднозначными после закрытия формы`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: kind === "DISPUTE" ? 1280 : 393, height: 900 });
+  const state = await setup(page, baseURL, kind);
+  const endpoint = kind === "DISPUTE" ? "order/orders/1/DISPUTED" : "order/1/payment-appeal";
+  await page.route("**/" + endpoint + "?*", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    state.posts.push(new URL(route.request().url()));
+    const previousOrderStatus = kind === "DISPUTE" ? "AWAITING_PAYMENT" : "CANCELLED";
+    state.order.actualStatus = kind === "DISPUTE" ? "FAILED" : "CANCELLED";
+    state.cases = [101, 102].map(id => ({ buyerId: 1, sellerId: 10, caseImages: [],
+      orderCase: { id, orderId: 1, kind, previousOrderStatus, state: "RESOLVED", version: 1, outcome: "BUYER", openedBy: 1, openingComment: comment } }));
+    return route.abort("connectionfailed");
+  });
+  await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await submit(page).click();
+  await expect(form(page)).toContainText("Найдено несколько подходящих");
+  state.cases.pop();
+  await page.getByRole("button", { name: "Закрыть детали заказа" }).click();
+  await openDetails(page);
+  await form(page).getByRole("button", { name: "Проверить результат обращения" }).click();
+  await expect(form(page)).toContainText("Найдено несколько подходящих");
+  await expect(submit(page)).toBeDisabled();
+  expect(state.posts).toHaveLength(1);
+});
+
+test("409 открытия спора запрещает прямую отмену продавцом при запоздавшем BOOKED", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE", "sales");
+  const cancels: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/order/1/CANCELLED") cancels.push(request.url());
+  });
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  state.failure = { code: "ORDER_CASE_ALREADY_OPEN", status: 409 };
+  await page.route("**/order/orders/1/DISPUTED?*", route => {
+    if (route.request().method() === "POST") state.order.actualStatus = "BOOKED";
+    return route.fallback();
+  });
+  await submit(page).click();
+  await expect(form(page)).toContainText("Ответ 409 не содержит ID");
+  await page.getByRole("button", { name: "Закрыть детали заказа" }).click();
+  await expect(page.getByRole("button", { name: "Отменить", exact: true }).first()).toBeDisabled();
+  expect(state.posts).toHaveLength(1);
+  expect(cancels).toHaveLength(0);
+});
+
+for (const kind of ["DISPUTE", "PAYMENT_APPEAL"] as const) test(`F08-B: два совпадения переживают несогласованный GET и закрытие формы ${kind}`, async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, kind);
+  const previous = kind === "DISPUTE" ? "AWAITING_PAYMENT" : "CANCELLED";
+  const final = kind === "DISPUTE" ? "FAILED" : "CANCELLED";
+  let rows: OrderCaseDetail[] = [];
+  let posts = 0;
+  await page.route("**/order/1/cases", route => fulfillJson(route, rows));
+  const endpoint = kind === "DISPUTE" ? "**/order/orders/1/DISPUTED?*" : "**/order/1/payment-appeal?*";
+  await page.route(endpoint, route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    rows = [101, 102].map(id => ({ buyerId: 1, sellerId: 10, caseImages: [], orderStatus: final,
+      orderCase: { id, orderId: 1, kind, state: "RESOLVED", version: 1, outcome: "BUYER", openedBy: 1, openingComment: comment, previousOrderStatus: previous } }));
+    state.order.actualStatus = "DISPUTED";
+    return route.abort("connectionfailed");
+  });
+  await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await submit(page).click();
+  const check = form(page).getByRole("button", { name: "Проверить результат обращения" });
+  await expect(check).toBeEnabled();
+  rows = rows.slice(0, 1);
+  state.order.actualStatus = final;
+  await page.getByRole("button", { name: "Закрыть детали заказа" }).click();
+  await openDetails(page);
+  await check.click();
+  await expect(form(page)).toContainText("Найдено несколько подходящих обращений");
+  await expect(form(page).getByRole("button", { name: "Завершить", exact: true })).toHaveCount(0);
+  expect(posts).toBe(1);
 });
