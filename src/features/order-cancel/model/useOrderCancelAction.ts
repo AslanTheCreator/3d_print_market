@@ -58,7 +58,7 @@ export const useOrderCancelAction = ({
   const actionHash = hashKey(actionKey);
   const reviewKey = scope.key(orderQueryKeys.reviewAttempt(order.orderId));
   const adminReviewKey = scope.key(orderQueryKeys.adminReviewAttempt(order.product.sellerId, order.orderId));
-  const hashes = [actionHash, hashKey(scope.key(["orderCaseCreate", order.orderId])), hashKey(reviewKey), hashKey(adminReviewKey), hashKey(scope.key(orderQueryKeys.caseEvidence(order.orderId)))];
+  const hashes = [actionHash, hashKey(scope.key(["disputePayment", order.orderId])), hashKey(scope.key(["orderCaseCreate", order.orderId])), hashKey(reviewKey), hashKey(adminReviewKey), hashKey(scope.key(orderQueryKeys.caseEvidence(order.orderId)))];
   const subscribe = (notify: () => void) => queryClient.getQueryCache().subscribe(event => {
     if (hashes.includes(event.query.queryHash)) notify();
   });

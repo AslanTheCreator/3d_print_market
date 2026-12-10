@@ -9,6 +9,11 @@ export interface ApprovePaymentRequest {
   reason?: never;
   imageId?: never;
 }
+export interface DisputeEvidenceRequest {
+  expectedVersion: number;
+  imageId: number;
+  reason?: string;
+}
 export interface SubmitPaymentRequest {
   expectedVersion: number;
   imageId: number;

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getAvailableOrderCaseKinds, orderApi, orderCasesApi, orderQueryKeys, type CreateOrderCaseRequest, type ListOrdersDto, type OrderCaseDetail, type OrderCaseKind, type OrderStatus } from "@/entities/order";
+import { readParticipantCases, getAvailableOrderCaseKinds, orderApi, orderCasesApi, orderQueryKeys, type CreateOrderCaseRequest, type ListOrdersDto, type OrderCaseDetail, type OrderCaseKind, type OrderStatus } from "@/entities/order";
 import { userKeys } from "@/entities/user";
 import { authClient, publicClient } from "@/shared/api";
 import { ApiError } from "@/shared/lib/errorHandler";
@@ -19,7 +19,7 @@ const order = (actualStatus: OrderStatus = "AWAITING_PAYMENT", proof: number | n
 }) as ListOrdersDto;
 const access = { userId: 1, role: "customer" as const, inOwnList: true };
 const detail = (kind: OrderCaseKind = "DISPUTE", state: "OPEN" | "RESOLVED" = "OPEN"): OrderCaseDetail => ({ orderCase: { id: 8, orderId: 42, kind, state, openingComment: "Причина & ? = +", openedBy: 1 } });
-const statuses: OrderStatus[] = ["BOOKED", "AWAITING_PREPAYMENT", "AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "ASSEMBLING", "ON_THE_WAY", "DISPUTED", "COMPLETED", "FAILED", "CANCELLED"];
+const statuses: OrderStatus[] = ["BOOKED", "AWAITING_PREPAYMENT", "AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "AWAITING_PAYMENT_APPROVAL", "ASSEMBLING", "ON_THE_WAY", "DISPUTED", "COMPLETED", "FAILED", "CANCELLED"];
 
 // @ts-expect-error cancellation-request does not accept imageIds
 const invalidCancellation: CreateOrderCaseRequest = { orderId: 42, kind: "CANCELLATION_REQUEST", comment: "Reason", imageIds: [1] };
@@ -32,7 +32,7 @@ test("B1/B2: exhaustive status/role/proof/prepayment matrix, first case and unkn
     subject.paymentProofImageId = proof;
     const expected: OrderCaseKind[] = [];
     if (role === "seller" && proof === null && (status === "AWAITING_PREPAYMENT" || (status === "AWAITING_PAYMENT" && (prepayment === null || prepayment === 0)))) expected.push("CANCELLATION_REQUEST");
-    if (proof === 77 && ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "ASSEMBLING", "ON_THE_WAY"].includes(status)) expected.push("DISPUTE");
+    if (proof === 77 && ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "AWAITING_PAYMENT_APPROVAL", "ASSEMBLING", "ON_THE_WAY"].includes(status)) expected.push("DISPUTE");
     if (role === "customer" && status === "CANCELLED") expected.push("PAYMENT_APPEAL");
     expect(getAvailableOrderCaseKinds(subject, [], { ...access, role, userId: role === "seller" ? 10 : 1 })).toEqual(expected);
   }
@@ -84,9 +84,9 @@ test("N1 classifies code independently of generic 400/409; only new matching his
   for (const status of [undefined, 408, 500]) expect(getOrderCaseFailure(new ApiError("Lost", undefined, status), "DISPUTE").outcome).toBe("unknown");
 });
 
-function capture(client: QueryClient, scope: ReturnType<typeof createPrivateScope>, orderId = 42) {
+function capture(client: QueryClient, scope: ReturnType<typeof createPrivateScope>, orderId = 42, role: "seller" | "customer" = "customer") {
   let hook!: ReturnType<typeof useOrderCaseCreate>;
-  function Probe() { hook = useOrderCaseCreate(orderId, "customer", true); return null; }
+  function Probe() { hook = useOrderCaseCreate(orderId, role, true); return null; }
   renderToString(createElement(QueryClientProvider, { client }, createElement(PrivateScopeContext.Provider, { value: scope }, createElement(Probe))));
   return hook;
 }
@@ -329,3 +329,39 @@ for (const kind of ["DISPUTE", "PAYMENT_APPEAL"] as const) {
     } finally { Object.assign(orderCasesApi, { list: original.list, create: original.create }); orderApi.getCustomerOrders = original.orders; client.clear(); scope.dispose(); }
   });
 }
+
+test("F08-C opening a dispute: both parties and five source statuses respect OPEN, anonymous 409 and a pending payment", async () => {
+  const original = { list: orderCasesApi.list, create: orderCasesApi.create, buyer: orderApi.getCustomerOrders, seller: orderApi.getSellerOrders };
+  let posts = 0;
+  orderCasesApi.create = async () => { posts++; throw new Error("Unexpected write"); };
+  try {
+    for (const role of ["customer", "seller"] as const) {
+      for (const previous of ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "AWAITING_PAYMENT_APPROVAL", "ASSEMBLING", "ON_THE_WAY"] as const) {
+        const { client, scope } = setup();
+        try {
+          const actor = role === "customer" ? 1 : 10;
+          client.setQueryData(scope.key(userKeys.profile()), { id: actor });
+          const subject = { ...order(previous, 77), userInfo: { id: 1 } } as ListOrdersDto;
+          orderApi.getSellerOrders = orderApi.getCustomerOrders = async () => [subject];
+          orderCasesApi.list = async () => [detail()];
+          const hook = capture(client, scope, 42, role);
+          hook.select("DISPUTE"); await hook.submit("Причина");
+          expect(posts).toBe(0);
+          const resolved = detail("DISPUTE", "RESOLVED");
+          orderCasesApi.list = async () => [resolved];
+          await readParticipantCases(client, scope, 42, scope.signal);
+          client.setQueryData(scope.key(["orderCaseCreate", 42]), { ...capture(client, scope, 42, role).state, rejection: "ORDER_CASE_ALREADY_OPEN" });
+          await hook.submit("Причина"); expect(posts).toBe(0);
+          client.removeQueries({ queryKey: scope.key(["orderCaseCreate", 42]), exact: true });
+          hook.select("DISPUTE");
+          client.setQueryData(scope.key(["disputePayment", 42]), { busy: true });
+          await hook.submit("Причина"); expect(posts).toBe(0);
+          expect(getAvailableOrderCaseKinds(subject, [resolved], { userId: actor, role, inOwnList: true })).toContain("DISPUTE");
+        } finally { client.clear(); scope.dispose(); }
+      }
+    }
+  } finally {
+    orderCasesApi.list = original.list; orderCasesApi.create = original.create;
+    orderApi.getCustomerOrders = original.buyer; orderApi.getSellerOrders = original.seller;
+  }
+});

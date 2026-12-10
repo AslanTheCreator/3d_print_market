@@ -90,16 +90,31 @@ function changedVersionKey(scope: PrivateScope, orderId: number, agentId?: numbe
 }
 
 type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation"> & { sellerId?: number; product: { sellerId: number } };
-type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId"> & { version: number; calculation: string };
+type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId"> & { version: number; calculation: string; disputeCaseId?: number; disputeImage?: number };
 
-export function rememberReviewedCalculation(client: QueryClient, scope: PrivateScope, order: ReviewedOrder) {
+export function rememberReviewedCalculation(client: QueryClient, scope: PrivateScope, order: ReviewedOrder, dispute?: { caseId: number; imageId: number }) {
   if (!scope.isCurrent() || !hasTermsVersion(order.termsVersion)) return;
   const key = scope.key(["reviewedOrderCalculation", order.sellerId ?? order.product.sellerId, order.orderId]);
   client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
   client.setQueryData<ReviewedCalculation>(key, {
+    ...(dispute && { disputeCaseId: dispute.caseId, disputeImage: dispute.imageId }),
     version: order.termsVersion, calculation: getOrderPaymentBreakdown(order).fingerprint,
     actualStatus: order.actualStatus, paymentProofImageId: order.paymentProofImageId,
   });
+}
+
+// Проверяем сырой GET до замены строки в кэше роли. При ошибке Query сохраняет последние данные.
+export function checkDisputeOrderRows<T extends ReviewedOrder>(client: QueryClient, scope: PrivateScope, rows: T[]) {
+  for (const row of rows) {
+    const known = client.getQueryData<ReviewedCalculation>(scope.key(["reviewedOrderCalculation", row.sellerId ?? row.product.sellerId, row.orderId]));
+    if (!known?.disputeCaseId) continue;
+    const resolved = known.actualStatus === "DISPUTED" && (row.actualStatus === "FAILED" || row.actualStatus === "COMPLETED");
+    const inconsistent = row.paymentProofImageId !== known.paymentProofImageId || (row.actualStatus !== known.actualStatus && !resolved);
+    if (!hasTermsVersion(row.termsVersion) || row.termsVersion < known.version || (row.termsVersion === known.version && inconsistent)) {
+      throw new Error("Получена устаревшая версия заказа. Обновите данные.");
+    }
+  }
+  return rows;
 }
 
 export function hasCurrentDeliveryVersion(client: QueryClient, scope: PrivateScope, order: ReviewedOrder) {
@@ -108,7 +123,7 @@ export function hasCurrentDeliveryVersion(client: QueryClient, scope: PrivateSco
     if (!hasTermsVersion(order.termsVersion) || order.termsVersion < reviewed.version) return false;
     if (order.termsVersion === reviewed.version) {
       if (getOrderPaymentBreakdown(order).fingerprint !== reviewed.calculation) return false;
-      if (order.actualStatus.startsWith("AWAITING_") && (order.actualStatus !== reviewed.actualStatus ||
+      if ((order.actualStatus.startsWith("AWAITING_") || (reviewed.disputeCaseId && order.actualStatus === "DISPUTED")) && (order.actualStatus !== reviewed.actualStatus ||
           order.paymentProofImageId !== reviewed.paymentProofImageId)) return false;
     }
   }

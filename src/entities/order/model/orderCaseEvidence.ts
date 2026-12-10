@@ -11,6 +11,7 @@ interface Evidence {
   cancelled: boolean;
   cancelledFor?: Pick<OrderCaseDetail, "buyerId" | "sellerId">;
   incomplete: boolean;
+  participantIncomplete?: boolean;
   appealExists?: boolean;
 }
 
@@ -38,6 +39,11 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
       incomplete = true;
       return true;
     }
+    const receipt = client.getQueryData<{ disputeCaseId?: number; disputeImage?: number }>(
+      scope.key(["reviewedOrderCalculation", detail.sellerId, id]));
+    if (receipt?.disputeCaseId === c.id && receipt.disputeImage && !detail.caseImages?.includes(receipt.disputeImage)) {
+      throw new Error("История не содержит ранее проверенное доказательство. Обновите обращение.");
+    }
     seen.add(c.id);
     if (c.state === "OPEN" && !addressed && c.id <= previousFloor && !open.has(c.id)) {
       const terminal = client.getQueryData<OrderCaseDetail>(scope.key(["adminCaseEvidence", c.id]));
@@ -49,7 +55,7 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
     }
     const known = open.get(c.id);
     const old = known?.orderCase;
-    if (known && old && (old.kind !== c.kind ||
+    if (known && old && (old.kind !== c.kind || (old.previousOrderStatus != null && old.previousOrderStatus !== c.previousOrderStatus) ||
       (c.kind === "CANCELLATION_REQUEST" && c.state === "RESOLVED" && c.outcome !== "REJECTED" && c.outcome !== "CANCELLED") ||
       (old.openedBy != null && old.openedBy !== c.openedBy) ||
       (old.openingComment != null && old.openingComment !== c.openingComment) ||
@@ -93,10 +99,11 @@ export function observeOrderCases(client: QueryClient, scope: PrivateScope, id: 
   const historyIncomplete = incomplete || (addressed && !!previous?.incomplete);
   const appealExists = previous?.appealExists || rows.some(({ orderCase: c }) => c?.orderId === id && !!c.id &&
     c.kind === "PAYMENT_APPEAL" && (c.state === "OPEN" || c.state === "RESOLVED"));
+  const participantIncomplete = addressed ? previous?.participantIncomplete : [...open.keys()].some(caseId => !seen.has(caseId));
   const key = scope.key(orderQueryKeys.caseEvidence(id));
   if (closedThrough || open.size || cancelled || historyIncomplete || appealExists) {
     client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
-    client.setQueryData<Evidence>(key, { open: [...open.values()], closedThrough, closedVersion, cancelled, cancelledFor, incomplete: historyIncomplete, appealExists });
+    client.setQueryData<Evidence>(key, { open: [...open.values()], closedThrough, closedVersion, cancelled, cancelledFor, incomplete: historyIncomplete, participantIncomplete, appealExists });
   } else if (previous) client.removeQueries({ queryKey: key, exact: true });
 
   if (!incomplete && previous?.open.some(detail => resolved.has(detail.orderCase!.id!))) {

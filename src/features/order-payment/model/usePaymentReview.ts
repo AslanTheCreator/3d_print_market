@@ -63,7 +63,7 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
     const delivery = [scope.key(["deliveryAttempt", "admin", agentId, id]), ...(actor === agentId ? [scope.key(["deliveryAttempt", "seller", id])] : [])];
     const buyerKeys = isAdmin && actor === buyerId ? ["prepayment", "full"].map(stage => scope.key(["customerPaymentAttempt", id, actor, stage])) : [];
     return paymentAttemptStore<ReviewAttempt>(client, scope, id, agentId, isAdmin ? adminReview : sellerReview,
-      [scope.key(["orderCaseCreate", id]), cancel, adminCancel, otherReview, scope.key(orderQueryKeys.cases(id)), scope.key(orderQueryKeys.caseEvidence(id)), ...delivery, ...buyerKeys], attempt => !!attempt?.blocked, () => {
+      [scope.key(["disputePayment", id]), scope.key(["orderCaseCreate", id]), cancel, adminCancel, otherReview, scope.key(orderQueryKeys.cases(id)), scope.key(orderQueryKeys.caseEvidence(id)), ...delivery, ...buyerKeys], attempt => !!attempt?.blocked, () => {
         const cancelBlocked = isAdmin && actor !== agentId && actor !== buyerId
           ? orderCaseWriteBlocked(client, scope, id, { sellerId: agentId, buyerId }) : cancellationReserved(client, scope, id);
         const cancellation = client.getQueryData<{ busy: boolean; accepted: boolean; unknown: boolean }>(adminCancel);

@@ -5,7 +5,7 @@ import { orderApi } from "../api/orderApi";
 import { getOrderPaymentBreakdown } from "../lib/orderPaymentBreakdown";
 import { orderQueryKeys } from "./queryKeys";
 import type { ListOrdersDto } from "./types";
-import { hasCurrentDeliveryVersion } from "./orderTermsQueries";
+import { checkDisputeOrderRows, hasCurrentDeliveryVersion } from "./orderTermsQueries";
 
 function useCurrentOrderCalculations() {
   const client = useQueryClient();
@@ -49,9 +49,10 @@ export const useOrderData = (productId: number) => {
 
 export const useSellerOrders = ({ enabled = true }: OrderQueryOptions = {}) => {
   const scope = usePrivateScope();
+  const client = useQueryClient();
   return useQuery({
     queryKey: scope.key(orderQueryKeys.sellerOrders()),
-    queryFn: ({ signal }) => orderApi.getSellerOrders(signal),
+    queryFn: async ({ signal }) => checkDisputeOrderRows(client, scope, await orderApi.getSellerOrders(signal)),
     select: useCurrentOrderCalculations(),
     staleTime: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000,
@@ -64,9 +65,10 @@ export const useCustomerOrders = ({
   enabled = true,
 }: OrderQueryOptions = {}) => {
   const scope = usePrivateScope();
+  const client = useQueryClient();
   return useQuery({
     queryKey: scope.key(orderQueryKeys.customerOrders()),
-    queryFn: ({ signal }) => orderApi.getCustomerOrders(signal),
+    queryFn: async ({ signal }) => checkDisputeOrderRows(client, scope, await orderApi.getCustomerOrders(signal)),
     select: useCurrentOrderCalculations(),
     staleTime: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000,

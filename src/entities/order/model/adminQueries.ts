@@ -1,5 +1,5 @@
 import { usePrivateScope } from "@/shared/lib/query";
-import { hasCurrentDeliveryVersion } from "./orderTermsQueries";
+import { checkDisputeOrderRows, hasCurrentDeliveryVersion } from "./orderTermsQueries";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminOrderApi } from "../api/adminOrderApi";
 import type { AdminOrderFilter } from "./admin";
@@ -13,7 +13,7 @@ export function useAdminOrders(session: number | null, filter: AdminOrderFilter)
   const client = useQueryClient();
   const scope = usePrivateScope();
   return useQuery({
-    queryKey: adminOrderKeys.list(session, filter), queryFn: ({ signal }) => adminOrderApi.list(filter, signal),
+    queryKey: adminOrderKeys.list(session, filter), queryFn: async ({ signal }) => checkDisputeOrderRows(client, scope, await adminOrderApi.list(filter, signal)),
     enabled: session !== null, retry: false,
     select: rows => rows.map(row => hasCurrentDeliveryVersion(client, scope, row) ? row : { ...row, calculation: null }),
   });

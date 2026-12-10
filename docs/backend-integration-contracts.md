@@ -26,10 +26,7 @@ BACKEND CORS BUG v1.36 на штатной цепочке frontend: 401 → OPTI
 16.10.2026 повторно прочитаны параметры трёх POST создания обращений из работающей
 OpenAPI: пути, обязательный query comment, необязательные imageIds для DISPUTE /
 PAYMENT_APPEAL и отсутствие requestBody совпадают с таблицей ниже.
-Также прочитан POST `/order/{orderId}/ASSEMBLING`: обязательные Authorization
-и orderId, необязательные query imageId/comment, ответ integer int64, без body.
-Правило добавления подтверждения к OPEN DISPUTE из AWAITING_PAYMENT с сохранением
-DISPUTED взято из backend-требований. Реальные операции не выполнялись.
+Java v1.39 принимает доказательство покупателя через `POST /order/{orderId}/dispute/payment-evidence`. JSON содержит expectedVersion, imageId и необязательный reason. Ответ — ID заказа. Запись увеличивает версию и связывает ORDER-файл с открытым DISPUTE.
 Для этапа 7 повторно сверены оба административных GET, PUT telegram-url и POST
 resolve: параметры совпадают с таблицей ниже, version не передаётся. GET возвращают
 summary[]/detail, PUT — integer int64; у resolve подтверждены ошибки 400/409,
@@ -49,7 +46,7 @@ GET розыгрышей. Этап 9 подключает ADMIN history/detail/s
 создание собственного розыгрыша через POST /products. Этап 11 подключает преобразование
 и повторное редактирование товара бота через существующий административный PUT.
 Этап 6 добавляет подтверждение оплаты в открытый
-спор через существующий ASSEMBLING POST; lifecycle и recovery описаны в
+спор через dispute/payment-evidence; lifecycle и recovery описаны в
 [api-and-auth.md](./api-and-auth.md#подтверждение-оплаты-в-споре-этап-6).
 20.10.2026 повторно прочитаны оба `/giveaways` GET и GiveawayResponse работающей
 OpenAPI: пути, productId int64, status и поля совпадают с таблицей ниже.
@@ -224,7 +221,7 @@ upload/recovery и приватного guard описаны в
 | Действие | Роль и условия | Результат |
 |---|---|---|
 | CANCELLATION_REQUEST | Для покупателя действует F06 ниже. Для продавца — AWAITING_PREPAYMENT без paymentProofImageId, либо AWAITING_PAYMENT без paymentProofImageId и prepaymentAmount null/0 | OPEN, статус заказа сохраняется; imageIds не принимает |
-| DISPUTE | Покупатель/продавец; AWAITING_PREPAYMENT_APPROVAL, AWAITING_PAYMENT, ASSEMBLING или ON_THE_WAY и paymentProofImageId != null | OPEN, заказ DISPUTED; imageIds optional |
+| DISPUTE | Покупатель/продавец; AWAITING_PREPAYMENT_APPROVAL, AWAITING_PAYMENT, AWAITING_PAYMENT_APPROVAL, ASSEMBLING или ON_THE_WAY и paymentProofImageId != null | OPEN, заказ DISPUTED; imageIds optional |
 | PAYMENT_APPEAL | Только покупатель; CANCELLED, нет OPEN, ранее не было PAYMENT_APPEAL даже в RESOLVED | OPEN, заказ DISPUTED; imageIds optional |
 
 `paymentProofImageId=null` означает отсутствие зарегистрированного чека в самом

@@ -673,8 +673,8 @@ OpenAPI трёх POST; права и серверные переходы тре�
 ## Backend integration: этап 6
 
 `order-dispute-payment-model.spec.ts` проверяет матрицу покупатель/свой заказ/
-DISPUTED/OPEN DISPUTE/предыдущий AWAITING_PAYMENT, неполные и чужие DTO,
-точный приватный POST, исходный caseId и отправленный imageId. Guard и черновик
+DISPUTED/OPEN DISPUTE и пять допустимых исходных статусов, неполные и чужие DTO,
+точный приватный POST dispute/payment-evidence, исходный caseId, версию и отправленный imageId. Сквозной DISPUTE/BUYER в order-case-lifecycle проверяет предъявление чека, денежный расчёт и чтение доказательства администратором. Guard и черновик
 проверяются в настоящем QueryClient с ненулевым staleTime и включённым default
 mutation retry: pending/remount, принятый POST с ошибкой GET, network/timeout/408/5xx,
 позднее доказательство в RESOLVED, отрицательное чтение без разрешения повтора,
