@@ -1,4 +1,4 @@
-import { hasDisputePaymentProof, hasTermsVersion, type ListOrdersDto, type OrderCaseDetail, type orderTermsApi } from "@/entities/order";
+import { consistentDisputeCases, hasDisputePaymentProof, hasTermsVersion, type ListOrdersDto, type OrderCaseDetail, type orderTermsApi } from "@/entities/order";
 
 type History = Awaited<ReturnType<typeof orderTermsApi.disputeHistory>>;
 export interface EvidenceIntent {
@@ -23,24 +23,28 @@ export function confirmedDisputeEvidence(order: ListOrdersDto, cases: OrderCaseD
   const matches = evidenceCandidates(events, intent);
   const detail = cases.find(row => row.orderCase?.id === intent.caseId);
   const c = detail?.orderCase;
-  if (new Set(events.map(event => event.id)).size !== events.length || matches.length !== 1 || order.orderId !== intent.orderId || order.product.sellerId !== intent.seller ||
+  if (!consistentDisputeCases(order, cases, { role: "customer", userId: intent.buyer, inOwnList: true }) ||
+      new Set(events.map(event => event.id)).size !== events.length || matches.length !== 1 || order.orderId !== intent.orderId || order.product.sellerId !== intent.seller ||
       !hasTermsVersion(order.termsVersion) || order.termsVersion <= intent.expectedVersion ||
       !c || c.orderId !== intent.orderId || c.kind !== "DISPUTE" || c.previousOrderStatus !== intent.previousStatus ||
       detail.buyerId !== intent.buyer || detail.sellerId !== intent.seller || detail.orderStatus !== order.actualStatus ||
-      cases.some(row => row.orderCase?.id !== intent.caseId && row.caseImages?.includes(intent.imageId)) ||
       !hasDisputePaymentProof(cases, intent.caseId, intent.imageId)) return false;
   const openCount = cases.filter(row => row.orderCase?.state === "OPEN").length;
   if (c.state === "OPEN" ? order.actualStatus !== "DISPUTED" || openCount !== 1 :
     openCount !== 0 || c.state !== "RESOLVED" || !(c.outcome === "BUYER" && order.actualStatus === "FAILED" ||
       c.outcome === "SELLER" && c.previousOrderStatus === "ON_THE_WAY" && order.actualStatus === "COMPLETED")) return false;
 
-  const writes = events.filter(e => e.kind === "DISPUTE_PAYMENT_EVIDENCE" && e.id > intent.floor).sort((a, b) => a.id - b.id);
+  const writes = events.filter(e => e.id > intent.floor).sort((a, b) => a.id - b.id);
   let version = intent.expectedVersion;
   let proof = intent.imageId;
+  const images = new Set<number>();
   for (const event of writes) {
-    if (event.actor !== intent.buyer || event.expectedVersion !== version || typeof event.imageId !== "number" ||
-        !detail.caseImages?.includes(event.imageId)) return false;
-    proof = event.imageId;
+    const imageId = event.imageId;
+    if (event.kind !== "DISPUTE_PAYMENT_EVIDENCE" || event.actor !== intent.buyer || event.expectedVersion !== version || typeof imageId !== "number" || !Number.isSafeInteger(imageId) || imageId < 1 ||
+        images.has(imageId) || !detail.caseImages?.includes(imageId) ||
+        cases.some(row => row !== detail && row.caseImages?.includes(imageId))) return false;
+    images.add(imageId);
+    proof = imageId;
     version++;
   }
   return version === order.termsVersion && detail.paymentProofImageId === proof && order.paymentProofImageId === proof;

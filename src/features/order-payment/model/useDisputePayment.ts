@@ -1,9 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import {
-  adminOrderCaseKeys, adminOrderKeys, checkDisputeOrderRows, cancellationReserved, caseRejectionCode, competingOrderWrite,
-  getDisputePaymentCase, hasAdminOrderCaseAccess, hasCurrentDeliveryVersion, hasTermsVersion, orderApi, orderPaymentApi, orderQueryKeys,
-  orderTermsApi, readParticipantCases, rememberReviewedCalculation, type ListOrdersDto, type OrderCaseDetail, type OrderUserRole,
+  adminOrderCaseKeys, adminOrderKeys, readParticipantOrders, shareOrderRows, cancellationReserved, caseRejectionCode, competingOrderWrite,
+  getDisputePaymentCase, getOrderPaymentBreakdown, hasAdminOrderCaseAccess, hasCurrentDeliveryVersion, hasTermsVersion, orderCaseEvidence, orderPaymentApi, orderQueryKeys,
+  orderTermsApi, readParticipantCases, shareParticipantCases, rememberReviewedCalculation, type ListOrdersDto, type OrderCaseDetail, type OrderUserRole,
 } from "@/entities/order";
 import { imageApi } from "@/entities/image";
 import { useProfileUser, userKeys } from "@/entities/user";
@@ -58,6 +58,8 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
   const candidate = getDisputePaymentCase(order, cases, access);
   function blocked(caseId: number, token?: symbol) {
     const evidenceOwner = { caseId, token };
+    const displayed = client.getQueryData<OrderCaseDetail[]>(scope.key(orderQueryKeys.cases(orderId)));
+    if (displayed?.some(row => row.orderCase?.id === caseId && row.orderCase.state === "RESOLVED")) return true;
     return cancellationReserved(client, scope, orderId, { evidenceOwner, sellerId: seller, buyerId: userId ?? undefined }) ||
       competingOrderWrite(client, scope, orderId, seller, userId ?? undefined, { evidenceOwner });
   }
@@ -72,15 +74,30 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
   };
 
   const listKey = scope.key(orderQueryKeys.customerOrders());
+  function listStillAgrees(row: ListOrdersDto) {
+    const cached = client.getQueryData<ListOrdersDto[]>(listKey)?.filter(item => item.orderId === orderId);
+    return cached?.length === 1 && cached[0].product.sellerId === seller && cached[0].termsVersion === row.termsVersion &&
+      cached[0].actualStatus === row.actualStatus && cached[0].paymentProofImageId === row.paymentProofImageId &&
+      getOrderPaymentBreakdown(cached[0]).fingerprint === getOrderPaymentBreakdown(row).fingerprint;
+  }
   const casesKey = scope.key(orderQueryKeys.cases(orderId));
   const read = async (attempt: AbortSignal, withHistory: boolean) => {
-    await Promise.all([listKey, casesKey].map(queryKey => client.cancelQueries({ queryKey, exact: true })));
     attempt.throwIfAborted();
     if (!current()) throw new Error("Сессия завершена");
-    const options = { staleTime: 0, retry: false, networkMode: "always" as const };
+    // Собственный GET каждой попытки: общий refetch/отмена соседнего заказа не определяет сырой результат.
     const [orders, history, terms] = await Promise.allSettled([
-      client.fetchQuery({ ...options, queryKey: listKey, queryFn: async ({ signal }) => checkDisputeOrderRows(client, scope, await orderApi.getCustomerOrders(AbortSignal.any([signal, attempt]))) }),
-      client.fetchQuery({ ...options, queryKey: casesKey, queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, AbortSignal.any([signal, attempt])) }),
+      readParticipantOrders(client, scope, "customer", attempt, orderId).then(rows => {
+        attempt.throwIfAborted();
+        if (!current()) throw new Error("Сессия завершена");
+        client.setQueryData(listKey, previous => shareOrderRows(client, scope, true)(previous, rows));
+        return rows;
+      }),
+      readParticipantCases(client, scope, orderId, attempt, "evidence").then(rows => {
+        attempt.throwIfAborted();
+        if (!current()) throw new Error("Сессия завершена");
+        client.setQueryData(casesKey, previous => shareParticipantCases(client, scope, orderId)(previous, rows));
+        return rows;
+      }),
       withHistory ? orderTermsApi.disputeHistory(orderId, attempt) : Promise.resolve([]),
     ]);
     attempt.throwIfAborted();
@@ -90,13 +107,15 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
     if (draft.intent) {
       const matches = evidenceCandidates(terms.value, draft.intent);
       if (matches.length > 1 || (matches.length && draft.observedEventId != null && matches[0].id !== draft.observedEventId)) {
-        patch({ ambiguous: true, outcome: "unknown" });
+        patch({ ambiguous: true, outcome: draft.outcome === "accepted" ? "accepted" : "unknown" });
       } else if (matches.length && draft.observedEventId == null) patch({ observedEventId: matches[0].id });
     }
     if (orders.status === "rejected") throw orders.reason;
     if (history.status === "rejected") throw history.reason;
     const rows = orders.value.filter(row => row.orderId === orderId && row.product.sellerId === seller);
-    if (rows.length !== 1 || !currentVersion(rows[0]) || history.value.some(detail =>
+    const resolved = orderCaseEvidence(client, scope, orderId)?.resolvedDisputes;
+    if (rows.length !== 1 || !listStillAgrees(rows[0]) || !currentVersion(rows[0]) || history.value.some(detail =>
+      (detail.orderCase?.state === "OPEN" && resolved?.some(row => row.orderCase?.id === detail.orderCase?.id)) ||
       detail.orderCase?.orderId !== orderId || detail.buyerId !== userId || detail.sellerId !== seller ||
       detail.orderStatus !== rows[0].actualStatus)) throw new Error("Данные заказа и обращений расходятся");
     store.confirmVersion(rows[0].termsVersion!);
@@ -162,7 +181,9 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
             message: "Состояние спора изменилось. Проверьте обновлённые условия перед отправкой." }, token);
           return false;
         }
-        return sameView();
+        if (!sameView() || !listStillAgrees(snapshot.order) || !currentVersion(snapshot.order)) return false;
+        rememberReviewedCalculation(client, scope, snapshot.order, { caseId });
+        return true;
       };
       if (!valid(await read(signal, false))) return;
       if (!draft.imageId) {

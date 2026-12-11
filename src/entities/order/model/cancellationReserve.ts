@@ -41,7 +41,8 @@ export function orderCaseWriteBlocked(client: QueryClient, scope: PrivateScope, 
   const sameParties = (facts?: { sellerId?: number | null; buyerId?: number | null }) =>
     (context.sellerId == null || facts?.sellerId == null || facts.sellerId === context.sellerId) &&
     (context.buyerId == null || facts?.buyerId == null || facts.buyerId === context.buyerId);
-  return !!(evidence && (evidence.open.some(row => context.evidenceOwner
+  return !!(evidence && ((context.evidenceOwner && context.evidenceOwner.caseId <= evidence.closedThrough &&
+    !evidence.open.some(row => row.orderCase?.id === context.evidenceOwner?.caseId)) || evidence.open.some(row => context.evidenceOwner
     ? !(row.orderCase?.id === context.evidenceOwner.caseId && row.orderCase.kind === "DISPUTE" &&
       row.buyerId === context.buyerId && row.sellerId === context.sellerId)
     : sameParties(row)) || evidence.incomplete || (context.evidenceOwner && evidence.participantIncomplete) ||

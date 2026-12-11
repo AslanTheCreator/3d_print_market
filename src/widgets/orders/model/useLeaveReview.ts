@@ -8,7 +8,7 @@ import { userKeys } from "@/entities/user";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { LeaveReviewFormData } from "./types";
-import { getOrderReviewState, orderApi, orderQueryKeys, type ListOrdersDto } from "@/entities/order";
+import { getOrderReviewState, hasCurrentDeliveryVersion, readParticipantOrders, shareOrderRows, orderQueryKeys, type ListOrdersDto } from "@/entities/order";
 import { transformToApiError } from "@/shared/lib/errorHandler";
 import { useNotification } from "@/shared/ui/notification";
 import { useOrderDialogLifecycle } from "./useOrderDialogLifecycle";
@@ -94,8 +94,13 @@ export const useLeaveReview = ({
         !scope.isCurrent() || event.query !== cache.find({ queryKey: orderListKey, exact: true })) return;
       const recovery = queryClient.getQueryData<ReviewAttempt>(reviewKey);
       if (recovery?.state !== "needs-check") return;
-      const freshOrder = queryClient.getQueryData<ListOrdersDto[]>(orderListKey)?.find(item => item.orderId === orderId);
-      settleReviewCheck(queryClient, reviewKey, recovery, freshOrder, true);
+      // Сверку запускает успешный GET. Используем его сырые строки до согласования для показа.
+      void event.query.promise?.then(raw => {
+        if (!scope.isCurrent() || queryClient.getQueryData(reviewKey) !== recovery || !Array.isArray(raw)) return;
+        const row = (raw as ListOrdersDto[]).find(item => item.orderId === orderId);
+        if (row && !hasCurrentDeliveryVersion(queryClient, scope, row)) return;
+        settleReviewCheck(queryClient, reviewKey, recovery, row, true);
+      }, () => {});
     });
   }, [attempt.state, orderId, queryClient, scope]);
 
@@ -131,16 +136,15 @@ export const useLeaveReview = ({
       // Запрос, начатый до окончания POST, не подтверждает его результат.
       await queryClient.cancelQueries({ queryKey: ordersKey, exact: true });
       if (!isCurrent()) return;
-      await queryClient.fetchQuery({
+      const rows = await queryClient.fetchQuery({
         queryKey: ordersKey,
-        queryFn: ({ signal }) => orderApi.getCustomerOrders(signal),
+        structuralSharing: shareOrderRows(queryClient, scope, true), queryFn: ({ signal }) => readParticipantOrders(queryClient, scope, "customer", signal, orderId),
         staleTime: 0,
         retry: false,
         networkMode: "always",
       });
       if (!isCurrent()) return;
-      const fresh = queryClient.getQueryState<ListOrdersDto[]>(ordersKey);
-      const freshOrder = fresh?.status === "success" ? fresh.data?.find(item => item.orderId === orderId) : undefined;
+      const freshOrder = rows.find(item => item.orderId === orderId);
       settleReviewCheck(queryClient, attemptKey, recovery, freshOrder, manual);
     } catch {
       if (isCurrent()) queryClient.setQueryData(attemptKey, recovery);

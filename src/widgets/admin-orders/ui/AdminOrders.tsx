@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { usePrivateScope } from "@/shared/lib/query";
 import { useAccountSessionKey } from "@/entities/session";
 import { useAgents } from "@/entities/agent";
 import { ImageMetadataFeedback, mapImageMetadata, useImageMetadataQuery } from "@/entities/image";
 import {
   adminOrderKeys,
-  adminOrderApi,
+  readLocatedOrder,
   getOrderPaymentBreakdown,
   OrderDeliverySnapshot,
   adminOrderStatuses,
@@ -42,6 +43,7 @@ import { useUrlState, formatDateTime, parsePositiveSafeInteger, parseNonNegative
 import { AdminOrderDetail } from "./AdminOrderDetail";
 
 export function AdminOrders({ agentId }: { agentId?: number }) {
+  const scope = usePrivateScope();
   const sessionKey = useAccountSessionKey();
   const client = useQueryClient();
   const desktop = useMediaQuery(useTheme().breakpoints.up("md"));
@@ -69,7 +71,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
     order.orderId === anchor.orderId && order.sellerId === anchor.sellerId);
   const located = useQuery({
     queryKey: adminOrderKeys.located(sessionKey, anchor?.sellerId, anchor?.orderId),
-    queryFn: ({ signal }) => anchor ? adminOrderApi.find(anchor.sellerId, anchor.orderId, signal) : null,
+    queryFn: ({ signal }) => anchor ? readLocatedOrder(client, scope, anchor.sellerId, anchor.orderId, signal) : null,
     enabled: !!anchor && editingDelivery && query.isSuccess && !currentOrder, retry: false,
   });
   const locatedOrder = editingDelivery && located.isSuccess && located.data?.sellerId === anchor?.sellerId ? located.data : null;

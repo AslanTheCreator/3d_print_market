@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
-import { orderCaseWriteBlocked, getOrderStatusMeta, hasTermsVersion, orderApi, orderQueryKeys, useCancelOrder } from "@/entities/order";
+import { orderCaseWriteBlocked, getOrderStatusMeta, hasTermsVersion, readParticipantOrders, shareOrderRows, orderQueryKeys, useCancelOrder } from "@/entities/order";
 import type { ListOrdersDto, OrderCancel, OrderStatus } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
@@ -92,7 +92,7 @@ export const useOrderCancelAction = ({
       if (!scope.isCurrent()) return;
       const orders = await queryClient.fetchQuery({
         queryKey, staleTime: 0, retry: false,
-        queryFn: ({ signal }) => userRole === "seller" ? orderApi.getSellerOrders(signal) : orderApi.getCustomerOrders(signal),
+        structuralSharing: shareOrderRows(queryClient, scope, userRole === "customer"), queryFn: ({ signal }) => readParticipantOrders(queryClient, scope, userRole, signal, order.orderId),
       });
       if (!scope.isCurrent()) return;
       const row = orders.find(item => item.orderId === order.orderId);

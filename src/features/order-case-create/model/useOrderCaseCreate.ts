@@ -3,7 +3,7 @@ import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { imageApi } from "@/entities/image";
 import { useProfileUser } from "@/entities/user";
 import {
-  InvalidCaseReceipt, cancellationReserved, competingOrderWrite, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, orderApi, readParticipantCases, orderQueryKeys, useCreateOrderCase,
+  InvalidCaseReceipt, cancellationReserved, competingOrderWrite, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, orderQueryKeys, useCreateOrderCase,
   type ListOrdersDto, type OrderCaseKind, type OrderUserRole,
 } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -64,8 +64,8 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     const readSignal = (signal: AbortSignal) => attempt ? AbortSignal.any([signal, attempt]) : signal;
     const fresh = { staleTime: 0, retry: false, networkMode: "always" as const };
     const [orderRead, historyRead] = await Promise.allSettled([
-      client.fetchQuery({ ...fresh, queryKey: listKey, queryFn: ({ signal }) => role === "customer" ? orderApi.getCustomerOrders(readSignal(signal)) : orderApi.getSellerOrders(readSignal(signal)) }),
-      client.fetchQuery({ ...fresh, queryKey: casesKey, queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, readSignal(signal), !!attempt, rows => {
+      client.fetchQuery({ ...fresh, queryKey: listKey, structuralSharing: shareOrderRows(client, scope, role === "customer"), queryFn: ({ signal }) => readParticipantOrders(client, scope, role, readSignal(signal), orderId) }),
+      client.fetchQuery({ ...fresh, queryKey: casesKey, structuralSharing: shareParticipantCases(client, scope, orderId), queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, readSignal(signal), attempt ? "creation" : false, rows => {
         const draft = get();
         if (!current() || !draft.intent || draft.intent.actor !== userId || draft.ambiguous ||
           (draft.outcome !== "unknown" && draft.outcome !== "accepted")) return;

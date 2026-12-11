@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { readParticipantCases, getAvailableOrderCaseKinds, orderApi, orderCasesApi, orderQueryKeys, type CreateOrderCaseRequest, type ListOrdersDto, type OrderCaseDetail, type OrderCaseKind, type OrderStatus } from "@/entities/order";
+import { rememberReviewedCalculation, readParticipantCases, getAvailableOrderCaseKinds, orderApi, orderCasesApi, orderQueryKeys, type CreateOrderCaseRequest, type ListOrdersDto, type OrderCaseDetail, type OrderCaseKind, type OrderStatus } from "@/entities/order";
 import { userKeys } from "@/entities/user";
 import { authClient, publicClient } from "@/shared/api";
 import { ApiError } from "@/shared/lib/errorHandler";
@@ -363,5 +363,41 @@ test("F08-C opening a dispute: both parties and five source statuses respect OPE
   } finally {
     orderCasesApi.list = original.list; orderCasesApi.create = original.create;
     orderApi.getCustomerOrders = original.buyer; orderApi.getSellerOrders = original.seller;
+  }
+});
+
+test("review: creation preflight cannot replace a protected purchase with its late response", async () => {
+  const { client, scope } = setup();
+  const original = { orders: orderApi.getCustomerOrders, cases: orderCasesApi.list, post: orderCasesApi.create, upload: imageApi.saveOrderImage };
+  const key = scope.key(orderQueryKeys.customerOrders());
+  const current = { ...order("DISPUTED", 102), termsVersion: 2 };
+  const stale = { ...order("ON_THE_WAY", 77), termsVersion: 1 };
+  let release!: () => void;
+  let start!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { start = resolve; });
+  let uploads = 0, posts = 0;
+  try {
+    orderApi.getCustomerOrders = async () => { start(); await gate; return [stale]; };
+    orderCasesApi.list = async () => [];
+    imageApi.saveOrderImage = async () => { uploads++; return [103]; };
+    orderCasesApi.create = async () => { posts++; return 9; };
+    const hook = capture(client, scope);
+    hook.select("DISPUTE");
+    hook.addFiles([new File(["proof"], "dispute.png")]);
+    const pending = hook.submit("Причина");
+    await started;
+    client.setQueryData(key, [current]);
+    rememberReviewedCalculation(client, scope, current, { caseId: 8, imageId: 102 });
+    release(); await pending;
+    expect(client.getQueryData(key)).toEqual([current]);
+    expect({ uploads, posts }).toEqual({ uploads: 0, posts: 0 });
+  } finally {
+    release();
+    orderApi.getCustomerOrders = original.orders;
+    orderCasesApi.list = original.cases;
+    orderCasesApi.create = original.post;
+    imageApi.saveOrderImage = original.upload;
+    client.clear(); scope.dispose();
   }
 });

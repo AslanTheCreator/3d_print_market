@@ -15,6 +15,7 @@ import { useAuthStore } from "@/entities/session/model/authStore";
 import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { authClient, publicClient } from "@/shared/api";
+import { readDeliveryOrder, rememberReviewedCalculation, useCustomerOrders } from "@/entities/order";
 
 const order = (actualStatus: OrderStatus = "DISPUTED") => ({ orderId: 42, termsVersion: 0, paymentProofImageId: 77, actualStatus, product: { sellerId: 10 } }) as ListOrdersDto;
 const detail = (): OrderCaseDetail => ({
@@ -22,6 +23,12 @@ const detail = (): OrderCaseDetail => ({
   buyerId: 1, sellerId: 10, orderStatus: "DISPUTED", paymentProofImageId: 77, caseImages: [], orderImages: [],
 });
 const access = { userId: 1, role: "customer" as const, inOwnList: true };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 test("availability requires own buyer order and exactly one identified OPEN DISPUTE from each Java source status", () => {
   for (const previousOrderStatus of ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "AWAITING_PAYMENT_APPROVAL", "ASSEMBLING", "ON_THE_WAY"] as const) {
@@ -76,9 +83,9 @@ function setup(gcTime = Infinity) {
   const scope = createPrivateScope(1, () => true);
   client.setQueryDefaults(scope.key(userKeys.profile()), { gcTime: Infinity });
   client.setQueryData(scope.key(userKeys.profile()), { id: 1 });
-  const capture = (id = 42, available = true) => {
+  const capture = (id = 42, available = true, shownOrder = { ...order(), orderId: id }, shownCases = [detail()]) => {
     let hook!: ReturnType<typeof useDisputePayment>;
-    function Probe() { hook = useDisputePayment({ ...order(), orderId: id }, [detail()], "customer", available); return null; }
+    function Probe() { hook = useDisputePayment(shownOrder, shownCases, "customer", available); return null; }
     renderToString(createElement(QueryClientProvider, { client }, createElement(PrivateScopeContext.Provider, { value: scope }, createElement(Probe))));
     return hook;
   };
@@ -383,3 +390,193 @@ test("F08-C private user changes or original case is replaced during upload", as
     } finally { ctx.restore(); }
   }
 });
+
+test("review: late OPEN after a cached RESOLVED cannot authorize upload or POST", async () => {
+  const ctx = setup();
+  const late = deferred<OrderCaseDetail[]>();
+  const started = deferred<void>();
+  orderCasesApi.list = async () => { started.resolve(); return late.promise; };
+  const key = ctx.scope.key(orderQueryKeys.cases(42));
+  try {
+    const pending = ctx.begin().submit();
+    await started.promise;
+    const terminal = { ...detail(), orderCase: { ...detail().orderCase, state: "RESOLVED" as const, outcome: "BUYER" as const }, orderStatus: "FAILED" as const };
+    ctx.client.setQueryData(key, [terminal]);
+    late.resolve([detail()]);
+    await pending;
+    expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 0, posts: 0 });
+    expect(ctx.client.getQueryData(key)).toEqual([terminal]);
+  } finally { late.resolve([]); ctx.restore(); }
+});
+
+for (const mode of ["OPEN outcome", "resolution comment", "repeat image", "shared original", "shared replacement", "version gap", "intervening write", "valid replacement"] as const) {
+  test(`review: recovery after lost POST, ${mode}`, async () => {
+    const ctx = setup();
+    orderPaymentApi.disputeEvidence = async () => { ctx.state.posts++; throw new Error("Lost response"); };
+    try {
+      await ctx.begin().submit();
+      ctx.record();
+      const last = mode === "repeat image" ? 101 : 102;
+      ctx.state.events.push({ ...ctx.state.events[0], id: 8, expectedVersion: mode === "version gap" ? 2 : 1, imageId: last });
+      Object.assign(ctx.state.orders[0], { termsVersion: 2, paymentProofImageId: last });
+      Object.assign(ctx.state.cases[0], { paymentProofImageId: last, caseImages: [101, 102] });
+      if (mode === "intervening write") ctx.state.events.push({ ...ctx.state.events[0], id: 9, kind: "DELIVERY_CHANGED" });
+      if (mode === "OPEN outcome") ctx.state.cases[0].orderCase!.outcome = "BUYER";
+      if (mode === "resolution comment") ctx.state.cases[0].orderCase!.resolutionComment = "Завершено";
+      if (mode.startsWith("shared")) ctx.state.cases.push({ ...ctx.state.cases[0], caseImages: [mode === "shared original" ? 101 : 102],
+        orderCase: { ...detail().orderCase, id: 5, kind: "CANCELLATION_REQUEST", state: "RESOLVED", outcome: "REJECTED" } });
+      await ctx.capture().checkResult();
+      const valid = mode === "valid replacement";
+      expect(ctx.capture().state).toMatchObject({ outcome: valid ? "accepted" : "unknown", checked: valid });
+      expect(cancellationReserved(ctx.client, ctx.scope, 42, { evidenceOwner: { caseId: 8 }, sellerId: 10, buyerId: 1 })).toBe(!valid);
+      await ctx.capture().submit();
+      if (mode === "OPEN outcome" || mode === "resolution comment") {
+        Object.assign(ctx.state.cases[0].orderCase!, { outcome: null, resolutionComment: null });
+        await ctx.capture().checkResult();
+        expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+      }
+      expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 1, posts: 1 });
+    } finally { ctx.restore(); }
+  });
+}
+
+test("review: alternate delivery writer cannot publish an older protected row or return it as fresh", async () => {
+  const ctx = setup();
+  const previous = orderApi.getSellerOrders;
+  const late = deferred<ListOrdersDto[]>();
+  const started = deferred<void>();
+  const key = ctx.scope.key(orderQueryKeys.sellerOrders());
+  try {
+    orderApi.getSellerOrders = async () => { started.resolve(); return late.promise; };
+    const pending = readDeliveryOrder(ctx.client, ctx.scope, 42);
+    await started.promise;
+    const protectedRow = { ...order(), termsVersion: 2, paymentProofImageId: 102 };
+    ctx.client.setQueryData(key, [protectedRow]);
+    rememberReviewedCalculation(ctx.client, ctx.scope, protectedRow, { caseId: 8, imageId: 102 });
+    late.resolve([{ ...order(), termsVersion: 1 }]);
+    await expect(pending).rejects.toThrow();
+    expect(ctx.client.getQueryData(key)).toEqual([protectedRow]);
+    const higher = { ...protectedRow, termsVersion: 3, paymentProofImageId: 103 };
+    orderApi.getSellerOrders = async () => [higher];
+    expect(await readDeliveryOrder(ctx.client, ctx.scope, 42)).toEqual(higher);
+    orderApi.getSellerOrders = async () => [protectedRow];
+    await expect(readDeliveryOrder(ctx.client, ctx.scope, 42)).rejects.toThrow();
+    expect(ctx.client.getQueryData(key)).toEqual([higher]);
+  } finally { late.resolve([]); orderApi.getSellerOrders = previous; ctx.restore(); }
+});
+
+test("review: stale neighbour does not block a fresh purchase or roll back its own row", async () => {
+  const ctx = setup();
+  const key = ctx.scope.key(orderQueryKeys.customerOrders());
+  const other = { ...order(), orderId: 43, termsVersion: 2, paymentProofImageId: 201 };
+  const bodies: unknown[] = [];
+  try {
+    ctx.client.setQueryData(key, [order(), other]);
+    rememberReviewedCalculation(ctx.client, ctx.scope, other, { caseId: 18, imageId: 201 });
+    ctx.state.orders.push({ ...other, termsVersion: 1, paymentProofImageId: 200 });
+    orderPaymentApi.disputeEvidence = async (_id, body) => { bodies.push(body); ctx.state.posts++; ctx.record(); return 42; };
+    await ctx.begin().submit();
+    expect(bodies).toEqual([{ expectedVersion: 0, imageId: 101, reason: "Чек & ? = +" }]);
+    expect(ctx.state.uploads).toBe(1);
+    expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+    expect(ctx.client.getQueryData<ListOrdersDto[]>(key)?.find(row => row.orderId === 43)).toEqual(other);
+  } finally { ctx.restore(); }
+});
+
+for (const response of ["older", "missing", "duplicate", "foreign seller"] as const) {
+  test(`review: protected display cannot authorize a ${response} target`, async () => {
+    const ctx = setup();
+    const key = ctx.scope.key(orderQueryKeys.customerOrders());
+    const row = { ...order(), termsVersion: 2 };
+    try {
+      rememberReviewedCalculation(ctx.client, ctx.scope, row, { caseId: 8, imageId: 77 });
+      ctx.client.setQueryData(key, [row]);
+      const shown = { ...detail(), caseImages: [77] };
+      ctx.state.cases = [shown];
+      const hook = ctx.capture(42, true, row, [shown]);
+      hook.start(); hook.setFile(new File(["receipt"], "new.png"));
+      ctx.state.orders = response === "older" ? [{ ...row, termsVersion: 1 }] : response === "missing" ? [] :
+        response === "duplicate" ? [row, row] : [{ ...row, product: { ...row.product, sellerId: 11 } }];
+      await hook.submit();
+      expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 0, posts: 0 });
+      if (response !== "missing") expect(ctx.client.getQueryData(key)).toEqual([row]);
+    } finally { ctx.restore(); }
+  });
+}
+
+test("review: resolution observed while first order GET is pending blocks upload and allows a different dispute", async () => {
+  const ctx = setup();
+  const gate = deferred<ListOrdersDto[]>();
+  const casesRead = deferred<void>();
+  const key = ctx.scope.key(orderQueryKeys.cases(42));
+  try {
+    orderApi.getCustomerOrders = async () => gate.promise;
+    const unsub = ctx.client.getQueryCache().subscribe(event => {
+      if (event.type === "updated" && event.action.type === "success" && event.query.queryKey.at(-1) === 42 &&
+          event.query.queryKey.includes("cases")) casesRead.resolve();
+    });
+    const first = ctx.begin().submit();
+    await casesRead.promise;
+    unsub();
+    const terminal: OrderCaseDetail = { ...detail(), orderCase: { ...detail().orderCase, state: "RESOLVED", outcome: "BUYER" } };
+    ctx.state.cases = [terminal];
+    ctx.client.setQueryData(key, await readParticipantCases(ctx.client, ctx.scope, 42, ctx.scope.signal));
+    gate.resolve([order()]);
+    await first;
+    expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 0, posts: 0 });
+    const next = { ...detail(), orderCase: { ...detail().orderCase, id: 9 } };
+    ctx.state.cases = [next, terminal];
+    orderApi.getCustomerOrders = async () => ctx.state.orders;
+    const fresh = ctx.capture(42, true, order(), ctx.state.cases);
+    fresh.start(); fresh.setFile(new File(["new"], "new.png"));
+    await fresh.submit();
+    expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 1, posts: 1 });
+  } finally { gate.resolve([]); ctx.restore(); }
+});
+
+for (const switchAccount of [false, true]) {
+  test(`review: deferred list refetch across ${switchAccount ? "logout and login" : "token refresh"}`, async () => {
+    const ctx = setup();
+    const initialAuth = useAuthStore.getState();
+    useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });
+    const unbind = bindPrivateDataLifecycle(ctx.client, ctx.scope, () => {}, () => {});
+    const next = createPrivateScope(2, () => useAuthStore.getState().accountRevision === 2);
+    const key = ctx.scope.key(orderQueryKeys.customerOrders());
+    const nextKey = next.key(orderQueryKeys.customerOrders());
+    const started = deferred<void>();
+    const gate = deferred<ListOrdersDto[]>();
+    const verified = { ...order(), paymentProofImageId: 102, termsVersion: 2, deliveryAddress: "Проверенный адрес" };
+    const stale = { ...order(), paymentProofImageId: 101, termsVersion: 1, deliveryAddress: "Старый адрес" };
+    const neighbour = { ...order(), orderId: 43 };
+    const nextRows = [{ ...order(), deliveryAddress: "Адрес другого аккаунта" }];
+    orderApi.getCustomerOrders = async () => { started.resolve(); return gate.promise; };
+    let list!: ReturnType<typeof useCustomerOrders>;
+    function Probe() { list = useCustomerOrders(); return null; }
+    try {
+      renderToString(createElement(QueryClientProvider, { client: ctx.client },
+        createElement(PrivateScopeContext.Provider, { value: ctx.scope }, createElement(Probe))));
+      const pending = list.refetch();
+      await started.promise;
+      ctx.client.setQueryData(key, [verified]);
+      rememberReviewedCalculation(ctx.client, ctx.scope, verified, { caseId: 8, imageId: 102 });
+      if (switchAccount) {
+        useAuthStore.setState({ isAuthenticated: false });
+        useAuthStore.setState({ isAuthenticated: true, accountRevision: 2 });
+        ctx.client.setQueryData(nextKey, nextRows);
+      } else {
+        useAuthStore.setState({ sessionRevision: initialAuth.sessionRevision + 1 });
+      }
+      gate.resolve([stale, neighbour]);
+      await pending;
+      if (switchAccount) {
+        expect(ctx.client.getQueryData(key)).toBeUndefined();
+        expect(ctx.client.getQueryData(nextKey)).toEqual(nextRows);
+        expect(ctx.client.getQueryData(next.key(["reviewedOrderCalculation", 10, 42]))).toBeUndefined();
+      } else {
+        expect(ctx.client.getQueryData(key)).toEqual([verified, neighbour]);
+      }
+    } finally {
+      gate.resolve([]); unbind(); next.dispose(); ctx.restore(); useAuthStore.setState(initialAuth, true);
+    }
+  });
+}

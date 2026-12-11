@@ -42,7 +42,7 @@ export function DisputePaymentDialog({ open, onClose, order, action }: DisputePa
           if (!file) return;
           const validation = validateImage(file);
           setFileError(validation.error ?? "");
-          if (validation.isValid) action.setFile(file);
+          action.setFile(validation.isValid ? file : null);
         }} />
         <Button variant="outlined" sx={{ minHeight: 44 }} disabled={frozen} onClick={() => input.current?.click()}>Выбрать чек</Button>
         {fileError && <Alert severity="error">{fileError}</Alert>}

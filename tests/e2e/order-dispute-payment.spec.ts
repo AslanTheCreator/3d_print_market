@@ -232,3 +232,41 @@ test("F08-C malformed ORDER upload preserves the draft and sends zero business P
   await expect(payment(page).getByText("dispute-proof.png — выбран", { exact: true })).toBeVisible();
   expect({ uploads, posts: state.posts.length, legacy: state.legacy }).toEqual({ uploads: 1, posts: 0, legacy: 0 });
 });
+
+test("review: invalid replacement discards the uploaded receipt and preserves the comment", async ({ page, baseURL }) => {
+  await setup(page, baseURL);
+  let failHistory = true;
+  await page.route("**/order/1/terms-history", route =>
+    fulfillJson(route, failHistory ? { message: "GET failed" } : [], failHistory ? 500 : 200));
+  const files: string[] = [];
+  const posts: unknown[] = [];
+  await page.route("**/images?tag=ORDER&entityId=1", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    files.push(/filename="([^"]+)"/.exec(route.request().postDataBuffer()!.toString())![1]);
+
+    return fulfillJson(route, [100 + files.length]);
+  });
+  await page.route("**/order/1/dispute/payment-evidence", route => {
+    if (route.request().method() !== "OPTIONS") posts.push(route.request().postDataJSON());
+    return fulfillJson(route, 1);
+  });
+  await fill(page);
+  await submit(page).click();
+  await expect(payment(page).getByRole("status")).toContainText("Не удалось прочитать");
+  failHistory = false;
+  const input = payment(page).locator('input[type="file"]');
+  await input.setInputFiles([]);
+  await expect(payment(page).getByText("dispute-proof.png — загружен")).toBeVisible();
+  await input.setInputFiles({ name: "invalid.txt", mimeType: "text/plain", buffer: Buffer.from("invalid") });
+  await expect(payment(page).getByRole("alert").filter({ hasText: /Поддерживаются только файлы/i })).toBeVisible();
+  await expect(submit(page)).toBeDisabled();
+  await payment(page).locator("form").evaluate(form => (form as HTMLFormElement).requestSubmit());
+  expect(files).toEqual([proof.name]);
+  expect(posts).toEqual([]);
+  await input.setInputFiles({ ...proof, name: "replacement.png" });
+  await expect(payment(page).getByLabel("Комментарий к подтверждению (необязательно)")).toHaveValue(comment);
+  await submit(page).click();
+  await expect(payment(page).getByRole("status")).toContainText("принято сервером");
+  expect(files).toEqual([proof.name, "replacement.png"]);
+  expect(posts).toEqual([{ expectedVersion: 0, imageId: 102, reason: comment }]);
+});

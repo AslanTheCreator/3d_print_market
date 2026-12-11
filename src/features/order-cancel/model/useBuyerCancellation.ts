@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cartKeys } from "@/entities/cart";
 import { productKeys } from "@/entities/product";
 import { useProfileUser } from "@/entities/user";
-import { adminOrderCaseKeys, adminOrderKeys, hasAdminOrderCaseAccess, cancellationSnapshot, competingOrderWrite, customerCancellation, hasCurrentDeliveryVersion, hasTermsVersion, orderApi, readParticipantCases, useOrderCaseEvidence,
+import { adminOrderCaseKeys, adminOrderKeys, hasAdminOrderCaseAccess, cancellationSnapshot, competingOrderWrite, customerCancellation, hasCurrentDeliveryVersion, hasTermsVersion, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, useOrderCaseEvidence,
   orderQueryKeys, orderCaseEvidence, cancellationHistoryAgrees, postCustomerCancellation, type ListOrdersModel, type OrderCancel } from "@/entities/order";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -67,8 +67,8 @@ export function useBuyerCancellation(order: ListOrdersModel, open: boolean) {
     await Promise.all([listKey, casesKey].map(queryKey => client.cancelQueries({ queryKey, exact: true })));
     if (!scope.isCurrent()) throw Error();
     const [orders, cases] = await Promise.all([
-      client.fetchQuery({ queryKey: listKey, staleTime: 0, retry: false, queryFn: ({ signal }) => orderApi.getCustomerOrders(signal) }),
-      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, queryFn: ({ signal }) => readParticipantCases(client, scope, id, signal) }),
+      client.fetchQuery({ queryKey: listKey, staleTime: 0, retry: false, structuralSharing: shareOrderRows(client, scope, true), queryFn: ({ signal }) => readParticipantOrders(client, scope, "customer", signal, id) }),
+      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, structuralSharing: shareParticipantCases(client, scope, id), queryFn: ({ signal }) => readParticipantCases(client, scope, id, signal) }),
     ]);
     if (!scope.isCurrent() || !validId(actor)) throw Error();
     const row = orders.find(item => item.orderId === id);

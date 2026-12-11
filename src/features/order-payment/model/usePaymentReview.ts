@@ -128,10 +128,10 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
   }
   async function readOrder(valid = originalView, recovery = false) {
     if (!valid()) throw Error();
-    let row = admin ? await readAdminOrderPage(client, scope.id, agentId, id, admin.filter, valid) : await readDeliveryOrder(client, scope, id);
+    let row = admin ? await readAdminOrderPage(client, scope, agentId, id, admin.filter, valid) : await readDeliveryOrder(client, scope, id);
     if (!valid()) throw Error();
     if (!row && admin && recovery && (admin.filter.status || admin.filter.agentId === undefined || admin.filter.page !== 0)) {
-      row = await readAdminOrderPage(client, scope.id, agentId, id, { agentId, page: 0 }, valid);
+      row = await readAdminOrderPage(client, scope, agentId, id, { agentId, page: 0 }, valid);
     }
     if (!valid() || !row || (!admin && row.product.sellerId !== actor) || !hasTermsVersion(row.termsVersion) ||
         row.termsVersion < (store.minimumVersion() ?? 0)) throw Error();
