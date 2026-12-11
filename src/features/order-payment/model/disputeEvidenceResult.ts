@@ -29,8 +29,9 @@ export function confirmedDisputeEvidence(order: ListOrdersDto, cases: OrderCaseD
       detail.buyerId !== intent.buyer || detail.sellerId !== intent.seller || detail.orderStatus !== order.actualStatus ||
       cases.some(row => row.orderCase?.id !== intent.caseId && row.caseImages?.includes(intent.imageId)) ||
       !hasDisputePaymentProof(cases, intent.caseId, intent.imageId)) return false;
-  if (c.state === "OPEN" ? order.actualStatus !== "DISPUTED" || cases.filter(row => row.orderCase?.state === "OPEN").length !== 1 :
-    c.state !== "RESOLVED" || !(c.outcome === "BUYER" && order.actualStatus === "FAILED" ||
+  const openCount = cases.filter(row => row.orderCase?.state === "OPEN").length;
+  if (c.state === "OPEN" ? order.actualStatus !== "DISPUTED" || openCount !== 1 :
+    openCount !== 0 || c.state !== "RESOLVED" || !(c.outcome === "BUYER" && order.actualStatus === "FAILED" ||
       c.outcome === "SELLER" && c.previousOrderStatus === "ON_THE_WAY" && order.actualStatus === "COMPLETED")) return false;
 
   const writes = events.filter(e => e.kind === "DISPUTE_PAYMENT_EVIDENCE" && e.id > intent.floor).sort((a, b) => a.id - b.id);

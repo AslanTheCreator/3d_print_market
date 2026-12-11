@@ -26,8 +26,11 @@ for (const [kind, outcome] of [
     const attach = dispute && outcome === "BUYER";
     const evidencePosts: unknown[] = [];
     const wire: string[] = [];
+    const readPosts = new Set(["/basket/find", "/favorites/find", "/products/my"]);
     for (const participant of [page, admin]) participant.on("request", req => {
-      if (["POST", "PUT"].includes(req.method())) wire.push(req.method() + " " + new URL(req.url()).pathname);
+      const method = req.method();
+      const path = new URL(req.url()).pathname;
+      if (method === "PUT" || (method === "POST" && !readPosts.has(path))) wire.push(method + " " + path);
     });
     const events: { id: number; actor_id: number; kind: string; payload: string }[] = [];
     const originalPaid = order.calculation?.confirmedPaidAmount;

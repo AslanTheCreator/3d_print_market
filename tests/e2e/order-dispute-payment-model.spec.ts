@@ -264,6 +264,63 @@ test("F08-C correlates a later replacement and rejects old or inconsistent event
   } finally { ctx.restore(); }
 });
 
+test("F08-C recovery requires no open case after a terminal dispute decision", async () => {
+  const ctx = setup();
+  try {
+    orderPaymentApi.disputeEvidence = async () => { ctx.state.posts++; throw caseHttpError(503, "ORDER_PAYMENT_INVALID"); };
+    await ctx.begin().submit();
+    ctx.record();
+    ctx.state.orders[0].actualStatus = "FAILED";
+    const resolved = ctx.state.cases[0];
+    resolved.orderStatus = "FAILED";
+    Object.assign(resolved.orderCase!, { state: "RESOLVED", outcome: "BUYER" });
+    const competingCase: OrderCaseDetail = {
+      ...detail(),
+      orderStatus: "FAILED",
+      paymentProofImageId: 101,
+      orderCase: { ...detail().orderCase, id: 9, kind: "CANCELLATION_REQUEST" },
+    };
+    const list = orderCasesApi.list;
+    orderCasesApi.list = async (...args) => [...await list(...args), competingCase];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "unknown", checked: false });
+    orderCasesApi.list = async (...args) => [...await list(...args), {
+      ...competingCase,
+      orderCase: { ...competingCase.orderCase, state: "RESOLVED", outcome: "REJECTED" },
+    }];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+    expect(ctx.state.posts).toBe(1);
+  } finally { ctx.restore(); }
+});
+
+test("F08-C selecting a new file discards the previous upload ID", async () => {
+  const ctx = setup();
+  const uploads: string[] = [];
+  const sentImages: number[] = [];
+  try {
+    imageApi.saveOrderImage = async file => {
+      uploads.push(file.name);
+      if (uploads.length === 1) ctx.state.readsFail = true;
+      return [100 + uploads.length];
+    };
+    orderPaymentApi.disputeEvidence = async (_id, request) => {
+      sentImages.push(request.imageId);
+      return 42;
+    };
+    await ctx.begin().submit();
+    expect(ctx.capture().state).toMatchObject({ outcome: "draft", imageId: 101 });
+    expect(sentImages).toEqual([]);
+    ctx.state.readsFail = false;
+    const restored = ctx.capture();
+    restored.setFile(new File(["new png"], "replacement.png"));
+    expect(ctx.capture().state).toMatchObject({ imageId: null, comment: "Чек & ? = +" });
+    await restored.submit();
+    expect(uploads).toEqual(["proof.png", "replacement.png"]);
+    expect(sentImages).toEqual([102]);
+  } finally { ctx.restore(); }
+});
+
 test("F08-C incompatible reserves in both orders, independent order and unresolved POST", async () => {
   const ctx = setup();
   try {
