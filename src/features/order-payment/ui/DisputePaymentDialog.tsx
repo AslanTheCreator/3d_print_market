@@ -31,25 +31,27 @@ export function DisputePaymentDialog({ open, onClose, order, action }: DisputePa
     <DialogTitle id="dispute-payment-title">Подтверждение оплаты в споре</DialogTitle>
     <DialogContent>
       <Stack component="form" id={`dispute-payment-${order.orderId}`} spacing={2} onSubmit={form.handleSubmit(() => action.submit())} sx={{ pt: 1 }}>
-        <Typography>Заказ #{order.orderId}. Приложите чек уже совершённой оплаты к разбирательству. Подтверждение дополняет спор без перехода заказа к сборке.</Typography>
+        <Typography>Заказ #{order.orderId}. Приложите чек уже совершённой оплаты к разбирательству. Администратор увидит чек при рассмотрении спора.</Typography>
+        {state.version != null && <Typography variant="body2">Версия условий заказа: {state.version}</Typography>}
+        {action.canStartNew && <Button onClick={action.startNew} sx={{ minHeight: 44 }}>Приложить другой чек</Button>}
         {state.message && <Alert severity={state.outcome === "accepted" && state.checked ? "success" : "warning"} role="status">{state.message}</Alert>}
-        {!action.canSubmit && state.outcome === "draft" && !state.busy && <Alert severity="info">Приложение подтверждения недоступно до загрузки актуального открытого спора из этапа ожидания оплаты.</Alert>}
+        {!action.canSubmit && state.outcome === "draft" && !state.busy && <Alert severity="info">Приложение подтверждения недоступно до загрузки согласованных данных открытого спора.</Alert>}
         {state.outcome !== "draft" && !state.checked && <Button sx={{ minHeight: 44 }} disabled={state.busy} onClick={() => void action.checkResult()}>Проверить подтверждение в споре</Button>}
-        <input ref={input} type="file" accept=".jpg,.jpeg,.png,.webp" aria-label="Подтверждение оплаты в споре" disabled={frozen || !!state.imageId} style={{ display: "none" }} onChange={event => {
+        <input ref={input} type="file" accept=".jpg,.jpeg,.png,.webp" aria-label="Подтверждение оплаты в споре" disabled={frozen} style={{ display: "none" }} onChange={event => {
           const file = event.target.files?.[0]; event.target.value = "";
           if (!file) return;
           const validation = validateImage(file);
           setFileError(validation.error ?? "");
-          if (validation.isValid) action.setFile(file);
+          action.setFile(validation.isValid ? file : null);
         }} />
-        <Button variant="outlined" sx={{ minHeight: 44 }} disabled={frozen || !!state.imageId} onClick={() => input.current?.click()}>Выбрать чек</Button>
+        <Button variant="outlined" sx={{ minHeight: 44 }} disabled={frozen} onClick={() => input.current?.click()}>Выбрать чек</Button>
         {fileError && <Alert severity="error">{fileError}</Alert>}
         {state.file && <Typography sx={{ overflowWrap: "anywhere" }}>{state.file.name} — {state.imageId ? "загружен" : "выбран"}</Typography>}
         {preview && <Stack alignItems="center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={preview} alt="Выбранное подтверждение оплаты в споре" style={{ maxWidth: "100%", maxHeight: 200 }} />
         </Stack>}
-        {state.file && !state.imageId && <Button sx={{ minHeight: 44 }} disabled={frozen} onClick={() => action.setFile(null)}>Убрать выбранный чек</Button>}
+        {state.file && <Button sx={{ minHeight: 44 }} disabled={frozen} onClick={() => action.setFile(null)}>Убрать выбранный чек</Button>}
         <TextField label="Комментарий к подтверждению (необязательно)" multiline minRows={2} disabled={frozen} {...form.register("comment", { onChange: event => action.setComment(event.target.value) })} />
       </Stack>
     </DialogContent>

@@ -27,20 +27,6 @@ export const orderApi = {
     return data;
   },
 
-  // Подтверждение оплаты покупателем
-  confirmPaymentByCustomer: async (
-    orderId: number,
-    imageId: number,
-    comment: string = "",
-    replayAfterRefresh?: false,
-  ) => {
-    const { data } = await authClient.post<number>(
-      `${API_URL}/${orderId}/ASSEMBLING?imageId=${imageId}&comment=${encodeURIComponent(comment)}`,
-      undefined, { replayAfterRefresh },
-    );
-    return data;
-  },
-
   // Подтверждение получения заказа покупателем
   confirmReceiptByCustomer: async (orderId: number, comment: string = "") => {
     const { data } = await authClient.post<number>(

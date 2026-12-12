@@ -1,12 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { usePrivateScope } from "@/shared/lib/query";
 import { useAccountSessionKey } from "@/entities/session";
 import { useAgents } from "@/entities/agent";
 import { ImageMetadataFeedback, mapImageMetadata, useImageMetadataQuery } from "@/entities/image";
 import {
   adminOrderKeys,
-  adminOrderApi,
+  readLocatedOrder,
+  shareLocatedOrder,
+  hasCurrentDeliveryVersion,
   getOrderPaymentBreakdown,
   OrderDeliverySnapshot,
   adminOrderStatuses,
@@ -18,7 +21,7 @@ import {
   type AdminOrderDto,
   type OrderStatus,
 } from "@/entities/order";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -42,6 +45,7 @@ import { useUrlState, formatDateTime, parsePositiveSafeInteger, parseNonNegative
 import { AdminOrderDetail } from "./AdminOrderDetail";
 
 export function AdminOrders({ agentId }: { agentId?: number }) {
+  const scope = usePrivateScope();
   const sessionKey = useAccountSessionKey();
   const client = useQueryClient();
   const desktop = useMediaQuery(useTheme().breakpoints.up("md"));
@@ -59,32 +63,33 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
     status,
     page,
   });
+  const rows = query.data?.rows.map(row => hasCurrentDeliveryVersion(client, scope, row) ? row : { ...row, calculation: null });
   const [selection, setSelection] = useState<{ order: AdminOrderDto; session: number | null } | null>(null);
   const [locked, setLocked] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [editingDelivery, setEditingDelivery] = useState(false);
   const anchor = selection?.session === sessionKey && (selectedAgent === undefined || selection.order.sellerId === selectedAgent)
     ? selection.order : null;
-  const currentOrder = anchor && query.data?.find(order =>
+  const currentOrder = anchor && rows?.find(order =>
     order.orderId === anchor.orderId && order.sellerId === anchor.sellerId);
   const located = useQuery({
     queryKey: adminOrderKeys.located(sessionKey, anchor?.sellerId, anchor?.orderId),
-    queryFn: ({ signal }) => anchor ? adminOrderApi.find(anchor.sellerId, anchor.orderId, signal) : null,
+    structuralSharing: shareLocatedOrder(client, scope),
+    queryFn: ({ signal }) => anchor ? readLocatedOrder(client, scope, anchor.sellerId, anchor.orderId, signal) : null,
     enabled: !!anchor && editingDelivery && query.isSuccess && !currentOrder, retry: false,
   });
   const locatedOrder = editingDelivery && located.isSuccess && located.data?.sellerId === anchor?.sellerId ? located.data : null;
   // Пока операция открыта, сохраняем её форму, даже если заказ выпал из выдачи.
-  const reviewPage = useQuery<AdminOrderDto[]>({ queryKey: adminOrderKeys.list(sessionKey, { agentId: anchor?.sellerId, page: 0 }),
-    queryFn: skipToken, enabled: false });
+  const reviewPage = useAdminOrders(sessionKey, { agentId: anchor?.sellerId, page: 0 }, true);
   const reviewedOrder = reviewing && reviewPage.isSuccess && anchor
-    ? reviewPage.data.find(row => row.sellerId === anchor.sellerId && row.orderId === anchor.orderId) : undefined;
+    ? reviewPage.data.rows.find(row => row.sellerId === anchor.sellerId && row.orderId === anchor.orderId) : undefined;
   const selected = currentOrder ?? reviewedOrder ?? locatedOrder ?? (locked || editingDelivery || reviewing ? anchor : null);
   const setSelected = (order: AdminOrderDto | null) => {
     setEditingDelivery(false);
     setSelection(order && { order, session: sessionKey });
   };
-  const imageQuery = useImageMetadataQuery(query.data?.map(order => order.product.imageId));
-  const orders = mapImageMetadata(query.data ?? [], order => order.product.imageId, imageQuery.data);
+  const imageQuery = useImageMetadataQuery(rows?.map(order => order.product.imageId));
+  const orders = mapImageMetadata(rows ?? [], order => order.product.imageId, imageQuery.data);
   const [message, setMessage] = useState("");
   const lockPanel = useCallback((value: boolean) => setLocked(value), []);
   const changed = async (preserveDraft = false) => {
@@ -94,7 +99,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
     });
     const result = await query.refetch();
     if (result.error) throw result.error;
-    const current = result.data?.find(
+    const current = result.data?.rows.find(
       (order) => order.orderId === selected?.orderId && order.sellerId === selected?.sellerId,
     );
     if (current) setSelected(current);
@@ -184,7 +189,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
           {message}
         </Alert>
       )}
-      {query.data?.length === 0 && !query.error && (
+      {rows?.length === 0 && !query.error && (
         <Alert severity="info">
           {page
             ? "На этой странице заказов нет. Вернитесь на предыдущую."
@@ -299,7 +304,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
           disabled={
             query.isFetching ||
             !query.data ||
-            query.data.length < 50 ||
+            query.data.serverCount < 50 ||
             !!query.error
           }
           onClick={() => set({ page: page + 1 })}

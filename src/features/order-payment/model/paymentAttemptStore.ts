@@ -2,7 +2,7 @@ import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import type { PrivateScope } from "@/shared/lib/query";
 
 export function paymentAttemptStore<T extends { token: symbol }>(client: QueryClient, scope: PrivateScope,
-  orderId: number, agentId: number, key: QueryKey, related: QueryKey[], protectedAttempt: (attempt?: T) => boolean, otherBusy: () => boolean) {
+  orderId: number, agentId: number, key: QueryKey, related: QueryKey[], protectedAttempt: (attempt?: T) => boolean, otherBusy: () => boolean, draftGcTime?: number) {
   // Обе стадии сверяются с последней фактически прочитанной версией, как при защите F03.
   const versionKey = scope.key(["customerPaymentVersion", agentId, orderId]);
   const minimumVersion = () => client.getQueryData<number>(versionKey);
@@ -11,7 +11,8 @@ export function paymentAttemptStore<T extends { token: symbol }>(client: QueryCl
   const read = () => client.getQueryData<T>(key);
   function write(attempt: T) {
     if (protectedAttempt(read()) !== protectedAttempt(attempt)) client.removeQueries({ queryKey: key, exact: true });
-    cache.build(client, { queryKey: key, ...(protectedAttempt(attempt) && { gcTime: Infinity }) });
+    const gcTime = protectedAttempt(attempt) ? Infinity : draftGcTime;
+    cache.build(client, { queryKey: key, ...(gcTime !== undefined && { gcTime }) });
     client.setQueryData(key, attempt);
   }
   return {

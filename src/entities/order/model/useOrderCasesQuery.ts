@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePrivateScope } from "@/shared/lib/query";
 import { useSyncExternalStore } from "react";
-import { orderCaseEvidence, readParticipantCases } from "./orderCaseEvidence";
+import { orderCaseEvidence, readParticipantCases, shareParticipantCases } from "./orderCaseEvidence";
 import { orderQueryKeys } from "./queryKeys";
 
 export function useOrderCaseEvidence(id: number) {
@@ -18,6 +18,7 @@ export function useOrderCasesQuery(orderId: number | null, enabled = true) {
   const queryKey = scope.key(orderQueryKeys.cases(orderId));
   return useQuery({
     queryKey,
+    structuralSharing: shareParticipantCases(client, scope, orderId ?? 0),
     queryFn: async ({ signal }) => {
       if (!scope.isCurrent() || orderId === null) throw new Error("История недоступна вне текущей сессии");
       return readParticipantCases(client, scope, orderId, signal, true);

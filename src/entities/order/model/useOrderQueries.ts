@@ -3,6 +3,7 @@ import { usePrivateScope } from "@/shared/lib/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { orderApi } from "../api/orderApi";
 import { getOrderPaymentBreakdown } from "../lib/orderPaymentBreakdown";
+import { readParticipantOrders, shareOrderRows } from "./orderSnapshots";
 import { orderQueryKeys } from "./queryKeys";
 import type { ListOrdersDto } from "./types";
 import { hasCurrentDeliveryVersion } from "./orderTermsQueries";
@@ -49,9 +50,11 @@ export const useOrderData = (productId: number) => {
 
 export const useSellerOrders = ({ enabled = true }: OrderQueryOptions = {}) => {
   const scope = usePrivateScope();
+  const client = useQueryClient();
   return useQuery({
     queryKey: scope.key(orderQueryKeys.sellerOrders()),
-    queryFn: ({ signal }) => orderApi.getSellerOrders(signal),
+    structuralSharing: shareOrderRows(client, scope, "seller"),
+    queryFn: ({ signal }) => readParticipantOrders(client, scope, "seller", signal),
     select: useCurrentOrderCalculations(),
     staleTime: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000,
@@ -64,9 +67,11 @@ export const useCustomerOrders = ({
   enabled = true,
 }: OrderQueryOptions = {}) => {
   const scope = usePrivateScope();
+  const client = useQueryClient();
   return useQuery({
     queryKey: scope.key(orderQueryKeys.customerOrders()),
-    queryFn: ({ signal }) => orderApi.getCustomerOrders(signal),
+    structuralSharing: shareOrderRows(client, scope, true),
+    queryFn: ({ signal }) => readParticipantOrders(client, scope, "customer", signal),
     select: useCurrentOrderCalculations(),
     staleTime: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000,

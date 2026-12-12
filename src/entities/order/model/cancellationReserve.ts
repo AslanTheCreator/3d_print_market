@@ -17,8 +17,20 @@ function creationReserved(client: QueryClient, scope: PrivateScope, id: number, 
     (attempt.busy || attempt.outcome === "unknown" || (attempt.outcome === "accepted" && !attempt.checked)));
 }
 
+interface EvidenceOwner {
+  caseId: number;
+  token?: symbol;
+}
+
+function evidenceReserved(client: QueryClient, scope: PrivateScope, id: number, owner?: EvidenceOwner) {
+  const job = client.getQueryData<CreateReservation & { caseId: number; token: symbol }>(scope.key(["disputePayment", id]));
+  return !!job && !(owner?.token && owner.token === job.token && owner.caseId === job.caseId) &&
+    (job.busy || job.outcome === "unknown" || job.outcome === "rejected" || (job.outcome === "accepted" && !job.checked));
+}
+
 interface CaseWriteContext {
   ownCreate?: boolean;
+  evidenceOwner?: EvidenceOwner;
   allowAfterCancellation?: boolean;
   sellerId?: number;
   buyerId?: number;
@@ -29,9 +41,13 @@ export function orderCaseWriteBlocked(client: QueryClient, scope: PrivateScope, 
   const sameParties = (facts?: { sellerId?: number | null; buyerId?: number | null }) =>
     (context.sellerId == null || facts?.sellerId == null || facts.sellerId === context.sellerId) &&
     (context.buyerId == null || facts?.buyerId == null || facts.buyerId === context.buyerId);
-  return !!(evidence && (evidence.open.some(sameParties) || evidence.incomplete ||
+  return !!(evidence && ((context.evidenceOwner && evidence.resolved.some(row => row.orderCase?.id === context.evidenceOwner?.caseId)) ||
+    evidence.open.some(row => context.evidenceOwner
+    ? !(row.orderCase?.id === context.evidenceOwner.caseId && row.orderCase.kind === "DISPUTE" &&
+      row.buyerId === context.buyerId && row.sellerId === context.sellerId)
+    : sameParties(row)) || evidence.incomplete || (context.evidenceOwner && evidence.participantIncomplete) ||
     (!context.allowAfterCancellation && evidence.cancelled && sameParties(evidence.cancelledFor)))) ||
-    creationReserved(client, scope, id, context.ownCreate);
+    evidenceReserved(client, scope, id, context.evidenceOwner) || creationReserved(client, scope, id, context.ownCreate);
 }
 
 export function cancellationReserved(client: QueryClient, scope: PrivateScope, id: number, context: CaseWriteContext = {}) {
@@ -40,7 +56,7 @@ export function cancellationReserved(client: QueryClient, scope: PrivateScope, i
   return !!job && (job.busy || job.recovery !== "none" || (!context.allowAfterCancellation && !!job.accepted));
 }
 
-export function competingOrderWrite(client: QueryClient, scope: PrivateScope, id: number, seller: number | undefined, buyer: number | undefined, own?: { create: OrderCaseKind | null }) {
+export function competingOrderWrite(client: QueryClient, scope: PrivateScope, id: number, seller: number | undefined, buyer: number | undefined, own?: { create?: OrderCaseKind | null; evidenceOwner?: EvidenceOwner }) {
   const state = (key: readonly unknown[]) => client.getQueryData<{
     rejection?: string; busy?: boolean; blocked?: boolean; phase?: string; needsRead?: boolean; outcome?: string; checked?: boolean; unknown?: boolean; accepted?: boolean; reconciled?: boolean;
   }>(scope.key(key));
@@ -55,5 +71,5 @@ export function competingOrderWrite(client: QueryClient, scope: PrivateScope, id
   });
   const admin = state(["adminOrderCancel", seller, id]);
   return !!(review || payment || delivery || admin?.busy || (admin?.accepted && (own?.create !== "PAYMENT_APPEAL" || !admin.reconciled)) || admin?.unknown ||
-    (!own && creationReserved(client, scope, id)));
+    evidenceReserved(client, scope, id, own?.evidenceOwner) || (own?.create === undefined && creationReserved(client, scope, id)));
 }

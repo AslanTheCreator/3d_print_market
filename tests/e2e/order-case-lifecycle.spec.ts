@@ -23,6 +23,33 @@ for (const [kind, outcome] of [
     const comment = `Решение ${outcome}`;
     const posts: string[] = [];
     let uploads = 0;
+    const attach = dispute && outcome === "BUYER";
+    const evidencePosts: unknown[] = [];
+    const wire: string[] = [];
+    const readPosts = new Set(["/basket/find", "/favorites/find", "/products/my"]);
+    for (const participant of [page, admin]) participant.on("request", req => {
+      const method = req.method();
+      const path = new URL(req.url()).pathname;
+      if (method === "PUT" || (method === "POST" && !readPosts.has(path))) wire.push(method + " " + path);
+    });
+    const events: { id: number; actor_id: number; kind: string; payload: string }[] = [];
+    const originalPaid = order.calculation?.confirmedPaidAmount;
+    await page.route("**/order/1/terms-history", route => fulfillJson(route, events));
+    await page.route("**/order/1/dispute/payment-evidence", route => {
+      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+      const body = route.request().postDataJSON();
+      evidencePosts.push(body);
+      expect(route.request().method()).toBe("POST");
+      expect(body).toEqual({ expectedVersion: 0, imageId: 602, reason: "Перевод" });
+      expect(server.cases[0].orderCase?.state).toBe("OPEN");
+      order.paymentProofImageId = 602;
+      order.termsVersion = 1;
+      Object.assign(server.cases[0], { paymentProofImageId: 602, caseImages: [77, 602] });
+      events.push({ id: 1, actor_id: 1, kind: "DISPUTE_PAYMENT_EVIDENCE", payload: JSON.stringify(body) });
+      return fulfillJson(route, 1);
+    });
+    if (attach) await admin.route("**/images?ids=602", route => fulfillJson(route,
+      [{ fileName: "dispute-602.png", contentType: "image/png", imageData: png }]));
     await page.route("**/order/1/cases", route => fulfillJson(route, server.cases));
     await page.route("**/order/customer", route => {
       const status = server.cases[0]?.orderStatus;
@@ -34,7 +61,7 @@ for (const [kind, outcome] of [
     });
     await page.route("**/images?tag=ORDER&entityId=1", route => {
       if (route.request().method() === "POST") uploads++;
-      return fulfillJson(route, [77]);
+      return fulfillJson(route, [uploads === 2 ? 602 : 77]);
     });
     const endpoint = cancel ? "order/1/cancellation-request" : dispute ? "order/orders/1/DISPUTED" : "order/1/payment-appeal";
     await page.route("**/" + endpoint + "?*", route => {
@@ -67,12 +94,26 @@ for (const [kind, outcome] of [
       if (dispute) await form.getByLabel("Доказательства обращения").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
       await form.getByRole("button", { name: "Отправить обращение" }).click();
       await expect(form.getByText(/Обращение создано/)).toBeVisible();
+      if (attach) {
+        await page.getByRole("button", { name: "Приложить подтверждение оплаты к спору" }).click();
+        const dialog = page.getByRole("dialog", { name: "Подтверждение оплаты в споре" });
+        await dialog.getByLabel("Комментарий к подтверждению (необязательно)").fill("Перевод");
+        await dialog.locator('input[type="file"]').setInputFiles({ name: "proof.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+        await dialog.getByRole("button", { name: "Добавить подтверждение к спору" }).click();
+        await expect(dialog.getByRole("status")).toHaveText("Доказательство оплаты добавлено к спору.");
+        expect(order.actualStatus).toBe("DISPUTED");
+        expect(order.termsVersion).toBe(1);
+        expect(order.calculation?.confirmedPaidAmount).toBe(originalPaid);
+        expect(events).toHaveLength(1);
+        await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
+      }
       await page.getByRole("button", { name: "Закрыть детали заказа" }).click();
     }
     await admin.goto("/admin/order-cases");
     await admin.getByRole("button", { name: "Открыть обращение #301", exact: true }).click();
     const drawer = admin.getByRole("dialog", { name: "Обращение №301" });
     await expect(drawer.getByTestId("order-case-card")).toContainText(reason);
+    if (attach) await expect(drawer.getByRole("img", { name: "dispute-602.png" })).toBeVisible();
     if (dispute) await expect(drawer.getByRole("img").first()).toBeVisible();
     const form = drawer.getByTestId("admin-case-forms");
     await form.getByRole("combobox", { name: "Исход" }).click();
@@ -95,6 +136,9 @@ for (const [kind, outcome] of [
     }
     expect(posts).toEqual(["POST"]);
     expect(server.writes.map(write => write.method)).toEqual(["POST"]);
-    expect(uploads).toBe(dispute ? 1 : 0);
+    expect(uploads).toBe(attach ? 2 : dispute ? 1 : 0);
+    expect(evidencePosts).toHaveLength(attach ? 1 : 0);
+    if (attach) expect(wire).toEqual(["POST /images", "POST /order/orders/1/DISPUTED", "POST /images",
+      "POST /order/1/dispute/payment-evidence", "POST /admin/actions/order-cases/301/resolve"]);
   } finally { await adminContext.close(); }
 });

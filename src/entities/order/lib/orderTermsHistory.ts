@@ -66,12 +66,25 @@ function decodeEvent(item: unknown) {
 
 export type OrderTermsEvent = NonNullable<ReturnType<typeof decodeEvent>>;
 
-export function decodeOrderTermsEvents(raw: unknown): OrderTermsEvent[] {
+function historyRows(raw: unknown): unknown[] {
   if (typeof raw !== "string") throw new Error("Некорректный ответ истории условий");
   const events: unknown = JSON.parse(raw, (key, value: unknown, context?: { source?: string }) =>
     key === "id" || key === "actor_id" ? exactInteger(value, context?.source, 1) : value);
   if (!Array.isArray(events)) throw new Error("Некорректный ответ истории условий");
-  return events.map(decodeEvent).filter(event => event !== undefined);
+  return events;
+}
+
+export function decodeDisputeHistory(raw: unknown) {
+  return historyRows(raw).map(item => {
+    const { id, actor_id: actor, kind, payload } = record(item);
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || typeof kind !== "string") throw new Error("Неполная история условий");
+    const request = readPayload(payload);
+    return { id, actor, kind, expectedVersion: request.expectedVersion, imageId: request.imageId, reason: request.reason };
+  });
+}
+
+export function decodeOrderTermsEvents(raw: unknown): OrderTermsEvent[] {
+  return historyRows(raw).map(decodeEvent).filter(event => event !== undefined);
 }
 
 export function deliveryEvents(events: OrderTermsEvent[]) {

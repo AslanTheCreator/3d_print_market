@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { onlineManager, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   InvalidCaseReceipt, adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, orderQueryKeys, getAdminOrderCaseOutcomes,
-  getSafeCaseTelegramUrl, readAdminCase, hasAdminOrderCaseAccess, useAdminOrderCaseDetail,
-  cancellationHistoryAgrees, type ListOrdersDto, type OrderCaseDetail, type OrderCaseResolutionOutcome,
+  getSafeCaseTelegramUrl, adminCaseDetailOptions, hasAdminOrderCaseAccess, useAdminOrderCaseDetail,
+  cancellationHistoryAgrees, type AdminOrderPage, type ListOrdersDto, type OrderCaseDetail, type OrderCaseResolutionOutcome,
 } from "@/entities/order";
 import { userApi } from "@/entities/user";
 import { usePrivateMutation, usePrivateScope } from "@/shared/lib/query";
@@ -68,8 +68,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     }
     await client.cancelQueries({ queryKey: detailKey, exact: true });
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
-    const fresh = await client.fetchQuery({ queryKey: detailKey, staleTime: 0, retry: false, networkMode: "always",
-      queryFn: ({ signal }) => readAdminCase(client, scope, caseId, combined(signal)) });
+    const fresh = await client.fetchQuery({ ...adminCaseDetailOptions(client, scope, session, caseId, attempt), networkMode: "always" });
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
     return fresh;
   };
@@ -87,12 +86,14 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     if (!hasAccess() || pending || results.some(result => result.status === "rejected")) throw new Error("Не все связанные данные обновлены");
     const item = fresh.orderCase;
     if (kind === "resolve" && item?.kind === "CANCELLATION_REQUEST" && item.state === "RESOLVED" && item.outcome === "CANCELLED") {
-      for (const queryKey of [adminOrderKeys.all(session), scope.key(orderQueryKeys.customerOrders()), scope.key(orderQueryKeys.sellerOrders())]) {
-        for (const [, rows] of client.getQueriesData<ListOrdersDto[]>({ queryKey })) {
-          if (Array.isArray(rows) && rows.some(order => order.orderId === item.orderId && !cancellationHistoryAgrees(order))) {
-            throw new Error("История заказа ещё не подтверждает отмену");
-          }
-        }
+      const adminPages = client.getQueriesData<AdminOrderPage>({
+        queryKey: adminOrderKeys.all(session), predicate: query => typeof query.queryKey[3] === "object",
+      });
+      const participantLists = [orderQueryKeys.customerOrders(), orderQueryKeys.sellerOrders()]
+        .flatMap(key => client.getQueriesData<ListOrdersDto[]>({ queryKey: scope.key(key), exact: true }));
+      const lists = [...adminPages.map(([, page]) => page?.rows), ...participantLists.map(([, rows]) => rows)];
+      if (lists.some(rows => rows?.some(order => order.orderId === item.orderId && !cancellationHistoryAgrees(order)))) {
+        throw new Error("История заказа ещё не подтверждает отмену");
       }
     }
   };

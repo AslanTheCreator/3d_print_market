@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { hasTermsVersion, casesAllowDelivery, getOrderPaymentActions, orderApi, orderPaymentApi, orderQueryKeys, orderTermsApi,
+import { hasTermsVersion, casesAllowDelivery, getOrderPaymentActions, readParticipantOrders, shareOrderRows, orderPaymentApi, orderQueryKeys, orderTermsApi,
   readDeliveryCases, usePaymentTermsCheck, type ListOrdersDto, type ListOrdersModel, type OrderCaseDetail,
   type PaymentStage } from "@/entities/order";
 import { useProfileUser, userKeys, type UserProfileModel } from "@/entities/user";
@@ -43,7 +43,7 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
   const staleVersion = floor !== undefined && (!hasTermsVersion(order.termsVersion) || order.termsVersion < floor);
   const listKey = scope.key(orderQueryKeys.customerOrders());
   const listOptions = { queryKey: listKey, retry: false, staleTime: 0, networkMode: "always" as const,
-    queryFn: ({ signal }: { signal: AbortSignal }) => orderApi.getCustomerOrders(signal) };
+    structuralSharing: shareOrderRows(client, scope, true), queryFn: ({ signal }: { signal: AbortSignal }) => readParticipantOrders(client, scope, "customer", signal) };
   useQuery({ ...listOptions, enabled: open && !!actor && scope.isCurrent(), refetchOnWindowFocus: false });
   const historyKey = scope.key(orderQueryKeys.termsHistory(orderId));
   const historyOptions = {
@@ -61,7 +61,8 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
   const readOrder = async () => {
     await client.cancelQueries({ queryKey: listKey, exact: true });
     if (!current()) throw Error("Сессия изменилась");
-    const rows = await client.fetchQuery(listOptions);
+    const rows = await client.fetchQuery({ ...listOptions, queryFn: ({ signal }) =>
+      readParticipantOrders(client, scope, "customer", signal, orderId) });
     const row = rows.find(item => item.orderId === orderId);
     if (!current() || !row || row.product.sellerId === actor) throw Error("Покупка не подтверждена");
     if (hasTermsVersion(row.termsVersion)) store.confirmVersion(row.termsVersion);

@@ -83,7 +83,10 @@ test("F06: пропавшие OPEN №85 и №86 блокируют запис�
   await close();
   const next = example(86, "OPEN", 10);
   next.orderCase!.openingComment = "Новый запрос продавца";
-  state.cases = [example(85, "RESOLVED"), next];
+  next.orderCase!.createdAt = "2026-12-10T12:15:00Z";
+  const previous = example(85, "RESOLVED");
+  previous.orderCase!.resolvedAt = "2026-12-10T12:00:00Z";
+  state.cases = [previous, next];
   await open();
   await expect(dialog(page).getByText(/Решение принимает администратор/)).toContainText("Новый запрос продавца");
   await close();
@@ -96,7 +99,8 @@ test("F06: пропавшие OPEN №85 и №86 блокируют запис�
   await page.getByRole("button", { name: "Подтвердить оплату", exact: true }).first().dispatchEvent("click");
   expect(competingWrites).toEqual([]);
   expect(state.writes).toHaveLength(1);
-  state.cases.push({ ...next, orderCase: { ...next.orderCase, state: "RESOLVED", outcome: "REJECTED" } });
+  const closed: OrderCaseDetail = { ...next, orderCase: { ...next.orderCase, state: "RESOLVED", outcome: "REJECTED" } };
+  state.cases.push(closed);
   await open();
   await dialog(page).getByLabel("Причина отмены").fill(reason);
   await expect(button(page, submitLabel.request)).toBeEnabled();
@@ -104,6 +108,12 @@ test("F06: пропавшие OPEN №85 и №86 блокируют запис�
   state.cases[1] = next;
   await open(page.getByRole("button", { name: openLabel.request, exact: true }).first());
   await dialog(page).getByLabel("Причина отмены").fill(reason);
+  await expect(button(page, submitLabel.request)).toBeEnabled();
+  await button(page, submitLabel.request).click();
+  await expect(dialog(page).getByText("Для отмены требуется сверка данных заказа.")).toBeVisible();
+  expect(state.writes).toHaveLength(1);
+  state.cases[1] = closed;
+  await dialog(page).getByRole("button", { name: "Обновить данные" }).click();
   await expect(button(page, submitLabel.request)).toBeEnabled();
   state.response = "refused";
   state.apply = false;

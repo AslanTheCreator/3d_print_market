@@ -1,7 +1,7 @@
 import { skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { adminOrderCasesApi } from "../api/adminOrderCasesApi";
 import { usePrivateScope, type PrivateScope } from "@/shared/lib/query";
-import { observeAdminCase } from "./orderCaseEvidence";
+import { observeAdminCase, shareAdminCase } from "./orderCaseEvidence";
 import type { OrderCaseState } from "./orderCase";
 
 export const adminOrderCaseKeys = {
@@ -34,13 +34,19 @@ export async function readAdminCase(client: QueryClient, scope: PrivateScope, ca
   if (!scope.isCurrent() || !hasAdminOrderCaseAccess(client, scope.id)) throw new Error("Доступ ADMIN утрачен");
   return observeAdminCase(client, scope, caseId, detail);
 }
+export function adminCaseDetailOptions(client: QueryClient, scope: PrivateScope, session: number | null, caseId: number, attempt?: AbortSignal) {
+  return {
+    queryKey: adminOrderCaseKeys.detail(session, caseId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => readAdminCase(client, scope, caseId, attempt ? AbortSignal.any([signal, attempt]) : signal),
+    structuralSharing: shareAdminCase(client, scope),
+    retry: false as const,
+    staleTime: 0,
+  };
+}
 export function useAdminOrderCaseDetail(session: number | null, caseId: number) {
   const client = useQueryClient(); const allowed = useCaseAccess(session);
   const scope = usePrivateScope();
-  return useQuery({ queryKey: adminOrderCaseKeys.detail(session, caseId),
-    queryFn: ({ signal }) => {
-      if (!hasAdminOrderCaseAccess(client, session)) throw new Error("Доступ ADMIN не подтверждён");
-      return readAdminCase(client, scope, caseId, signal);
-    }, enabled: allowed && Number.isSafeInteger(caseId) && caseId > 0, retry: false, staleTime: 0, refetchOnMount: "always",
+  return useQuery({ ...adminCaseDetailOptions(client, scope, session, caseId),
+    enabled: allowed && Number.isSafeInteger(caseId) && caseId > 0, refetchOnMount: "always",
   });
 }

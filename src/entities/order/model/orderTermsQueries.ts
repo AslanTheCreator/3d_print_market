@@ -1,18 +1,20 @@
-import { getOrderPaymentBreakdown } from "../lib/orderPaymentBreakdown";
 import type { QueryClient } from "@tanstack/react-query";
 import type { PrivateScope } from "@/shared/lib/query";
-import { orderApi } from "../api/orderApi";
+import { aboveChangedDeliveryVersion, changedVersionKey, agreesWithReviewedOrder, checkDisputeOrderRows, readParticipantOrders, validateOrderRead, reviewedCalculation, shareLocatedOrder, shareOrderRows, type ReviewedOrder } from "./orderSnapshots";
 import { adminOrderApi } from "../api/adminOrderApi";
-import { readParticipantCases } from "./orderCaseEvidence";
+import { adminOpenConflictKey, readParticipantCases, shareParticipantCases } from "./orderCaseEvidence";
 import { hasAdminOrderCaseAccess } from "./adminOrderCaseQueries";
 import { orderQueryKeys } from "./queryKeys";
-import { adminOrderKeys } from "./adminQueries";
+import { adminOrderKeys, adminOrderPageOptions } from "./adminQueries";
 import type { AdminOrderDto, AdminOrderFilter } from "./admin";
 import type { ListOrdersDto } from "./types";
 import { hasAgentId, hasTermsVersion, type DeliveryTermsContext, type TermsOrder } from "./orderTerms";
 import type { OrderCaseDetail, OrderCaseSummary } from "./orderCase";
 
 export function knownOpenAdminCase(client: QueryClient, session: number | null, agentId: number, orderId: number) {
+  const conflict = client.getQueriesData<number | null>({ queryKey: adminOpenConflictKey(session, orderId) })
+    .find(([, seller]) => seller === null || seller === agentId);
+  if (conflict) return conflict[0][4] as number;
   const states = new Map<number, { time: number; open: boolean }>();
   function observe(id: number | null | undefined, state: unknown, time: number) {
     if (!id || (state !== "OPEN" && state !== "RESOLVED")) return;
@@ -40,15 +42,25 @@ export function casesAllowDelivery(cases: OrderCaseDetail[] | undefined, orderId
 }
 
 // GET одного заказа в административном API v1.39 отсутствует.
-export async function readAdminOrderPage(client: QueryClient, session: number | null, agentId: number, orderId: number,
+export async function readAdminOrderPage(client: QueryClient, scope: PrivateScope, agentId: number, orderId: number,
   filter: AdminOrderFilter, current: () => boolean) {
-  const queryKey = adminOrderKeys.list(session, filter);
-  await client.cancelQueries({ queryKey, exact: true });
+  const options = adminOrderPageOptions(client, scope, scope.id, filter, orderId, current);
+  await client.cancelQueries({ queryKey: options.queryKey, exact: true });
   if (!current()) throw new Error("Доступ к заказу изменился");
-  const rows = await client.fetchQuery({ queryKey, staleTime: 0, retry: false, networkMode: "always",
-    queryFn: ({ signal }) => adminOrderApi.list(filter, signal) });
+  const page = await client.fetchQuery({ ...options, staleTime: 0, networkMode: "always" });
   if (!current()) throw new Error("Доступ к заказу изменился");
-  return rows.find(row => row.orderId === orderId && row.sellerId === agentId);
+  const row = page.rows.find(row => row.orderId === orderId && row.sellerId === agentId);
+  if (row) checkDisputeOrderRows(client, scope, [row]);
+  return row;
+}
+
+export async function readLocatedOrder(client: QueryClient, scope: PrivateScope, agentId: number, orderId: number, signal: AbortSignal) {
+  const row = await adminOrderApi.find(agentId, orderId, signal);
+  signal.throwIfAborted();
+  if (!scope.isCurrent() || !hasAdminOrderCaseAccess(client, scope.id)) throw new Error("Доступ к заказу изменился");
+  if (row && (row.sellerId !== agentId || row.orderId !== orderId)) throw new Error("Заказ не соответствует запросу");
+  if (row) validateOrderRead(client, scope, adminOrderKeys.located(scope.id, agentId, orderId), [row], orderId);
+  return row;
 }
 
 // Прерываем чтение, начатое до подтверждения операции: его ответ не является контрольным.
@@ -60,18 +72,20 @@ export async function readDeliveryOrder(client: QueryClient, scope: PrivateScope
   };
   requireScope();
   if (admin) {
-    const row = await readAdminOrderPage(client, scope.id, admin.agentId, orderId, admin.filter,
+    const row = await readAdminOrderPage(client, scope, admin.agentId, orderId, admin.filter,
       () => scope.isCurrent() && hasAdminOrderCaseAccess(client, scope.id))
       ?? await client.fetchQuery({ queryKey: adminOrderKeys.located(scope.id, admin.agentId, orderId), staleTime: 0,
-        retry: false, networkMode: "always", queryFn: ({ signal }) => adminOrderApi.find(admin.agentId, orderId, signal) });
+        retry: false, networkMode: "always", structuralSharing: shareLocatedOrder(client, scope),
+        queryFn: ({ signal }) => readLocatedOrder(client, scope, admin.agentId, orderId, signal) });
     requireScope();
+    if (row) checkDisputeOrderRows(client, scope, [row]);
     return row?.sellerId === admin.agentId ? row : null;
   }
   const key = scope.key(orderQueryKeys.sellerOrders());
   await client.cancelQueries({ queryKey: key, exact: true });
   requireScope();
   const rows = await client.fetchQuery({ queryKey: key, staleTime: 0, retry: false, networkMode: "always",
-    queryFn: ({ signal }) => orderApi.getSellerOrders(signal) });
+    structuralSharing: shareOrderRows(client, scope, "seller"), queryFn: ({ signal }) => readParticipantOrders(client, scope, "seller", signal, orderId) });
   requireScope();
   return rows.find(item => item.orderId === orderId) ?? null;
 }
@@ -80,42 +94,16 @@ export async function readDeliveryCases(client: QueryClient, scope: PrivateScope
   const queryKey = scope.key(orderQueryKeys.cases(orderId));
   await client.cancelQueries({ queryKey, exact: true });
   if (!scope.isCurrent()) throw new Error("Сессия изменилась");
-  return client.fetchQuery({ queryKey, staleTime: 0, retry: false, networkMode: "always",
-    queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, signal) });
-}
-
-// Запоминаем только версии, устаревание которых уже подтвердил сервер в этой сессии.
-function changedVersionKey(scope: PrivateScope, orderId: number, agentId?: number) {
-  return scope.key(["deliveryChangedVersion", ...(agentId === undefined ? [] : [agentId]), orderId]);
-}
-
-type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation"> & { sellerId?: number; product: { sellerId: number } };
-type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId"> & { version: number; calculation: string };
-
-export function rememberReviewedCalculation(client: QueryClient, scope: PrivateScope, order: ReviewedOrder) {
-  if (!scope.isCurrent() || !hasTermsVersion(order.termsVersion)) return;
-  const key = scope.key(["reviewedOrderCalculation", order.sellerId ?? order.product.sellerId, order.orderId]);
-  client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
-  client.setQueryData<ReviewedCalculation>(key, {
-    version: order.termsVersion, calculation: getOrderPaymentBreakdown(order).fingerprint,
-    actualStatus: order.actualStatus, paymentProofImageId: order.paymentProofImageId,
-  });
+  const rows = await readParticipantCases(client, scope, orderId, scope.signal);
+  if (!scope.isCurrent()) throw new Error("Сессия изменилась");
+  client.setQueryData(queryKey, previous => shareParticipantCases(client, scope, orderId)(previous, rows));
+  return rows;
 }
 
 export function hasCurrentDeliveryVersion(client: QueryClient, scope: PrivateScope, order: ReviewedOrder) {
-  const reviewed = client.getQueryData<ReviewedCalculation>(scope.key(["reviewedOrderCalculation", order.sellerId ?? order.product.sellerId, order.orderId]));
-  if (reviewed) {
-    if (!hasTermsVersion(order.termsVersion) || order.termsVersion < reviewed.version) return false;
-    if (order.termsVersion === reviewed.version) {
-      if (getOrderPaymentBreakdown(order).fingerprint !== reviewed.calculation) return false;
-      if (order.actualStatus.startsWith("AWAITING_") && (order.actualStatus !== reviewed.actualStatus ||
-          order.paymentProofImageId !== reviewed.paymentProofImageId)) return false;
-    }
-  }
-  const outdated = client.getQueryData<number>(changedVersionKey(scope, order.orderId));
-  const agentVersion = client.getQueryData<number>(changedVersionKey(scope, order.orderId, order.sellerId ?? order.product.sellerId));
-  const floor = Math.max(outdated ?? -1, agentVersion ?? -1);
-  return floor < 0 || (hasTermsVersion(order.termsVersion) && order.termsVersion > floor);
+  const reviewed = reviewedCalculation(client, scope, order);
+  if (reviewed && !agreesWithReviewedOrder(order, reviewed)) return false;
+  return aboveChangedDeliveryVersion(client, scope, order);
 }
 
 export async function invalidateDeliveryReads(client: QueryClient, scope: PrivateScope, orderId: number, context: DeliveryTermsContext, outdatedVersion?: number) {
