@@ -2,7 +2,7 @@ import type { ListOrdersModel } from "../model/types";
 import type { OrderCaseDetail } from "../model/orderCase";
 
 // Java legacy отдаёт московское время с точностью до секунды. ISO требует явного смещения.
-function timestamp(value: string) {
+export function orderHistoryTimestamp(value: string | null | undefined) {
   if (typeof value !== "string") return null;
   const local = /^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}:\d{2}:\d{2})$/.exec(value);
   const iso = local ? `${local[3]}-${local[2]}-${local[1]}T${local[4]}+03:00` : value;
@@ -24,7 +24,7 @@ export function cancellationHistoryAgrees(order: StatusSnapshot, cases: readonly
   let latest: bigint | undefined;
   let cancelled: bigint | undefined;
   for (const entry of order.histories ?? []) {
-    const time = timestamp(entry?.changedAt);
+    const time = orderHistoryTimestamp(entry?.changedAt);
     if (time === null || !entry.status) return false;
     const statuses = events.get(time) ?? new Set<string>();
     statuses.add(entry.status);

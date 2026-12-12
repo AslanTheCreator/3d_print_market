@@ -235,11 +235,13 @@ for (const malformed of [false, true]) test(`F08-A: контроль истор�
   try {
     const hook = capture(client, scope); hook.select("DISPUTE"); await hook.submit("Причина & ? = +");
     expect(capture(client, scope).state).toMatchObject({ outcome: malformed ? "unknown" : "accepted", checked: false, returnedCaseId: malformed ? undefined : 90 });
-    rows = [{ ...detail(), orderCase: { ...detail().orderCase, id: 90 } }];
+    rows = [{ ...detail(), orderCase: { ...detail().orderCase, id: 90, createdAt: "2026-12-10T12:15:00Z" } }];
     await capture(client, scope).checkResult();
     // Исчезнувший OPEN #8 делает историю неполной даже при точном ID ответа.
     expect(capture(client, scope).state.checked).toBe(false);
-    rows = [detail("DISPUTE", "RESOLVED"), ...rows];
+    const terminal = detail("DISPUTE", "RESOLVED");
+    terminal.orderCase!.resolvedAt = "2026-12-10T12:00:00Z";
+    rows = [terminal, ...rows];
     await capture(client, scope).checkResult();
     expect(capture(client, scope).state.checked).toBe(!malformed);
     await capture(client, scope).submit("Ещё раз"); expect(posts).toBe(1);

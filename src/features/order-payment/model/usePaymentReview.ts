@@ -2,11 +2,11 @@ import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import {
-  readAdminOrderPage, adminOrderKeys, adminOrderCaseKeys, readAdminCase, adminOrderCasesApi, hasAdminOrderCaseAccess,
+  readAdminOrderPage, adminOrderKeys, adminCaseDetailOptions, adminOrderCasesApi, hasAdminOrderCaseAccess,
   hasCurrentDeliveryVersion, hasAgentId, knownOpenAdminCase, type AdminOrderDto, type AdminOrderFilter,
   cancellationReserved, orderCaseWriteBlocked, casesAllowDelivery, getOrderPaymentActions, rememberReviewedCalculation, hasTermsVersion, invalidateDeliveryReads, orderPaymentApi,
   orderQueryKeys, orderTermsApi, readDeliveryCases, readDeliveryOrder, usePaymentTermsCheck,
-  type ListOrdersDto, type ListOrdersModel, type OrderCaseDetail,
+  type AdminOrderPage, type ListOrdersDto, type ListOrdersModel, type OrderCaseDetail,
 } from "@/entities/order";
 import { userKeys, type UserProfileModel } from "@/entities/user";
 import { transformToApiError } from "@/shared/lib/errorHandler";
@@ -93,8 +93,12 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
   const originalView = () => current() && (!admin || mountedIdentity.current === identity);
   const owned = (job: ReviewAttempt) => originalView() && job.actor === actor && job.agentId === agentId && store.read()?.token === job.token;
   const listKey = admin ? adminOrderKeys.list(scope.id, admin.filter) : scope.key(orderQueryKeys.sellerOrders());
-  const cachedRow = () => client.getQueryState<ServerOrder[]>(listKey)?.status === "success"
-    ? client.getQueryData<ServerOrder[]>(listKey)?.find(row => row.orderId === id && (!admin || ("sellerId" in row && row.sellerId === agentId))) : undefined;
+  const cachedRow = () => {
+    const list = client.getQueryState<ListOrdersDto[] | AdminOrderPage>(listKey);
+    if (list?.status !== "success") return;
+    const rows = Array.isArray(list.data) ? list.data : list.data?.rows;
+    return rows?.find(row => row.orderId === id && (!admin || ("sellerId" in row && row.sellerId === agentId)));
+  };
   const historyKey = admin ? adminOrderKeys.history(scope.id, agentId, id) : scope.key(orderQueryKeys.termsHistory(id));
   const historyOptions = { queryKey: historyKey, retry: false, staleTime: 0, networkMode: "always" as const,
     queryFn: ({ signal }: { signal: AbortSignal }) => {
@@ -113,8 +117,7 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
     if (!admin) return casesAllowDelivery(await readDeliveryCases(client, scope, id), id);
     const caseId = openAdminCase();
     if (!caseId) return true;
-    const detail = await client.fetchQuery({ queryKey: adminOrderCaseKeys.detail(scope.id, caseId), staleTime: 0, retry: false,
-      queryFn: ({ signal }) => readAdminCase(client, scope, caseId, signal) });
+    const detail = await client.fetchQuery(adminCaseDetailOptions(client, scope, scope.id, caseId));
     return originalView() && detail.orderCase?.orderId === id && detail.orderCase.state === "RESOLVED" && !openAdminCase();
   }
   function actions(row: ReviewOrder | ServerOrder) {
@@ -165,8 +168,7 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
           return;
         }
         if (observedOpen) job = { ...job, openCaseId: caseId };
-        const detail = await client.fetchQuery({ queryKey: adminOrderCaseKeys.detail(scope.id, caseId), staleTime: 0, retry: false,
-          queryFn: ({ signal }) => readAdminCase(client, scope, caseId, signal) });
+        const detail = await client.fetchQuery(adminCaseDetailOptions(client, scope, scope.id, caseId));
         if (!owned(job) || detail.sellerId !== agentId || detail.orderCase?.orderId !== id) throw Error();
         if (detail.orderCase.state === "OPEN") job = { ...job, openCaseId: caseId };
         if (!observedOpen || detail.orderCase.state !== "RESOLVED") throw Error();

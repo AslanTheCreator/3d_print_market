@@ -62,7 +62,7 @@ test("F08-B: уже открытый review ADMIN проверяет серве�
   const order = { ...adminOrderFixture(201, "AWAITING_PAYMENT_APPROVAL"), paymentProofImageId: 77 } as AdminOrderDto;
   const context = { role: "admin", session: 1, agentId: 2, filter: { page: 0 } } as const;
   client.setQueryData(["admin", 1, "access"], { role: "ADMIN", id: 1 });
-  client.setQueryData(adminOrderKeys.list(1, context.filter), [order]);
+  client.setQueryData(adminOrderKeys.list(1, context.filter), { rows: [order], serverCount: 1 });
   let hook!: ReturnType<typeof usePaymentReview>;
   function Probe() { hook = usePaymentReview(order, true, context, 1); return null; }
   const original = { approve: orderPaymentApi.approve, returnPayment: orderPaymentApi.returnPayment };

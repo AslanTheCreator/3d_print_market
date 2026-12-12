@@ -1,6 +1,19 @@
 import type { ListOrdersDto } from "../model/types";
 import type { OrderCaseDetail } from "../model/orderCase";
 import { disputeSourceStatuses, type OrderCaseAccess } from "./orderCaseAvailability";
+import { getAdminOrderCaseOutcomes } from "./adminOrderCasePolicy";
+
+export function hasConsistentCaseDecision(detail: OrderCaseDetail) {
+  const c = detail.orderCase;
+  if (!c) return false;
+  if (c.kind === "DISPUTE" && c.previousOrderStatus != null && !disputeSourceStatuses.includes(c.previousOrderStatus)) return false;
+  if (c.state === "OPEN") {
+    return c.outcome == null && c.resolvedBy == null && c.resolvedAt == null && c.resolutionComment == null;
+  }
+  if (c.state !== "RESOLVED") return false;
+  return c.outcome == null || c.outcome === "LEGACY" ||
+    getAdminOrderCaseOutcomes({ orderCase: { ...c, state: "OPEN" } }).includes(c.outcome);
+}
 
 export function consistentDisputeCases(
   order: Pick<ListOrdersDto, "orderId" | "actualStatus" | "product" | "paymentProofImageId">,
@@ -17,10 +30,7 @@ export function consistentDisputeCases(
     if (!c?.id || !Number.isSafeInteger(c.id) || c.id < 1 || seen.has(c.id) || c.orderId !== order.orderId ||
         !["DISPUTE", "PAYMENT_APPEAL", "CANCELLATION_REQUEST"].includes(c.kind ?? "") ||
         (c.kind === "DISPUTE" && !disputeSourceStatuses.includes(c.previousOrderStatus ?? "")) ||
-        (c.state === "OPEN" && (c.outcome != null || c.resolvedBy != null || c.resolvedAt != null || c.resolutionComment != null)) ||
-        (c.state === "RESOLVED" && c.outcome != null && c.outcome !== "LEGACY" &&
-          (c.kind === "CANCELLATION_REQUEST" ? !["REJECTED", "CANCELLED"].includes(c.outcome) :
-            !["BUYER", "SELLER"].includes(c.outcome) || (c.kind === "DISPUTE" && c.outcome === "SELLER" && c.previousOrderStatus !== "ON_THE_WAY"))) ||
+        !hasConsistentCaseDecision(detail) ||
         (order.paymentProofImageId !== undefined && detail.paymentProofImageId !== undefined && detail.paymentProofImageId !== order.paymentProofImageId) ||
         !["OPEN", "RESOLVED"].includes(c.state ?? "") || detail.orderStatus !== order.actualStatus ||
         detail.buyerId !== access.userId || detail.sellerId !== order.product.sellerId) return false;

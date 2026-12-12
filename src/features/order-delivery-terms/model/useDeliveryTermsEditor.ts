@@ -1,10 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  adminOrderCaseKeys, readAdminCase, adminOrderKeys, cancellationReserved, casesAllowDelivery, hasAdminOrderCaseAccess,
+  adminCaseDetailOptions, adminOrderKeys, cancellationReserved, casesAllowDelivery, hasAdminOrderCaseAccess,
   hasAgentId, hasTermsVersion, invalidateDeliveryReads, knownOpenAdminCase, orderQueryKeys, orderTermsApi,
   readDeliveryCases, readDeliveryOrder, type AdminOrderFilter, type AdminOrderDto,
-  type DeliveryTermsRequest, type OrderCaseDetail, type TermsOrder,
+  type AdminOrderPage, type DeliveryTermsRequest, type OrderCaseDetail, type TermsOrder,
 } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
 import { allowsDeliveryCost, deliveryAttemptState, deliveryBlock, deliveryFailure, deliveryFingerprint, type Attempt } from "./deliveryTermsAttempt";
@@ -44,8 +44,9 @@ export function useDeliveryTermsEditor({ order, context, available }: EditorProp
   };
   const pendingReview = useSyncExternalStore(cache.subscribe.bind(cache), reviewBlocked, () => false);
   const matchesDisplayed = (baseline: TermsOrder) => {
-    const list = client.getQueryState<(TermsOrder & Partial<Pick<AdminOrderDto, "sellerId">>)[]>(listKey);
-    const cached = list?.data?.find(row => row.orderId === orderId && (!admin || row.sellerId === agentId));
+    const list = client.getQueryState<(TermsOrder & Partial<Pick<AdminOrderDto, "sellerId">>)[] | AdminOrderPage>(listKey);
+    const rows = Array.isArray(list?.data) ? list.data : list?.data?.rows;
+    const cached = rows?.find(row => row.orderId === orderId && (!admin || row.sellerId === agentId));
     return list?.status === "success" && !!cached && deliveryFingerprint(cached) === deliveryFingerprint(baseline);
   };
   const freshOrder = () => readDeliveryOrder(client, scope, orderId, admin);
@@ -68,8 +69,7 @@ export function useDeliveryTermsEditor({ order, context, available }: EditorProp
     } else {
       const caseId = cachedCase();
       if (caseId) {
-        const detail = await client.fetchQuery({ queryKey: adminOrderCaseKeys.detail(scope.id, caseId), retry: false, staleTime: 0,
-          queryFn: ({ signal }) => readAdminCase(client, scope, caseId, signal) });
+        const detail = await client.fetchQuery(adminCaseDetailOptions(client, scope, scope.id, caseId));
         if (detail.orderCase?.orderId !== orderId || detail.orderCase.state !== "RESOLVED" || cachedCase()) throw new Error(openCase);
       }
     }

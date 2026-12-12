@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Typography } from "@mui/material";
 import { toOrderImageDataUrl, useOrderImagesQuery } from "@/entities/image";
-import { adminOrderApi, adminOrderKeys, readParticipantOrders, validateOrderRead, shareOrderRows, orderQueryKeys, type AdminOrderDto, type AdminOrderFilter, type ListOrdersDto, type ListOrdersModel } from "@/entities/order";
+import { adminOrderPageOptions, readParticipantOrders, shareOrderRows, orderQueryKeys, type AdminOrderDto, type AdminOrderFilter, type AdminOrderPage, type ListOrdersDto, type ListOrdersModel } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
 import { usePaymentReview, type ReviewContext } from "../model/usePaymentReview";
 import { useProfileUser, type UserProfileModel } from "@/entities/user";
@@ -61,18 +61,15 @@ function ReviewAction({ order, available, review, context, onOpen, onDismiss }: 
 function OpenReview({ order, review, close, context }: { order: Props["order"]; review: Review; context: ReviewContext; close: () => void }) {
   const scope = usePrivateScope();
   const client = useQueryClient();
-  useQuery<(ListOrdersDto | AdminOrderDto)[]>({
-    queryKey: context.role === "admin" ? adminOrderKeys.list(scope.id, context.filter) : scope.key(orderQueryKeys.sellerOrders()),
-    structuralSharing: shareOrderRows(client, scope),
-    queryFn: async ({ signal }) => {
+  const options = context.role === "admin" ? adminOrderPageOptions(client, scope, scope.id, context.filter, undefined, review.current) : {
+    queryKey: scope.key(orderQueryKeys.sellerOrders()),
+    structuralSharing: shareOrderRows(client, scope, "seller"),
+    queryFn: ({ signal }: { signal: AbortSignal }) => {
       if (!review.current()) throw new Error("Обновите данные заказа");
-      if (context.role === "seller") return readParticipantOrders(client, scope, "seller", signal);
-      const rows = await adminOrderApi.list(context.filter, signal);
-      if (!review.current()) throw new Error("Обновите данные заказа");
-      return validateOrderRead(client, scope, adminOrderKeys.list(scope.id, context.filter), rows);
+      return readParticipantOrders(client, scope, "seller", signal);
     },
-    staleTime: 0, refetchOnMount: "always", retry: false,
-  });
+  };
+  useQuery<AdminOrderPage | ListOrdersDto[]>({ ...options, staleTime: 0, refetchOnMount: "always", retry: false });
   const showOrder = context.role === "seller" || review.currentRow;
   const proofId = showOrder && (order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL" ||
     order.actualStatus === "AWAITING_PAYMENT_APPROVAL") ? order.paymentProofImageId : null;

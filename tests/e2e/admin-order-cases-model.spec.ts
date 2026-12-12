@@ -292,9 +292,9 @@ for (const author of [1, 9, null]) test(`F08-B resolve: потерянный POS
     for (const version of [4, 5, 6]) {
       ctx.state.detail = adminCaseFixture(301, "CANCELLATION_REQUEST", "AWAITING_PAYMENT");
       ctx.state.detail.orderCase!.version = version;
-      const observed = await readAdminCase(ctx.client, ctx.scope, 301, new AbortController().signal);
-      expect(observed).toEqual(terminal);
-      ctx.client.setQueryData(adminOrderCaseKeys.detail(1, 301), observed);
+      await expect(readAdminCase(ctx.client, ctx.scope, 301, new AbortController().signal)).rejects.toThrow("противоречат");
+      expect(ctx.client.getQueryData(ctx.scope.key(["adminCaseEvidence", 301]))).toEqual(terminal);
+      expect(ctx.client.getQueryData(adminOrderCaseKeys.detail(1, 301))).toBeUndefined();
       await ctx.capture().submit("resolve");
       await ctx.capture().submit("telegram");
     }
@@ -342,6 +342,30 @@ test("F08-B: после CANCELLED устаревшая история покуп
     histories = [{ status: "CANCELLED", changedAt: "02.12.2026 10:00:00" }];
     await ctx.capture().checkResult();
     expect(ctx.capture().state.attempt).toMatchObject({ checked: true, synced: true });
+    expect(ctx.state.posts).toBe(1);
+  } finally { ctx.restore(); }
+});
+
+test("F08-B follow-up: CANCELLED waits for the cancellation event in ADMIN page rows", async () => {
+  const ctx = setup();
+  const key = adminOrderKeys.list(1, { page: 0, agentId: 10 });
+  let histories: { status: OrderStatus; changedAt: string }[] = [];
+  try {
+    await ctx.client.fetchQuery({ queryKey: key,
+      queryFn: async () => ({ rows: [{ orderId: 201, actualStatus: "CANCELLED", histories }], serverCount: 1 }) });
+    const form = ctx.begin();
+    form.edit({ outcome: "CANCELLED" });
+    adminOrderCasesApi.resolve = async (_, request) => {
+      ctx.state.posts++;
+      ctx.state.detail = { ...ctx.state.detail, orderStatus: "CANCELLED", orderCase: { ...ctx.state.detail.orderCase,
+        state: "RESOLVED", outcome: request.outcome, resolutionComment: request.comment, resolvedBy: 1, version: 2 } };
+      return 301;
+    };
+    await form.submit("resolve");
+    expect(ctx.capture().state.attempt).toMatchObject({ status: "accepted", checked: true, synced: false });
+    histories = [{ status: "CANCELLED", changedAt: "02.12.2026 10:00:00" }];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state.attempt).toMatchObject({ status: "accepted", checked: true, synced: true });
     expect(ctx.state.posts).toBe(1);
   } finally { ctx.restore(); }
 });

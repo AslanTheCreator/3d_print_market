@@ -22,7 +22,8 @@ test("F06: каждый OPEN переживает GC и задержанный G
   const casesKey = scope.key(orderQueryKeys.cases(42));
   const raw = orderCasesApi.list;
   const item = (id: number, kind: OrderCaseKind, state: "OPEN" | "RESOLVED"): OrderCaseDetail => ({
-    orderCase: { id, orderId: 42, kind, state, outcome: state === "RESOLVED" ? "REJECTED" : null, version: state === "OPEN" ? 0 : 1 },
+    orderCase: { id, orderId: 42, kind, state, outcome: state === "RESOLVED" ? (kind === "CANCELLATION_REQUEST" ? "REJECTED" : "BUYER") : null,
+      version: state === "OPEN" ? 0 : 1 },
   });
   async function collect() {
     const observer = new QueryObserver(client, { queryKey: casesKey, enabled: false, gcTime: 5 });

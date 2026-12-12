@@ -6,8 +6,16 @@ import { orderQueryKeys } from "./queryKeys";
 import { hasTermsVersion } from "./orderTerms";
 import type { ListOrdersDto } from "./types";
 
-export type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation"> & { sellerId?: number; product: { sellerId: number } };
-type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId"> & { version: number; calculation: string; disputeCaseId?: number; disputeImage?: number; buyerSnapshot?: ReviewedOrder };
+export type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation" | "deliveryCarrier" | "deliveryAddress"> & { sellerId?: number; product: { sellerId: number } };
+type ParticipantRole = "customer" | "seller";
+type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId" | "deliveryCarrier" | "deliveryAddress"> & {
+  version: number;
+  calculation?: string;
+  disputeCaseId?: number;
+  disputeImage?: number;
+  buyerSnapshot?: ReviewedOrder;
+  sellerSnapshot?: ReviewedOrder;
+};
 
 // Запоминаем только версии, устаревание которых уже подтвердил сервер в этой сессии.
 export function changedVersionKey(scope: PrivateScope, orderId: number, agentId?: number) {
@@ -32,27 +40,37 @@ export function reviewedCalculation(client: QueryClient, scope: PrivateScope, ro
 export function agreesWithReviewedOrder(row: ReviewedOrder, known: ReviewedCalculation) {
   if (!hasTermsVersion(row.termsVersion) || row.termsVersion < known.version) return false;
   if (row.termsVersion > known.version) return true;
-  if (getOrderPaymentBreakdown(row).fingerprint !== known.calculation) return false;
+  if ((row.deliveryCarrier ?? null) !== (known.deliveryCarrier ?? null) ||
+      (row.deliveryAddress ?? null) !== (known.deliveryAddress ?? null) ||
+      (known.calculation !== undefined && getOrderPaymentBreakdown(row).fingerprint !== known.calculation)) return false;
   if (!known.disputeCaseId) return !row.actualStatus.startsWith("AWAITING_") ||
     (row.actualStatus === known.actualStatus && row.paymentProofImageId === known.paymentProofImageId);
   const terminal = known.actualStatus === "DISPUTED" && (row.actualStatus === "FAILED" || row.actualStatus === "COMPLETED");
   return row.paymentProofImageId === known.paymentProofImageId && (row.actualStatus === known.actualStatus || terminal);
 }
 
-export function rememberReviewedCalculation(client: QueryClient, scope: PrivateScope, order: ReviewedOrder, dispute?: { caseId: number; imageId?: number }, buyerList = false) {
+export function rememberReviewedCalculation(client: QueryClient, scope: PrivateScope, order: ReviewedOrder, dispute?: { caseId: number; imageId?: number }, role?: ParticipantRole) {
   if (!scope.isCurrent() || !hasTermsVersion(order.termsVersion)) return;
   const previous = reviewedCalculation(client, scope, order);
   if (previous && !agreesWithReviewedOrder(order, previous)) return;
+  const breakdown = getOrderPaymentBreakdown(order);
+  // Версия без пригодного расчёта задаёт нижнюю границу, сохраняя возможность уточнить её.
+  const calculation = breakdown.message === null && breakdown.amounts.goodsAmount !== null &&
+    breakdown.amounts.confirmedPaidAmount !== null ? breakdown.fingerprint : undefined;
+  const protectedDispute = dispute || previous?.disputeCaseId;
   const key = reviewedKey(scope, order);
-  client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
-  client.setQueryData<ReviewedCalculation>(key, {
+  const next: ReviewedCalculation = {
     ...previous, ...(dispute && { disputeCaseId: dispute.caseId,
-      disputeImage: dispute.imageId ?? (dispute.caseId === previous?.disputeCaseId ? previous.disputeImage : undefined),
-      buyerSnapshot: order }),
-    ...(buyerList && previous?.disputeCaseId && { buyerSnapshot: order }),
-    version: order.termsVersion, calculation: getOrderPaymentBreakdown(order).fingerprint,
+      disputeImage: dispute.imageId ?? (dispute.caseId === previous?.disputeCaseId ? previous.disputeImage : undefined) }),
+    ...((dispute || calculation && protectedDispute && role === "customer") && { buyerSnapshot: order }),
+    ...(calculation && protectedDispute && role === "seller" && { sellerSnapshot: order }),
+    version: order.termsVersion, calculation, deliveryCarrier: order.deliveryCarrier, deliveryAddress: order.deliveryAddress,
     actualStatus: order.actualStatus, paymentProofImageId: order.paymentProofImageId,
-  });
+  };
+  if (replaceEqualDeep(previous, next) !== previous) {
+    client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
+    client.setQueryData(key, next);
+  }
 }
 
 function currentRow(client: QueryClient, scope: PrivateScope, row: ReviewedOrder) {
@@ -72,7 +90,7 @@ function olderThan(row: ReviewedOrder, previous?: ReviewedOrder) {
 }
 
 // Согласование выполняется в момент записи TanStack Query. Возвращаем целую строку той же роли.
-export function shareOrderRows(client: QueryClient, scope: PrivateScope, buyerList = false) {
+export function shareOrderRows(client: QueryClient, scope: PrivateScope, role?: ParticipantRole | boolean) {
   return (previous: unknown, incoming: unknown) => {
     if (!Array.isArray(incoming)) return replaceEqualDeep(previous, incoming);
     const before = new Map<number, ReviewedOrder>((previous as ReviewedOrder[] | undefined)?.map(row => [row.orderId, row]));
@@ -83,7 +101,8 @@ export function shareOrderRows(client: QueryClient, scope: PrivateScope, buyerLi
       if (!known?.disputeCaseId && known?.actualStatus !== "DISPUTED") return [row];
       let display = row;
       if (!currentRow(client, scope, row) || olderThan(row, old)) {
-        const saved = old && currentRow(client, scope, old) ? old : buyerList && known.buyerSnapshot;
+        const backup = role === "seller" || role === false ? known.sellerSnapshot : role ? known.buyerSnapshot : undefined;
+        const saved = old && currentRow(client, scope, old) ? old : backup;
         if (!saved || saved.product.sellerId !== row.product.sellerId || !currentRow(client, scope, saved)) return [];
         display = saved;
       }
@@ -93,12 +112,23 @@ export function shareOrderRows(client: QueryClient, scope: PrivateScope, buyerLi
   };
 }
 
+export function shareLocatedOrder(client: QueryClient, scope: PrivateScope) {
+  return (previous: unknown, incoming: unknown) => {
+    if (!scope.isCurrent()) throw new Error("Сессия изменилась");
+    const row = incoming as ReviewedOrder | null;
+    if (row && (!currentRow(client, scope, row) || olderThan(row, previous as ReviewedOrder | undefined))) {
+      throw new Error("Получена устаревшая версия заказа. Обновите данные.");
+    }
+    return replaceEqualDeep(previous, incoming);
+  };
+}
+
 // queryFn возвращает исходные строки. Для контрольного GET проверяем цель до записи в кэш.
 export function validateOrderRead<T extends ReviewedOrder>(client: QueryClient, scope: PrivateScope, key: QueryKey,
-  rows: T[], target?: number): T[] {
+  rows: T[], target?: number, cached?: readonly T[]): T[] {
   if (!scope.isCurrent()) throw new Error("Сессия изменилась");
   const previous = client.getQueryData<T[] | T | null>(key);
-  const cachedRows = Array.isArray(previous) ? previous : previous ? [previous] : [];
+  const cachedRows = cached ?? (Array.isArray(previous) ? previous : previous && "orderId" in previous ? [previous] : []);
   const before = new Map(cachedRows.map(row => [row.orderId, row]));
   const seen = new Set<number>();
   for (const row of rows) {
@@ -113,8 +143,10 @@ export function validateOrderRead<T extends ReviewedOrder>(client: QueryClient, 
   }
   for (const row of rows) {
     const known = reviewedCalculation(client, scope, row);
-    if (known && (known.version !== row.termsVersion || known.actualStatus !== row.actualStatus)) {
-      rememberReviewedCalculation(client, scope, row, undefined, key[0] === "private" && key.at(-1) === "customer");
+    if (known && currentRow(client, scope, row)) {
+      const last = key.at(-1);
+      const role = key[0] === "private" && (last === "customer" || last === "seller") ? last : undefined;
+      rememberReviewedCalculation(client, scope, row, undefined, role);
     }
   }
   return rows;

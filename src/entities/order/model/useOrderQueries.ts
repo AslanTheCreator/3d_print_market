@@ -53,7 +53,7 @@ export const useSellerOrders = ({ enabled = true }: OrderQueryOptions = {}) => {
   const client = useQueryClient();
   return useQuery({
     queryKey: scope.key(orderQueryKeys.sellerOrders()),
-    structuralSharing: shareOrderRows(client, scope),
+    structuralSharing: shareOrderRows(client, scope, "seller"),
     queryFn: ({ signal }) => readParticipantOrders(client, scope, "seller", signal),
     select: useCurrentOrderCalculations(),
     staleTime: 2 * 60 * 1000,

@@ -1,17 +1,20 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { PrivateScope } from "@/shared/lib/query";
-import { aboveChangedDeliveryVersion, changedVersionKey, agreesWithReviewedOrder, readParticipantOrders, validateOrderRead, reviewedCalculation, shareOrderRows, type ReviewedOrder } from "./orderSnapshots";
+import { aboveChangedDeliveryVersion, changedVersionKey, agreesWithReviewedOrder, checkDisputeOrderRows, readParticipantOrders, validateOrderRead, reviewedCalculation, shareLocatedOrder, shareOrderRows, type ReviewedOrder } from "./orderSnapshots";
 import { adminOrderApi } from "../api/adminOrderApi";
-import { readParticipantCases, shareParticipantCases } from "./orderCaseEvidence";
+import { adminOpenConflictKey, readParticipantCases, shareParticipantCases } from "./orderCaseEvidence";
 import { hasAdminOrderCaseAccess } from "./adminOrderCaseQueries";
 import { orderQueryKeys } from "./queryKeys";
-import { adminOrderKeys } from "./adminQueries";
+import { adminOrderKeys, adminOrderPageOptions } from "./adminQueries";
 import type { AdminOrderDto, AdminOrderFilter } from "./admin";
 import type { ListOrdersDto } from "./types";
 import { hasAgentId, hasTermsVersion, type DeliveryTermsContext, type TermsOrder } from "./orderTerms";
 import type { OrderCaseDetail, OrderCaseSummary } from "./orderCase";
 
 export function knownOpenAdminCase(client: QueryClient, session: number | null, agentId: number, orderId: number) {
+  const conflict = client.getQueriesData<number | null>({ queryKey: adminOpenConflictKey(session, orderId) })
+    .find(([, seller]) => seller === null || seller === agentId);
+  if (conflict) return conflict[0][4] as number;
   const states = new Map<number, { time: number; open: boolean }>();
   function observe(id: number | null | undefined, state: unknown, time: number) {
     if (!id || (state !== "OPEN" && state !== "RESOLVED")) return;
@@ -41,18 +44,14 @@ export function casesAllowDelivery(cases: OrderCaseDetail[] | undefined, orderId
 // GET одного заказа в административном API v1.39 отсутствует.
 export async function readAdminOrderPage(client: QueryClient, scope: PrivateScope, agentId: number, orderId: number,
   filter: AdminOrderFilter, current: () => boolean) {
-  const queryKey = adminOrderKeys.list(scope.id, filter);
-  await client.cancelQueries({ queryKey, exact: true });
+  const options = adminOrderPageOptions(client, scope, scope.id, filter, orderId, current);
+  await client.cancelQueries({ queryKey: options.queryKey, exact: true });
   if (!current()) throw new Error("Доступ к заказу изменился");
-  const rows = await client.fetchQuery({ queryKey, staleTime: 0, retry: false, networkMode: "always",
-    structuralSharing: shareOrderRows(client, scope), queryFn: async ({ signal }) => {
-      const result = await adminOrderApi.list(filter, signal);
-      signal.throwIfAborted();
-      if (!current()) throw new Error("Доступ к заказу изменился");
-      return validateOrderRead(client, scope, queryKey, result, orderId);
-    } });
+  const page = await client.fetchQuery({ ...options, staleTime: 0, networkMode: "always" });
   if (!current()) throw new Error("Доступ к заказу изменился");
-  return rows.find(row => row.orderId === orderId && row.sellerId === agentId);
+  const row = page.rows.find(row => row.orderId === orderId && row.sellerId === agentId);
+  if (row) checkDisputeOrderRows(client, scope, [row]);
+  return row;
 }
 
 export async function readLocatedOrder(client: QueryClient, scope: PrivateScope, agentId: number, orderId: number, signal: AbortSignal) {
@@ -76,15 +75,17 @@ export async function readDeliveryOrder(client: QueryClient, scope: PrivateScope
     const row = await readAdminOrderPage(client, scope, admin.agentId, orderId, admin.filter,
       () => scope.isCurrent() && hasAdminOrderCaseAccess(client, scope.id))
       ?? await client.fetchQuery({ queryKey: adminOrderKeys.located(scope.id, admin.agentId, orderId), staleTime: 0,
-        retry: false, networkMode: "always", queryFn: ({ signal }) => readLocatedOrder(client, scope, admin.agentId, orderId, signal) });
+        retry: false, networkMode: "always", structuralSharing: shareLocatedOrder(client, scope),
+        queryFn: ({ signal }) => readLocatedOrder(client, scope, admin.agentId, orderId, signal) });
     requireScope();
+    if (row) checkDisputeOrderRows(client, scope, [row]);
     return row?.sellerId === admin.agentId ? row : null;
   }
   const key = scope.key(orderQueryKeys.sellerOrders());
   await client.cancelQueries({ queryKey: key, exact: true });
   requireScope();
   const rows = await client.fetchQuery({ queryKey: key, staleTime: 0, retry: false, networkMode: "always",
-    structuralSharing: shareOrderRows(client, scope), queryFn: ({ signal }) => readParticipantOrders(client, scope, "seller", signal, orderId) });
+    structuralSharing: shareOrderRows(client, scope, "seller"), queryFn: ({ signal }) => readParticipantOrders(client, scope, "seller", signal, orderId) });
   requireScope();
   return rows.find(item => item.orderId === orderId) ?? null;
 }
@@ -93,8 +94,10 @@ export async function readDeliveryCases(client: QueryClient, scope: PrivateScope
   const queryKey = scope.key(orderQueryKeys.cases(orderId));
   await client.cancelQueries({ queryKey, exact: true });
   if (!scope.isCurrent()) throw new Error("Сессия изменилась");
-  return client.fetchQuery({ queryKey, staleTime: 0, retry: false, networkMode: "always",
-    structuralSharing: shareParticipantCases(client, scope, orderId), queryFn: ({ signal }) => readParticipantCases(client, scope, orderId, signal) });
+  const rows = await readParticipantCases(client, scope, orderId, scope.signal);
+  if (!scope.isCurrent()) throw new Error("Сессия изменилась");
+  client.setQueryData(queryKey, previous => shareParticipantCases(client, scope, orderId)(previous, rows));
+  return rows;
 }
 
 export function hasCurrentDeliveryVersion(client: QueryClient, scope: PrivateScope, order: ReviewedOrder) {

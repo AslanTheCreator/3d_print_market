@@ -1,4 +1,4 @@
-import { consistentDisputeCases, hasDisputePaymentProof, hasTermsVersion, type ListOrdersDto, type OrderCaseDetail, type orderTermsApi } from "@/entities/order";
+import { consistentDisputeCases, hasDisputePaymentProof, hasTermsVersion, type ListOrdersDto, type OrderCaseDetail, type orderCaseEvidence, type orderTermsApi } from "@/entities/order";
 
 type History = Awaited<ReturnType<typeof orderTermsApi.disputeHistory>>;
 export interface EvidenceIntent {
@@ -19,7 +19,8 @@ export function evidenceCandidates(events: History, intent: EvidenceIntent) {
     (e.reason ?? undefined) === intent.reason);
 }
 
-export function confirmedDisputeEvidence(order: ListOrdersDto, cases: OrderCaseDetail[], events: History, intent: EvidenceIntent) {
+export function confirmedDisputeEvidence(order: ListOrdersDto, cases: OrderCaseDetail[], events: History, intent: EvidenceIntent,
+  imageOwners: NonNullable<ReturnType<typeof orderCaseEvidence>>["imageOwners"] = []) {
   const matches = evidenceCandidates(events, intent);
   const detail = cases.find(row => row.orderCase?.id === intent.caseId);
   const c = detail?.orderCase;
@@ -42,7 +43,8 @@ export function confirmedDisputeEvidence(order: ListOrdersDto, cases: OrderCaseD
     const imageId = event.imageId;
     if (event.kind !== "DISPUTE_PAYMENT_EVIDENCE" || event.actor !== intent.buyer || event.expectedVersion !== version || typeof imageId !== "number" || !Number.isSafeInteger(imageId) || imageId < 1 ||
         images.has(imageId) || !detail.caseImages?.includes(imageId) ||
-        cases.some(row => row !== detail && row.caseImages?.includes(imageId))) return false;
+        cases.some(row => row !== detail && row.caseImages?.includes(imageId)) ||
+        imageOwners.some(owner => owner.caseId !== intent.caseId && owner.imageIds.includes(imageId))) return false;
     images.add(imageId);
     proof = imageId;
     version++;

@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import {
-  getDisputePaymentCase, hasDisputePaymentProof, checkDisputeOrderRows, cancellationReserved, competingOrderWrite, caseRejectionCode, orderApi, orderPaymentApi, orderTermsApi, orderCasesApi, orderQueryKeys, readParticipantCases,
+  getDisputePaymentCase, hasDisputePaymentProof, checkDisputeOrderRows, cancellationReserved, competingOrderWrite, caseRejectionCode, orderApi, orderPaymentApi, orderTermsApi, orderCasesApi, orderQueryKeys, orderCaseEvidence, readParticipantCases,
+  adminCaseDetailOptions, adminOrderCasesApi, useOrderCasesQuery,
   type ListOrdersDto, type OrderCaseDetail, type OrderStatus,
 } from "@/entities/order";
 import { caseHttpError } from "./helpers/caseError";
@@ -170,11 +171,11 @@ test("fresh preflight rejects stale cache, foreign buyer and replaced dispute; r
     ctx.state.orders = [order("FAILED")]; await hook.submit(); expect(ctx.state.posts).toBe(0); expect(ctx.state.uploads).toBe(0);
     ctx.state.orders = [order()]; ctx.state.cases = [{ ...detail(), buyerId: 999 }]; await hook.submit(); expect(ctx.state.posts).toBe(0);
     ctx.state.cases = [{ ...detail(), orderCase: { ...detail().orderCase, id: 9 } }]; await hook.submit(); expect(ctx.state.uploads).toBe(0);
-    ctx.state.cases = [detail()];
+    ctx.state.cases = [{ ...detail(), orderCase: { ...detail().orderCase, createdAt: "2026-12-10T12:15:00Z" } }];
     await hook.submit();
     expect(ctx.state.uploads).toBe(0);
     expect(ctx.state.posts).toBe(0);
-    ctx.state.cases.push({ ...detail(), orderCase: { ...detail().orderCase, id: 9, state: "RESOLVED" } });
+    ctx.state.cases.push({ ...detail(), orderCase: { ...detail().orderCase, id: 9, state: "RESOLVED", resolvedAt: "2026-12-10T12:00:00Z" } });
     // Пользователь обновил историю после снятия противоречия. Резерв сам не запускает запись.
     await readParticipantCases(ctx.client, ctx.scope, 42, ctx.scope.signal);
     imageApi.saveOrderImage = async () => { ctx.state.uploads++; ctx.state.orders = [order("FAILED")]; ctx.state.cases = [{ ...detail(), orderStatus: "FAILED", orderCase: { ...detail().orderCase, state: "RESOLVED" } }]; return [101]; };
@@ -408,6 +409,186 @@ test("review: late OPEN after a cached RESOLVED cannot authorize upload or POST"
     expect(ctx.client.getQueryData(key)).toEqual([terminal]);
   } finally { late.resolve([]); ctx.restore(); }
 });
+
+for (const reverse of [false, true]) {
+  test(`F08-C #3: unverified mixed history blocks upload and POST in row order ${reverse ? 2 : 1}`, async () => {
+    const ctx = setup();
+    const other: OrderCaseDetail = { ...detail(), orderCase: { ...detail().orderCase, id: 9,
+      kind: "CANCELLATION_REQUEST", state: "RESOLVED", outcome: "REJECTED" } };
+    try {
+      ctx.state.cases = reverse ? [other, detail()] : [detail(), other];
+      await ctx.begin().submit();
+      expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 0, posts: 0 });
+      expect(orderCaseEvidence(ctx.client, ctx.scope, 42)).toMatchObject({ incomplete: true, resolved: [] });
+    } finally { ctx.restore(); }
+  });
+}
+
+test("F08-C #3: case timestamps permit a new dispute with a lower ID", async () => {
+  const ctx = setup();
+  const active: OrderCaseDetail = { ...detail(), orderCase: { ...detail().orderCase, createdAt: "2026-12-10T12:15:00Z" } };
+  const older: OrderCaseDetail = { ...detail(), orderCase: { ...detail().orderCase, id: 99,
+    kind: "CANCELLATION_REQUEST", state: "RESOLVED", outcome: "REJECTED", resolvedAt: "2026-12-10T12:00:00Z" } };
+  try {
+    ctx.state.cases = [active, older];
+    orderPaymentApi.disputeEvidence = async () => { ctx.state.posts++; ctx.record(); older.paymentProofImageId = 101; return 42; };
+    const form = ctx.capture(42, true, order(), ctx.state.cases);
+    form.start();
+    form.setComment("Чек & ? = +");
+    form.setFile(new File(["receipt"], "receipt.png"));
+    await form.submit();
+    expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 1, posts: 1 });
+    expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+  } finally { ctx.restore(); }
+});
+
+test("F08-C #3: invalid terminal SELLER never prevents recovery after a valid BUYER resolution", async () => {
+  const ctx = setup();
+  orderPaymentApi.disputeEvidence = async () => { ctx.state.posts++; throw new Error("Lost response"); };
+  try {
+    await ctx.begin().submit();
+    ctx.record();
+    ctx.state.orders[0].actualStatus = "FAILED";
+    const invalid: OrderCaseDetail = { ...ctx.state.cases[0], orderStatus: "FAILED",
+      orderCase: { ...detail().orderCase, state: "RESOLVED", outcome: "SELLER" } };
+    ctx.state.cases = [invalid];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "unknown", checked: false });
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved).toEqual([]);
+    ctx.state.cases = [{ ...invalid, orderCase: { ...invalid.orderCase, outcome: "BUYER" } }];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved[0].orderCase?.outcome).toBe("BUYER");
+    expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 1, posts: 1 });
+  } finally { ctx.restore(); }
+});
+
+test("F08-C follow-up: contradictory SELLER for a shipped dispute cannot poison BUYER recovery", async () => {
+  const ctx = setup();
+  const shipped: OrderCaseDetail = { ...detail(), orderCase: { ...detail().orderCase, previousOrderStatus: "ON_THE_WAY", version: 0 } };
+  ctx.state.cases = [shipped];
+  orderPaymentApi.disputeEvidence = async () => { ctx.state.posts++; throw new Error("Lost response"); };
+  try {
+    const form = ctx.capture(42, true, order(), [shipped]);
+    form.start();
+    form.setComment("Чек & ? = +");
+    form.setFile(new File(["receipt"], "receipt.png"));
+    await form.submit();
+    ctx.record();
+    ctx.state.orders[0].actualStatus = "FAILED";
+    const seller: OrderCaseDetail = { ...shipped, orderStatus: "COMPLETED",
+      orderCase: { ...shipped.orderCase, version: 1, state: "RESOLVED", outcome: "SELLER" } };
+    for (const orderStatus of ["COMPLETED", "FAILED"] as const) {
+      ctx.state.cases = [{ ...seller, orderStatus }];
+      if (orderStatus === "FAILED") await readParticipantCases(ctx.client, ctx.scope, 42, ctx.scope.signal, true);
+      await ctx.capture().checkResult();
+      expect(ctx.capture().state).toMatchObject({ outcome: "unknown", checked: false });
+      expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved).toEqual([]);
+      expect(cancellationReserved(ctx.client, ctx.scope, 42, { evidenceOwner: { caseId: 8 } })).toBe(true);
+    }
+    ctx.state.cases = [{ ...seller, orderStatus: "FAILED", orderCase: { ...seller.orderCase, outcome: "BUYER" } }];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved[0].orderCase?.outcome).toBe("BUYER");
+    expect([ctx.state.uploads, ctx.state.posts]).toEqual([1, 1]);
+  } finally { ctx.restore(); }
+});
+
+test("F08-C final: only a fresh order read can confirm the pending dispute across case readers", async () => {
+  const ctx = setup();
+  const shipped: OrderCaseDetail = { ...detail(), orderCase: { ...detail().orderCase, previousOrderStatus: "ON_THE_WAY", version: 0 } };
+  ctx.state.cases = [shipped];
+  ctx.client.setQueryData(["admin", 1, "access"], { role: "ADMIN" });
+  let background!: ReturnType<typeof useOrderCasesQuery>;
+  function Probe() { background = useOrderCasesQuery(42); return null; }
+  const originalDetail = adminOrderCasesApi.detail;
+  const admin = adminCaseDetailOptions(ctx.client, ctx.scope, 1, 8);
+  const factsKey = ctx.scope.key(["adminCaseEvidence", 8]);
+  const displayKey = ctx.scope.key(orderQueryKeys.cases(42));
+  orderPaymentApi.disputeEvidence = async () => { ctx.state.posts++; throw new Error("Lost response"); };
+  try {
+    const form = ctx.capture(42, true, order(), [shipped]);
+    form.start();
+    form.setComment("Чек & ? = +");
+    form.setFile(new File(["receipt"], "receipt.png"));
+    await form.submit();
+    ctx.record();
+    ctx.state.orders[0].actualStatus = "FAILED";
+    const seller: OrderCaseDetail = { ...ctx.state.cases[0], orderStatus: "COMPLETED",
+      orderCase: { ...shipped.orderCase, version: 1, state: "RESOLVED", outcome: "SELLER" } };
+    ctx.state.cases = [seller];
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "unknown", checked: false });
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved).toEqual([]);
+
+    let orderReads = 0;
+    orderApi.getCustomerOrders = async () => { orderReads++; return ctx.state.orders; };
+    renderToString(createElement(QueryClientProvider, { client: ctx.client },
+      createElement(PrivateScopeContext.Provider, { value: ctx.scope }, createElement(Probe))));
+    expect((await background.refetch({ throwOnError: true })).data?.[0].orderCase?.state).toBe("OPEN");
+    await expect(readParticipantCases(ctx.client, ctx.scope, 42, ctx.scope.signal)).rejects.toThrow();
+    for (const candidate of [seller, { ...seller, buyerId: null }]) {
+      adminOrderCasesApi.detail = async () => candidate;
+      await expect(ctx.client.fetchQuery(admin)).rejects.toThrow("сверки");
+      expect(ctx.client.getQueryData(factsKey)).toBeUndefined();
+    }
+
+    // Даже при позднем OPEN показанный ранее терминальный DTO не становится доказательством.
+    ctx.client.setQueryData(displayKey, [seller]);
+    ctx.state.cases = [shipped];
+    expect((await background.refetch({ throwOnError: true })).data?.[0].orderCase?.state).toBe("OPEN");
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)).toMatchObject({ resolved: [], incomplete: false });
+    expect(cancellationReserved(ctx.client, ctx.scope, 42, { evidenceOwner: { caseId: 8 } })).toBe(true);
+
+    const buyer: OrderCaseDetail = { ...seller, orderStatus: "FAILED", orderCase: { ...seller.orderCase, outcome: "BUYER" } };
+    ctx.state.cases = [buyer];
+    await background.refetch({ throwOnError: true });
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved).toEqual([]);
+    expect(orderReads).toBe(0);
+    await ctx.capture().checkResult();
+    expect(ctx.capture().state).toMatchObject({ outcome: "accepted", checked: true });
+    expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.resolved[0].orderCase?.outcome).toBe("BUYER");
+    expect([ctx.state.uploads, ctx.state.posts]).toEqual([1, 1]);
+
+    const historical: OrderCaseDetail = { ...buyer, orderStatus: "DISPUTED" };
+    ctx.state.cases = [historical];
+    adminOrderCasesApi.detail = async () => historical;
+    expect(await ctx.client.fetchQuery(admin)).toEqual(historical);
+    expect((await background.refetch({ throwOnError: true })).data?.[0].orderCase?.outcome).toBe("BUYER");
+  } finally { adminOrderCasesApi.detail = originalDetail; ctx.restore(); }
+});
+
+for (const acceptedByHttp of [false, true]) {
+  test(`F08-C #4: omitted joint image owner cannot confirm ${acceptedByHttp ? "HTTP-accepted" : "unknown"} evidence`, async () => {
+    const ctx = setup();
+    orderPaymentApi.disputeEvidence = async () => {
+      ctx.state.posts++;
+      if (!acceptedByHttp) throw new Error("Lost response");
+      return 42;
+    };
+    const expected = acceptedByHttp ? "accepted" : "unknown";
+    try {
+      await ctx.begin().submit();
+      ctx.record();
+      ctx.state.events.push({ ...ctx.state.events[0], id: 8, expectedVersion: 1, imageId: 102 });
+      Object.assign(ctx.state.orders[0], { termsVersion: 2, paymentProofImageId: 102 });
+      Object.assign(ctx.state.cases[0], { caseImages: [101, 102], paymentProofImageId: 102 });
+      const sibling: OrderCaseDetail = { ...detail(), paymentProofImageId: 102, caseImages: [102],
+        orderCase: { ...detail().orderCase, id: 5, previousOrderStatus: "ON_THE_WAY", state: "RESOLVED", outcome: "BUYER",
+          resolvedAt: "2026-12-10T12:00:00Z" } };
+      ctx.state.cases[0].orderCase!.createdAt = "2026-12-10T12:15:00Z";
+      ctx.state.cases.push(sibling);
+      await ctx.capture().checkResult();
+      expect(ctx.capture().state).toMatchObject({ outcome: expected, checked: false });
+      ctx.state.cases = [ctx.state.cases[0]];
+      await ctx.capture().checkResult();
+      expect(ctx.capture().state).toMatchObject({ outcome: expected, checked: false });
+      expect(orderCaseEvidence(ctx.client, ctx.scope, 42)?.imageOwners).toContainEqual({ caseId: 5, imageIds: [102] });
+      expect(cancellationReserved(ctx.client, ctx.scope, 42, { evidenceOwner: { caseId: 8 }, sellerId: 10, buyerId: 1 })).toBe(true);
+      expect({ uploads: ctx.state.uploads, posts: ctx.state.posts }).toEqual({ uploads: 1, posts: 1 });
+    } finally { ctx.restore(); }
+  });
+}
 
 for (const mode of ["OPEN outcome", "resolution comment", "repeat image", "shared original", "shared replacement", "version gap", "intervening write", "valid replacement"] as const) {
   test(`review: recovery after lost POST, ${mode}`, async () => {

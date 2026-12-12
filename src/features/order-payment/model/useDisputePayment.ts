@@ -78,6 +78,7 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
     const cached = client.getQueryData<ListOrdersDto[]>(listKey)?.filter(item => item.orderId === orderId);
     return cached?.length === 1 && cached[0].product.sellerId === seller && cached[0].termsVersion === row.termsVersion &&
       cached[0].actualStatus === row.actualStatus && cached[0].paymentProofImageId === row.paymentProofImageId &&
+      cached[0].deliveryCarrier === row.deliveryCarrier && cached[0].deliveryAddress === row.deliveryAddress &&
       getOrderPaymentBreakdown(cached[0]).fingerprint === getOrderPaymentBreakdown(row).fingerprint;
   }
   const casesKey = scope.key(orderQueryKeys.cases(orderId));
@@ -85,14 +86,22 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
     attempt.throwIfAborted();
     if (!current()) throw new Error("Сессия завершена");
     // Собственный GET каждой попытки: общий refetch/отмена соседнего заказа не определяет сырой результат.
+    const ordersRead = readParticipantOrders(client, scope, "customer", attempt, orderId).then(rows => {
+      attempt.throwIfAborted();
+      if (!current()) throw new Error("Сессия завершена");
+      client.setQueryData(listKey, previous => shareOrderRows(client, scope, true)(previous, rows));
+      return rows;
+    });
     const [orders, history, terms] = await Promise.allSettled([
-      readParticipantOrders(client, scope, "customer", attempt, orderId).then(rows => {
-        attempt.throwIfAborted();
-        if (!current()) throw new Error("Сессия завершена");
-        client.setQueryData(listKey, previous => shareOrderRows(client, scope, true)(previous, rows));
-        return rows;
-      }),
-      readParticipantCases(client, scope, orderId, attempt, "evidence").then(rows => {
+      ordersRead,
+      readParticipantCases(client, scope, orderId, attempt, "evidence", rows => {
+        if (rows.some(row => row.orderCase?.orderId !== orderId || row.buyerId !== userId || row.sellerId !== seller)) {
+          throw new Error("Участники заказа и обращений расходятся");
+        }
+      }, async () => {
+        const row = (await ordersRead).find(row => row.orderId === orderId && row.product.sellerId === seller);
+        if (row && listStillAgrees(row) && currentVersion(row)) return row;
+      }).then(rows => {
         attempt.throwIfAborted();
         if (!current()) throw new Error("Сессия завершена");
         client.setQueryData(casesKey, previous => shareParticipantCases(client, scope, orderId)(previous, rows));
@@ -113,13 +122,15 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
     if (orders.status === "rejected") throw orders.reason;
     if (history.status === "rejected") throw history.reason;
     const rows = orders.value.filter(row => row.orderId === orderId && row.product.sellerId === seller);
-    const resolved = orderCaseEvidence(client, scope, orderId)?.resolvedDisputes;
+    const evidence = orderCaseEvidence(client, scope, orderId);
+    const resolved = evidence?.resolved;
     if (rows.length !== 1 || !listStillAgrees(rows[0]) || !currentVersion(rows[0]) || history.value.some(detail =>
       (detail.orderCase?.state === "OPEN" && resolved?.some(row => row.orderCase?.id === detail.orderCase?.id)) ||
       detail.orderCase?.orderId !== orderId || detail.buyerId !== userId || detail.sellerId !== seller ||
       detail.orderStatus !== rows[0].actualStatus)) throw new Error("Данные заказа и обращений расходятся");
     store.confirmVersion(rows[0].termsVersion!);
-    return { order: rows[0], cases: history.value, history: terms.value };
+    if (evidence?.incomplete || evidence?.participantIncomplete) throw new Error("История обращений требует сверки");
+    return { order: rows[0], cases: history.value, history: terms.value, imageOwners: evidence?.imageOwners };
   };
   const check = async () => {
     try {
@@ -137,7 +148,7 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
               "Состояние спора изменилось. Проверьте обновлённые условия перед новой отправкой." });
         }
       } else if (!draft.ambiguous && draft.intent?.buyer === userId && draft.intent &&
-          confirmedDisputeEvidence(snapshot.order, snapshot.cases, snapshot.history, draft.intent)) {
+          confirmedDisputeEvidence(snapshot.order, snapshot.cases, snapshot.history, draft.intent, snapshot.imageOwners)) {
         rememberReviewedCalculation(client, scope, snapshot.order, { caseId: draft.intent.caseId, imageId: draft.intent.imageId });
         patch({ outcome: "accepted", checked: true, message: "Доказательство оплаты добавлено к спору." });
       } else patch({ message: draft.outcome === "accepted" ? "Подтверждение принято сервером. Ожидается сверка с историей." :
