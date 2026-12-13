@@ -10,12 +10,14 @@ interface MainImageProps {
   alt: string;
   priority?: boolean;
   sizes?: string;
+  unoptimized?: boolean;
 }
 
 export function MainImage({
   src,
   alt,
   priority = false,
+  unoptimized,
   sizes = "(max-width: 600px) 100vw, (max-width: 900px) 50vw, 33vw",
 }: MainImageProps) {
   const [hasImageError, setHasImageError] = useState(false);
@@ -42,7 +44,9 @@ export function MainImage({
           src={imageSrc}
           alt={alt}
           fill
-          priority={priority}
+          priority={priority && !unoptimized}
+          loading={priority && unoptimized ? "eager" : undefined}
+          unoptimized={unoptimized}
           sizes={sizes}
           style={{
             objectFit: "contain",

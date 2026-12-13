@@ -88,6 +88,15 @@ const images = [
     height: 900,
     contentType: "image/svg+xml",
   },
+  {
+    id: 94021,
+    originalUrl: "/__playwright-image-sizing.png",
+    mediumUrl: "/__playwright-image-sizing.png",
+    thumbnailUrl: "/__playwright-image-sizing.png",
+    width: 1200,
+    height: 1200,
+    contentType: "image/png",
+  },
 ];
 
 const sendJson = (response, status, body) => {
@@ -100,6 +109,7 @@ const sendJson = (response, status, body) => {
 };
 
 const requestCounts = {};
+let productWasReclassified = false;
 let recoveryStatus = 503;
 let recoveryDelay = 0;
 let recoveryHeld = false;
@@ -122,6 +132,24 @@ const server = createServer((request, response) => {
   }
 
   const url = new URL(request.url, `http://127.0.0.1:${port}`);
+
+  if (request.method === "POST" && url.pathname === "/__test/product-age") {
+    productWasReclassified = url.searchParams.get("restricted") === "true";
+    sendJson(response, 200, { restricted: productWasReclassified });
+    return;
+  }
+
+  if (request.method === "GET" && (
+    url.pathname === "/product/9401" || (url.pathname === "/product/9402" && productWasReclassified)
+  )) {
+    sendJson(response, 403, { code: "ADULT_CONTENT_RESTRICTED", message: "This product is available only to users aged 18 or older." });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/product/9402") {
+    sendJson(response, 200, { ...product, id: 9402, imageIds: [94021], name: "Товар до смены категории" });
+    return;
+  }
 
   if (request.method === "POST" && url.pathname === "/__test/product-recovery") {
     const action = url.searchParams.get("action");

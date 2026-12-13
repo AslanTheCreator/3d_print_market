@@ -1,64 +1,76 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useParams } from "next/navigation";
+import { useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProductById } from "./useProductQueries";
 import { productKeys } from "./queryKeys";
-import { ProductNotFoundError } from "../lib/ProductNotFoundError";
+import { productApi } from "../api/productApi";
+import { getProductDetailFailure, type ProductDetailFailure } from "../lib/productDetailFailure";
 import { getImageUrl, parsePositiveSafeInteger } from "@/shared/lib";
+import { usePrivateScope } from "@/shared/lib/query";
 import type { ProductDetail } from "./types";
 import type { ImageGalleryImage } from "@/shared/ui/image-gallery";
 
 interface UseProductDetailsOptions {
-  productId?: string;
+  productId: string;
   initialProduct?: ProductDetail;
   initialDataUpdatedAt?: number;
-  initialError?: boolean;
-}
-
-interface UseProductDetailsReturn {
-  productCard: ProductDetail | undefined;
-  allImages: ImageGalleryImage[];
-  isError: boolean;
-  error: Error | null;
-  isNotFound: boolean;
-  refetch: () => Promise<unknown>;
-  isFetching: boolean;
+  initialFailure?: ProductDetailFailure;
+  authReady: boolean;
 }
 
 export const useProductDetails = ({
   productId,
   initialProduct,
   initialDataUpdatedAt,
-  initialError = false,
-}: UseProductDetailsOptions = {}): UseProductDetailsReturn => {
-  const params = useParams();
-  const id = productId ?? (params.id as string);
+  initialFailure,
+  authReady,
+}: UseProductDetailsOptions) => {
+  const id = parsePositiveSafeInteger(productId);
   const queryClient = useQueryClient();
-  const [awaitingServerRecovery, setAwaitingServerRecovery] = useState(initialError);
+  const scope = usePrivateScope();
 
   useEffect(() => {
-    if (initialError) {
-      setAwaitingServerRecovery(true);
-      return;
+    if (id !== null && initialProduct && initialDataUpdatedAt !== undefined &&
+      initialDataUpdatedAt > (queryClient.getQueryState(productKeys.detail(id))?.dataUpdatedAt ?? 0)) {
+      queryClient.setQueryData(productKeys.detail(id), initialProduct, { updatedAt: initialDataUpdatedAt });
     }
-    const validId = parsePositiveSafeInteger(id);
-    if (awaitingServerRecovery && initialProduct && validId !== null) {
-      queryClient.setQueryData(productKeys.detail(validId), initialProduct, { updatedAt: initialDataUpdatedAt });
-      setAwaitingServerRecovery(false);
-    }
-  }, [awaitingServerRecovery, id, initialError, initialProduct, initialDataUpdatedAt, queryClient]);
+  }, [id, initialProduct, initialDataUpdatedAt, queryClient]);
 
-  const {
-    data: productCard,
-    error,
-    isError,
-    refetch,
-    isFetching,
-  } = useProductById(id, {
+  const publicQuery = useProductById(productId, {
     initialProduct,
     initialDataUpdatedAt,
-    enabled: !initialError && !awaitingServerRecovery,
+    enabled: !initialFailure,
   });
+  const publicFailure = initialFailure ?? (publicQuery.isError ? getProductDetailFailure(publicQuery.error) : undefined);
+  const needsSession = publicFailure === "restricted" || publicFailure === "unauthorized";
+  const useSession = needsSession && authReady && scope.id !== null && scope.isCurrent();
+
+  const privateQuery = useQuery({
+    queryKey: scope.key(productKeys.detail(id ?? 0)),
+    queryFn: async ({ signal }) => {
+      if (id === null || !scope.isCurrent()) throw new Error("Сессия завершена");
+      const requestSignal = AbortSignal.any([signal, scope.signal]);
+      const product = await productApi.getProductById(id, { authenticated: true, signal: requestSignal });
+      requestSignal.throwIfAborted();
+      if (!scope.isCurrent()) throw new Error("Сессия завершена");
+      return product;
+    },
+    enabled: useSession && id !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+
+  const query = useSession ? privateQuery : publicQuery;
+  const failure = useSession
+    ? privateQuery.isFetchedAfterMount && privateQuery.isError
+      ? getProductDetailFailure(privateQuery.error)
+      : undefined
+    : publicFailure;
+  const productCard = useSession
+    ? privateQuery.isFetchedAfterMount && privateQuery.isSuccess && !privateQuery.isFetching
+      ? privateQuery.data : undefined
+    : publicFailure ? undefined : publicQuery.data;
 
   const allImages = useMemo<ImageGalleryImage[]>(() => {
     return (
@@ -72,6 +84,7 @@ export const useProductDetails = ({
 
           const galleryImage: ImageGalleryImage = {
             previewSrc,
+            unoptimized: useSession,
           };
           const thumbnailSrc = getImageUrl(image, "thumbnail");
           const originalSrc = getImageUrl(image, "original");
@@ -88,15 +101,15 @@ export const useProductDetails = ({
         })
         ?? []
     );
-  }, [productCard?.image]);
+  }, [productCard?.image, useSession]);
 
   return {
     productCard,
     allImages,
-    error,
-    refetch,
-    isFetching,
-    isError: initialError || isError,
-    isNotFound: parsePositiveSafeInteger(id) === null || error instanceof ProductNotFoundError,
+    failure,
+    isLoading: (needsSession && !authReady) || (!failure && !productCard),
+    refetch: query.refetch,
+    isFetching: query.isFetching,
+    retryOnServer: !!initialFailure && !useSession,
   };
 };

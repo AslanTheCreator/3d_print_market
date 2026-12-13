@@ -1,6 +1,6 @@
 import { usePrivateScope } from "@/shared/lib/query";
 import { parsePositiveSafeInteger } from "@/shared/lib";
-import { ProductNotFoundError } from "../lib/ProductNotFoundError";
+import { getProductDetailFailure } from "../lib/productDetailFailure";
 import { hashKey, useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { productApi } from "../api/productApi";
@@ -35,15 +35,18 @@ export const useProductById = (id?: string, options?: ProductByIdOptions) => {
 
   return useQuery<ProductDetail>({
     queryKey: productKeys.detail(productId ?? 0),
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (productId === null) throw new Error("Некорректный ID товара");
-      return productApi.getProductById(productId);
+      return productApi.getProductById(productId, { signal });
     },
     enabled: (options?.enabled ?? true) && productId !== null,
     initialData: options?.initialProduct,
     initialDataUpdatedAt: options?.initialDataUpdatedAt,
     staleTime: options?.staleTime ?? 5 * 60 * 1000,
-    retry: (failureCount, error) => !(error instanceof ProductNotFoundError) && productId !== null && failureCount < 2,
+    retry: (failureCount, error) => {
+      const failure = getProductDetailFailure(error);
+      return productId !== null && failureCount < 2 && (failure === "network" || failure === "unavailable");
+    },
   });
 };
 

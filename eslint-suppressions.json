@@ -19,11 +19,6 @@
       "count": 1
     }
   },
-  "src/entities/product/model/useProductDetails.ts": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/entities/product/model/usePublicGiveaway.ts": {
     "react-hooks/purity": {
       "count": 1

@@ -76,14 +76,19 @@ export const productApi = {
     return data;
   },
 
-  getProductById: async (id: number): Promise<ProductDetail> => {
-    const { data } = await publicClient.get<ProductDetail>(
+  getProductById: async (
+    id: number,
+    { authenticated = false, signal }: { authenticated?: boolean; signal?: AbortSignal } = {},
+  ): Promise<ProductDetail> => {
+    const client = authenticated ? authClient : publicClient;
+    const { data } = await client.get<ProductDetail>(
       `${API_URL_PRODUCT}/${id}`,
+      { signal },
     ).catch((error: unknown) => {
       if (error instanceof ApiError && error.statusCode === 404) throw new ProductNotFoundError();
       throw error;
     });
-    const images = await imageApi.getImageMetadata(data.imageIds);
+    const images = await imageApi.getImageMetadata(data.imageIds, signal);
 
     return { ...data, image: images };
   },

@@ -1,7 +1,7 @@
 import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { productApi, ProductNotFoundError } from "@/entities/product/server";
+import { getProductDetailFailure, productApi } from "@/entities/product/server";
 import { parsePositiveSafeInteger } from "@/shared/lib";
 import { SITE_INFO } from "@/shared/config";
 import type { ProductDetail } from "@/entities/product";
@@ -12,6 +12,8 @@ interface ProductDetailPageProps {
     id: string;
   }>;
 }
+
+export const dynamic = "force-dynamic";
 
 const getProductDetails = cache(async (id: string): Promise<ProductDetail> => {
   const productId = parsePositiveSafeInteger(id);
@@ -77,8 +79,11 @@ export const generateMetadata = async ({
       },
     };
   } catch (error) {
+    const failure = getProductDetailFailure(error);
     return {
-      title: error instanceof ProductNotFoundError ? "Товар не найден" : "Товар временно недоступен",
+      title: failure === "notFound" ? "Товар не найден"
+        : failure === "restricted" ? "Товар 18+"
+        : "Товар временно недоступен",
       alternates: {
         canonical: canonicalPath,
       },
@@ -90,20 +95,14 @@ export const generateMetadata = async ({
   }
 };
 
-const getInitialProduct = async (
-  id: string,
-): Promise<{
-  product: ProductDetail | undefined;
-  hasError: boolean;
-  fetchedAt: number;
-  isNotFound: boolean;
-}> => {
+const getInitialProduct = async (id: string) => {
   try {
     const product = await getProductDetails(id);
-
-    return { product, hasError: false, isNotFound: false, fetchedAt: Date.now() };
+    return { product, fetchedAt: Date.now() };
   } catch (error) {
-    return { product: undefined, hasError: true, isNotFound: error instanceof ProductNotFoundError, fetchedAt: Date.now() };
+    const failure = getProductDetailFailure(error);
+    if (failure === "notFound") notFound();
+    return { failure };
   }
 };
 
@@ -112,15 +111,16 @@ export default async function ProductDetailPage({
 }: ProductDetailPageProps) {
   const { id } = await params;
   if (parsePositiveSafeInteger(id) === null) notFound();
-  const { product, hasError, fetchedAt, isNotFound } = await getInitialProduct(id);
-  if (isNotFound) notFound();
+  const { product, fetchedAt, failure } = await getInitialProduct(id);
 
   return (
     <ProductDetailsWidget
+      key={id}
       productId={id}
+      serverReadId={crypto.randomUUID()}
       initialProduct={product}
       initialDataUpdatedAt={fetchedAt}
-      initialError={hasError}
+      initialFailure={failure}
     />
   );
 }

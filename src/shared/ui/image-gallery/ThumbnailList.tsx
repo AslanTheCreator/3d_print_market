@@ -62,6 +62,7 @@ export function ThumbnailList({
           <ThumbnailItem
             key={index}
             src={image.thumbnailSrc ?? image.previewSrc}
+            unoptimized={image.unoptimized}
             alt={`${alt} миниатюра ${index + 1}`}
             isActive={currentIndex === index}
             onClick={() => handleClick(index)}
@@ -74,6 +75,7 @@ export function ThumbnailList({
 
 interface ThumbnailItemProps {
   src: string;
+  unoptimized?: boolean;
   alt: string;
   isActive: boolean;
   onClick: () => void;
@@ -81,6 +83,7 @@ interface ThumbnailItemProps {
 
 function ThumbnailItem({
   src,
+  unoptimized,
   alt,
   isActive,
   onClick,
@@ -132,6 +135,7 @@ function ThumbnailItem({
     >
       {imageSrc ? (
         <Image
+          unoptimized={unoptimized}
           src={imageSrc}
           alt={alt}
           fill

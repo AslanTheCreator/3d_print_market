@@ -11,4 +11,5 @@ export type {
 export * from "./useInfiniteProducts";
 export * from "./useProductQueries";
 export * from "./useProductMutations";
-export * from "./useProductDetails"; // Re-exporting the existing custom hook
+export * from "./useProductDetails";
+export type { ProductDetailFailure } from "../lib/productDetailFailure";

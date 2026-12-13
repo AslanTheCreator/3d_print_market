@@ -264,6 +264,7 @@ export function ImageGallery({
                     src={image.previewSrc}
                     alt={`${alt} ${index + 1}`}
                     priority={index === 0}
+                    unoptimized={image.unoptimized}
                     sizes={imageSizes}
                   />
                 </SwiperSlide>

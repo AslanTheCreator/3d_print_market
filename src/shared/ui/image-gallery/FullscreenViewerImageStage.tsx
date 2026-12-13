@@ -7,6 +7,7 @@ interface FullscreenViewerImageStageProps {
   alt: string;
   currentImageSrc: string | null;
   currentIndex: number;
+  unoptimized?: boolean;
   isDragging: boolean;
   open: boolean;
   position: { x: number; y: number };
@@ -26,6 +27,7 @@ export const FullscreenViewerImageStage = ({
   alt,
   currentImageSrc,
   currentIndex,
+  unoptimized,
   isDragging,
   open,
   position,
@@ -87,6 +89,7 @@ export const FullscreenViewerImageStage = ({
           >
             {shouldShowCurrentImage && currentImageSrc ? (
               <Image
+                unoptimized={unoptimized}
                 src={currentImageSrc}
                 alt={`${alt} ${currentIndex + 1}`}
                 fill
@@ -96,7 +99,8 @@ export const FullscreenViewerImageStage = ({
                   userSelect: "none",
                   pointerEvents: "none",
                 }}
-                priority
+                priority={!unoptimized}
+                loading={unoptimized ? "eager" : undefined}
                 quality={100}
                 onError={onCurrentImageError}
               />

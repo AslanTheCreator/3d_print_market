@@ -64,6 +64,7 @@ export function FullscreenImageViewer({
         alt={alt}
         currentImageSrc={viewer.currentImageSrc}
         currentIndex={viewer.currentIndex}
+        unoptimized={images[viewer.currentIndex]?.unoptimized}
         isDragging={viewer.isDragging}
         open={open}
         position={viewer.position}
