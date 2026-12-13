@@ -1,7 +1,7 @@
 import { checkCaseRefresh } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import { adminCaseFixture, setupAdmin } from "./helpers/admin";
-import { expectNoOverflow, fulfillJson } from "./helpers/mobileAccount";
+import { expectNoOverflow, fulfillJson, png } from "./helpers/mobileAccount";
 import type { OrderCaseKind, OrderCaseResolutionOutcome, OrderStatus } from "@/entities/order";
 
 const comment = "Решение администратора & ? = +";
@@ -21,6 +21,74 @@ async function setup(page: Page, baseURL?: string, kind: OrderCaseKind = "CANCEL
 async function close(page: Page, dirty = false) {
   if (dirty) page.once("dialog", dialog => dialog.accept());
   await drawer(page).getByRole("button", { name: "Закрыть обращение" }).click(); await expect(drawer(page)).toBeHidden();
+}
+
+test("F08-D opens all three private image groups and restores focus on Escape", async ({ page, baseURL }) => {
+  const state = await setupAdmin(page, baseURL);
+  state.cases[0].orderImages = [77, 78, 78];
+  state.cases[0].caseImages = [77, 79, 80, 79];
+  const reads: string[][] = [];
+  await page.route("http://127.0.0.1:9/images?**", route => {
+    expect(route.request().headers().authorization).toBe("Bearer admin-test-session");
+    const ids = new URL(route.request().url()).searchParams.getAll("ids");
+    reads.push(ids);
+    return fulfillJson(route, ids.map(id => ({ fileName: `file-${id}.png`, contentType: "image/png", imageData: png })));
+  });
+  await page.goto("/admin/order-cases");
+  await open(page);
+
+  for (const [label, number, id] of [
+    ["Подтверждение оплаты", 1, 77],
+    ["Доказательства обращения", 2, 80],
+    ["Файлы заказа", 1, 78],
+  ] as const) {
+    const preview = drawer(page).getByRole("button", { name: `Открыть изображение ${number} — ${label}` });
+    const source = await preview.getByRole("img", { name: `file-${id}.png` }).getAttribute("src");
+    await expect(preview).toBeEnabled();
+    await preview.press("Enter");
+    const viewer = page.getByRole("dialog", { name: `Полноэкранный просмотр — ${label}` });
+    await expect(viewer.getByRole("img", { name: `file-${id}.png 1` })).toHaveAttribute("src", source!);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(drawer(page)).toBeVisible();
+    await expect(preview).toBeFocused();
+  }
+  expect(reads).toEqual(expect.arrayContaining([["77"], ["78"], ["79", "80"]]));
+  expect(reads).toHaveLength(3);
+});
+
+test("F08-D does not open corrupt or inaccessible evidence", async ({ page, baseURL }) => {
+  await setupAdmin(page, baseURL);
+  await page.route("http://127.0.0.1:9/images?**", route => {
+    const id = new URL(route.request().url()).searchParams.get("ids");
+    if (id === "78") return fulfillJson(route, { message: "Нет доступа к файлу" }, 403);
+    if (id === "79") return fulfillJson(route, [{ fileName: "broken.png", contentType: "image/png", imageData: "broken" }]);
+    return route.fallback();
+  });
+  await page.goto("/admin/order-cases");
+  await open(page);
+  await expect(drawer(page).getByText("Изображение недоступно", { exact: true })).toBeVisible();
+  await expect(drawer(page).getByRole("button", { name: "Открыть изображение 1 — Доказательства обращения" })).toBeDisabled();
+  await expect(drawer(page).getByRole("button", { name: "Открыть изображение 1 — Файлы заказа" })).toHaveCount(0);
+  await expect(page.getByTestId("fullscreen-image-stage")).toHaveCount(0);
+});
+
+for (const accessChange of ["unverified", "revoked", "logout"] as const) {
+  test(`F08-D removes an open private image when ADMIN access is ${accessChange}`, async ({ page, baseURL }) => {
+    const state = await setup(page, baseURL);
+    const label = "Подтверждение оплаты";
+    await drawer(page).getByRole("button", { name: `Открыть изображение 1 — ${label}` }).click();
+    await expect(page.getByRole("dialog", { name: `Полноэкранный просмотр — ${label}` })).toBeVisible();
+    if (accessChange === "revoked") state.role = "USER";
+    else state.profileStatus = accessChange === "logout" ? 401 : 500;
+    await page.clock.setFixedTime(new Date(await page.evaluate(() => Date.now()) + 180_000));
+    await page.evaluate(() => { window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online")); });
+    if (accessChange === "revoked") await expect(page.getByText("Доступ разрешён только администратору.")).toBeVisible();
+    else if (accessChange === "logout") await expect(page).toHaveURL(/auth\/login/);
+    else await expect(page.getByText("Не удалось проверить доступ", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("fullscreen-image-stage")).toHaveCount(0);
+    await expect(page.locator("img[alt='payment.png']")).toHaveCount(0);
+  });
 }
 
 for (const method of ["POST", "PUT"] as const) test(`F08-A ${method}: неполные детали при прямом submit требуют новой ручной отправки`, async ({ page, baseURL }) => {

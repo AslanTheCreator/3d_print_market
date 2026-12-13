@@ -5,8 +5,10 @@ import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react
 import { authClient, publicClient } from "@/shared/api";
 import {
   adminOrderCasesApi, adminOrderCaseKeys, adminOrderKeys, readAdminCase, caseRejectionCode, getAdminOrderCaseOutcomes, getSafeCaseTelegramUrl,
-  orderQueryKeys, type OrderCaseDetail, type OrderCaseResolutionOutcome, type OrderStatus,
+  orderQueryKeys, type OrderCaseDetail, type OrderCaseKind, type OrderCaseResolutionOutcome, type OrderStatus,
 } from "@/entities/order";
+import { cartKeys } from "@/entities/cart";
+import { productKeys } from "@/entities/product";
 import { userApi } from "@/entities/user";
 import { useAuthStore } from "@/entities/session/model/authStore";
 import { bindPrivateDataLifecycle } from "@/app/providers/privateDataLifecycle";
@@ -184,6 +186,174 @@ test("resolution refreshes both queues, cached admin/buyer/seller orders and thi
     for (const key of unrelated) expect(ctx.client.getQueryState(key)?.isInvalidated).toBe(false);
   } finally { release(); ctx.restore(); }
 });
+
+const stockCases = [
+  ["CANCELLATION_REQUEST", "AWAITING_PAYMENT", "CANCELLED", "CANCELLED", true],
+  ["CANCELLATION_REQUEST", "AWAITING_PAYMENT", "REJECTED", "AWAITING_PAYMENT", false],
+  ["DISPUTE", "ON_THE_WAY", "BUYER", "FAILED", false],
+  ["DISPUTE", "ON_THE_WAY", "SELLER", "COMPLETED", false],
+  ["PAYMENT_APPEAL", "CANCELLED", "BUYER", "CANCELLED", false],
+  ["PAYMENT_APPEAL", "CANCELLED", "SELLER", "CANCELLED", false],
+] satisfies [OrderCaseKind, OrderStatus, OrderCaseResolutionOutcome, OrderStatus, boolean][];
+
+async function observeStockQueries(ctx: ReturnType<typeof setup>) {
+  const affected = [
+    productKeys.catalog(1),
+    productKeys.detail(101),
+    ctx.scope.key(cartKeys.all),
+  ];
+  const unrelated = [productKeys.catalog(2), productKeys.detail(102), ["private", 2, ...cartKeys.all]];
+  let serverCount: number | null = 0;
+  for (const queryKey of [...affected, ...unrelated]) {
+    await ctx.client.fetchQuery({ queryKey, queryFn: async () => ({ count: serverCount }) });
+  }
+  return {
+    setServerCount: (value: number | null) => { serverCount = value; },
+    expectCounts: (expected: number | null) => {
+      for (const key of affected) expect(ctx.client.getQueryData(key)).toEqual({ count: expected });
+      for (const key of unrelated) expect(ctx.client.getQueryData(key)).toEqual({ count: 0 });
+    },
+  };
+}
+
+for (const [kind, previous, outcome, finalStatus, refresh] of stockCases) {
+  test(`F08-D stock refresh after ${kind}/${outcome}`, async () => {
+    const ctx = setup();
+    try {
+      ctx.state.detail = adminCaseFixture(301, kind, previous);
+      ctx.client.setQueryData(adminOrderCaseKeys.detail(1, 301), ctx.state.detail);
+      const stock = await observeStockQueries(ctx);
+      const resolve = adminOrderCasesApi.resolve;
+      adminOrderCasesApi.resolve = async (id, command) => {
+        const receipt = await resolve(id, command);
+        ctx.state.detail.orderStatus = finalStatus;
+        stock.setServerCount(7);
+        return receipt;
+      };
+      const hook = ctx.begin();
+      hook.edit({ outcome });
+      await hook.submit("resolve");
+      expect(ctx.capture().state.attempt).toMatchObject({ status: "accepted", checked: true, synced: true });
+      expect(ctx.state.posts).toBe(1);
+      stock.expectCounts(refresh ? 7 : 0);
+    } finally { ctx.restore(); }
+  });
+}
+
+for (const receipt of ["accepted", "lost"] as const) {
+  test(`F08-D cancels pre-resolution stock reads at the ${receipt === "accepted" ? "POST receipt" : "GET confirmation"}`, async () => {
+    const ctx = setup();
+    const deferred = <T,>() => {
+      let release!: (value: T) => void;
+      const promise = new Promise<T>(resolve => { release = resolve; });
+      return { promise, release };
+    };
+    const stockReply = deferred<number>();
+    const control = deferred<void>();
+    const controlStarted = deferred<void>();
+    const keys = [
+      [...productKeys.catalog(1), 50, {}, "DATE_DESC"],
+      productKeys.detail(101),
+      ctx.scope.key(cartKeys.all),
+    ];
+    const otherAccountKeys = [[...productKeys.catalog(2), 50, {}, "DATE_DESC"], ["private", 2, ...cartKeys.all]];
+    const signals: AbortSignal[] = [];
+    const readDetail = adminOrderCasesApi.detail;
+    const resolve = adminOrderCasesApi.resolve;
+    let active: Promise<void> | undefined;
+    let staleReads: Promise<number>[] = [];
+    try {
+      const cachedCount = 3;
+      let serverCount = 0;
+      for (const key of [...keys, ...otherAccountKeys]) ctx.client.setQueryData(key, cachedCount);
+      staleReads = keys.map((queryKey, index) => ctx.client.fetchQuery({
+        queryKey,
+        staleTime: 0,
+        queryFn: context => {
+          // Product details use a query function that does not consume the signal.
+          if (index !== 1) signals.push(context.signal);
+          return serverCount === 0 ? stockReply.promise : Promise.resolve(serverCount);
+        },
+      }));
+      adminOrderCasesApi.detail = async (...args) => {
+        if (ctx.state.posts) { controlStarted.release(); await control.promise; }
+        return readDetail(...args);
+      };
+      adminOrderCasesApi.resolve = async (...args) => {
+        const result = await resolve(...args);
+        ctx.state.detail.orderStatus = "CANCELLED";
+        delete ctx.state.detail.productId;
+        serverCount = 7;
+        if (receipt === "lost") throw new ApiError("Lost", "NETWORK_ERROR");
+        return result;
+      };
+      const hook = ctx.begin();
+      hook.edit({ outcome: "CANCELLED" });
+      active = hook.submit("resolve");
+      await controlStarted.promise;
+      expect(ctx.capture().state.attempt).toMatchObject({ status: receipt === "accepted" ? "accepted" : "unknown", checked: false });
+      if (receipt === "accepted") {
+        expect(ctx.capture().state.attempt?.returnedCaseId).toBe(301);
+        for (const key of keys) expect(ctx.client.getQueryState(key)).toMatchObject({ fetchStatus: "idle", isInvalidated: true });
+        stockReply.release(0);
+        // TanStack resolves a cancelled refetch with the reverted data when a cache entry exists.
+        expect(await Promise.all(staleReads)).toEqual(keys.map(() => cachedCount));
+        for (const key of keys) expect(ctx.client.getQueryData(key)).toBe(cachedCount);
+      } else {
+        for (const key of keys) expect(ctx.client.getQueryState(key)).toMatchObject({ fetchStatus: "fetching", isInvalidated: false });
+        expect(signals.slice(0, 2).map(signal => signal.aborted)).toEqual([false, false]);
+      }
+
+      control.release();
+      await active;
+      stockReply.release(0);
+      expect(await Promise.all(staleReads)).toEqual(keys.map(() => cachedCount));
+      expect(signals.slice(0, 2).map(signal => signal.aborted)).toEqual([true, true]);
+      for (const key of keys) expect(ctx.client.getQueryData(key)).toBe(7);
+      for (const key of otherAccountKeys) {
+        expect(ctx.client.getQueryData(key)).toBe(cachedCount);
+        expect(ctx.client.getQueryState(key)?.isInvalidated).toBe(false);
+      }
+      expect(ctx.capture().state.attempt).toMatchObject({ status: "accepted", checked: true, synced: true });
+      expect(ctx.state.posts).toBe(1);
+    } finally {
+      control.release();
+      stockReply.release(0);
+      await Promise.allSettled([active, ...staleReads]);
+      ctx.restore();
+    }
+  });
+}
+
+for (const receipt of ["accepted", "rejected", "lost"] as const) {
+  test(`F08-D stock refresh for cancellation with ${receipt} receipt and a failed control GET`, async () => {
+    const ctx = setup();
+    try {
+      const stock = await observeStockQueries(ctx);
+      const resolve = adminOrderCasesApi.resolve;
+      adminOrderCasesApi.resolve = async (id, command) => {
+        ctx.state.readsFail = true;
+        if (receipt === "rejected") {
+          ctx.state.posts++;
+          throw caseHttpError(400, "ORDER_CASE_INVALID_TRANSITION");
+        }
+        await resolve(id, command);
+        ctx.state.detail.orderStatus = "CANCELLED";
+        if (receipt === "lost") throw new ApiError("Lost", "NETWORK_ERROR");
+        return id;
+      };
+      const hook = ctx.begin();
+      hook.edit({ outcome: "CANCELLED" });
+      stock.setServerCount(null);
+      await hook.submit("resolve");
+      stock.expectCounts(receipt === "accepted" ? null : 0);
+      ctx.state.readsFail = false;
+      await ctx.capture().checkResult();
+      stock.expectCounts(receipt === "rejected" ? 0 : null);
+      expect(ctx.state.posts).toBe(1);
+    } finally { ctx.restore(); }
+  });
+}
 
 test("refresh keeps draft; account teardown discards all private/admin state and late POST cannot recreate it", async () => {
   const ctx = setup(); const auth = useAuthStore.getState(); useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });

@@ -10,14 +10,12 @@ interface UseFullscreenImageViewerOptions {
   images: ImageGalleryImage[];
   initialIndex: number;
   open: boolean;
-  onClose: () => void;
 }
 
 export const useFullscreenImageViewer = ({
   images,
   initialIndex,
   open,
-  onClose,
 }: UseFullscreenImageViewerOptions) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [zoom, setZoom] = useState(1);
@@ -198,9 +196,6 @@ export const useFullscreenImageViewer = ({
         case "ArrowRight":
           handleNext();
           break;
-        case "Escape":
-          onClose();
-          break;
         case "+":
         case "=":
           handleZoomIn();
@@ -213,7 +208,7 @@ export const useFullscreenImageViewer = ({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, handlePrevious, handleNext, handleZoomIn, handleZoomOut, onClose]);
+  }, [open, handlePrevious, handleNext, handleZoomIn, handleZoomOut]);
 
   return {
     currentIndex,

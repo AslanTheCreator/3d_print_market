@@ -2,6 +2,30 @@ import { expect, test } from "@playwright/test";
 import { adminCaseFixture, setupAdmin } from "./helpers/admin";
 import { expectNoOverflow } from "./helpers/mobileAccount";
 
+test("F08-D mobile payment appeal opens evidence without a payment proof ID", async ({ page, baseURL }) => {
+  const state = await setupAdmin(page, baseURL);
+  state.cases = [{
+    ...adminCaseFixture(301, "PAYMENT_APPEAL", "CANCELLED"),
+    paymentProofImageId: null,
+    orderImages: [],
+    caseImages: [79],
+  }];
+  await page.goto("/admin/order-cases");
+  await page.getByRole("button", { name: "Открыть обращение #301" }).tap();
+  const drawer = page.getByRole("dialog", { name: "Обращение №301", exact: true });
+  await expect(drawer.getByText("Подтверждение оплаты не указано в данных обращения.")).toBeVisible();
+  const preview = drawer.getByRole("button", { name: "Открыть изображение 1 — Доказательства обращения" });
+  await preview.tap();
+  const viewer = page.getByRole("dialog", { name: "Полноэкранный просмотр — Доказательства обращения" });
+  await expect(viewer.getByRole("img", { name: "payment.png 1" })).toBeVisible();
+  await expect.poll(() => viewer.evaluate(node => node.getBoundingClientRect().width)).toBe(await page.evaluate(() => innerWidth));
+  await viewer.getByRole("button", { name: "Закрыть полноэкранную галерею" }).tap();
+  await expect(viewer).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(preview).toBeFocused();
+  expect(state.reads.filter(path => path.startsWith("/images?"))).toEqual(["/images?ids=79"]);
+});
+
 test("mobile case Drawer keeps input across breakpoints and completes dispute using touch and keyboard", async ({ page, baseURL }, testInfo) => {
   const state = await setupAdmin(page, baseURL); await page.goto("/admin/order-cases");
   await page.getByRole("button", { name: "Открыть обращение #301" }).tap();

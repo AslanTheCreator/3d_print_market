@@ -6,6 +6,9 @@ import {
   cancellationHistoryAgrees, type AdminOrderPage, type ListOrdersDto, type OrderCaseDetail, type OrderCaseResolutionOutcome,
 } from "@/entities/order";
 import { userApi } from "@/entities/user";
+import { cartKeys } from "@/entities/cart";
+import { productKeys } from "@/entities/product";
+import { parsePositiveSafeInteger } from "@/shared/lib";
 import { usePrivateMutation, usePrivateScope } from "@/shared/lib/query";
 import { caseContext, caseIdentity, getAdminCaseFailure, matchesCaseAttempt, type CaseAttempt, type CaseCommand } from "./result";
 
@@ -72,11 +75,24 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
     return fresh;
   };
-  const synchronize = async (fresh: OrderCaseDetail, kind: CaseCommand["kind"]) => {
+  const confirmedStockKeys = (detail: OrderCaseDetail, attempt: CaseAttempt): QueryKey[] => {
+    const confirmed = attempt.returnedCaseId === attempt.caseId || (attempt.status === "accepted" && attempt.checked);
+    // Java restores a reservation only for an approved cancellation request. The details DTO does not expose the reservation.
+    if (!confirmed || attempt.kind !== "resolve" || attempt.outcome !== "CANCELLED" ||
+      detail.orderCase?.kind !== "CANCELLATION_REQUEST" || caseIdentity(detail) !== attempt.identity) return [];
+    const keys: QueryKey[] = [productKeys.catalog(session), scope.key(cartKeys.all)];
+    const productId = attempt.stockProductId ?? parsePositiveSafeInteger(detail.productId);
+    if (productId !== null) keys.push(productKeys.detail(productId));
+    return keys;
+  };
+  const synchronize = async (fresh: OrderCaseDetail, attempt: CaseAttempt) => {
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
+    const { kind } = attempt;
+    const item = fresh.orderCase;
     const keys: QueryKey[] = [adminOrderCaseKeys.lists(session)];
     if (kind === "resolve") keys.push(adminOrderKeys.all(session), scope.key(orderQueryKeys.customerOrders()), scope.key(orderQueryKeys.sellerOrders()),
       scope.key(fresh.orderCase?.orderId ? orderQueryKeys.cases(fresh.orderCase.orderId) : orderQueryKeys.caseHistories()));
+    keys.push(...confirmedStockKeys(fresh, attempt));
     await Promise.all(keys.map(queryKey => client.cancelQueries({ queryKey })));
     if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
     await Promise.all(keys.map(queryKey => client.invalidateQueries({ queryKey, refetchType: "none" })));
@@ -84,7 +100,6 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
     const pending = keys.some(queryKey => client.getQueryCache().findAll({ queryKey }).some(query =>
       !query.isDisabled() && !query.isStatic() && (query.state.status !== "success" || query.state.fetchStatus !== "idle" || query.state.isInvalidated)));
     if (!hasAccess() || pending || results.some(result => result.status === "rejected")) throw new Error("Не все связанные данные обновлены");
-    const item = fresh.orderCase;
     if (kind === "resolve" && item?.kind === "CANCELLATION_REQUEST" && item.state === "RESOLVED" && item.outcome === "CANCELLED") {
       const adminPages = client.getQueriesData<AdminOrderPage>({
         queryKey: adminOrderKeys.all(session), predicate: query => typeof query.queryKey[3] === "object",
@@ -123,7 +138,9 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       } else {
         update({ message: `${draft.failureMessage} ${attempt.status === "accepted" ? "Запрос принят сервером, но изменение ещё не подтверждено деталями." : "Результат пока не подтверждён."} Повторная отправка заблокирована; повторите проверку.` });
       }
-      await synchronize(fresh, attempt.kind);
+      const reconciled = get().attempt;
+      if (!reconciled) return;
+      await synchronize(fresh, reconciled);
       if (!current()) return;
       const saved = get().attempt;
       if (saved?.status === "rejected" && !saved.terminal && fresh.orderCase?.state === "OPEN") update({ attempt: null });
@@ -136,7 +153,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       const cached = client.getQueryData<OrderCaseDetail>(detailKey);
       if (!readSucceeded && cached && draft.attempt && hasAccess()) {
         try {
-          await synchronize(cached, draft.attempt.kind);
+          await synchronize(cached, draft.attempt);
           // Связанные списки обновлены, но адресные детали всё ещё требуют сверки.
         } catch { /* Сообщение выше сохраняет необходимость повторить чтение. */ }
       }
@@ -188,11 +205,22 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       }
       const command: CaseCommand = kind === "resolve" && draft.outcome ? { caseId, kind, outcome: draft.outcome, comment: draft.comment.trim() } : { caseId, kind: "telegram", url: url! };
       const attempt: CaseAttempt = { ...command, actor, identity: caseIdentity(fresh), version: fresh.orderCase.version!,
-        orderStatus: fresh.orderStatus, status: "unknown", checked: false, synced: false };
+        orderStatus: fresh.orderStatus, status: "unknown", checked: false, synced: false,
+        ...(command.kind === "resolve" && command.outcome === "CANCELLED" && { stockProductId: parsePositiveSafeInteger(fresh.productId) ?? undefined }) };
       update({ attempt });
       posting = true;
       const returnedCaseId = await mutation.mutateAsync(command);
-      if (current()) update({ attempt: { ...attempt, returnedCaseId, status: "accepted", checked: false, synced: false } });
+      if (current()) {
+        const accepted: CaseAttempt = { ...attempt, returnedCaseId, status: "accepted", checked: false, synced: false };
+        if (hasAccess()) {
+          // Cancel synchronously on the exact receipt, before the control GET can yield.
+          for (const queryKey of confirmedStockKeys(fresh, accepted)) {
+            void client.cancelQueries({ queryKey });
+            void client.invalidateQueries({ queryKey, refetchType: "none" });
+          }
+        }
+        update({ attempt: accepted });
+      }
     } catch (error) {
       if (!current()) return;
       if (posting) {
@@ -208,6 +236,7 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   const editable = () => callerCurrent() && !get().busy && !get().attempt;
   const resolved = state.attempt?.kind === "resolve" && state.attempt.status === "accepted" && state.attempt.checked;
   return { state, detail, submit,
+    canViewImages: hasAccess() && detail.isSuccess,
     dirty: !resolved && (!!state.comment || !!state.outcome || state.url !== state.baselineUrl),
     canEdit: hasAccess() && state.initialized && !state.busy && !state.attempt && detail.isSuccess && !detail.isFetching && detail.data.orderCase?.state === "OPEN" && !!detail.data.orderCase.kind && caseIdentity(detail.data) === state.identity && !!detail.data.buyerId && !!detail.data.sellerId && !!detail.data.orderStatus,
     canEditTelegram: hasAccess() && !state.telegramAttempt,

@@ -15,6 +15,7 @@ interface FullscreenImageViewerProps {
   open: boolean;
   onClose: () => void;
   alt?: string;
+  dialogLabel?: string;
 }
 
 export function FullscreenImageViewer({
@@ -23,12 +24,12 @@ export function FullscreenImageViewer({
   open,
   onClose,
   alt = "Изображение товара",
+  dialogLabel = "Полноэкранная галерея изображений товара",
 }: FullscreenImageViewerProps) {
   const viewer = useFullscreenImageViewer({
     images,
     initialIndex,
     open,
-    onClose,
   });
 
   if (!images.length) return null;
@@ -37,13 +38,14 @@ export function FullscreenImageViewer({
     <Dialog
       open={open}
       onClose={onClose}
-      PaperProps={{ "aria-label": "Полноэкранная галерея изображений товара" }}
+      PaperProps={{ "aria-label": dialogLabel }}
       maxWidth={false}
       fullScreen
       sx={{
         "& .MuiDialog-paper": {
           bgcolor: "rgba(0, 0, 0, 0.95)",
           m: 0,
+          maxWidth: "none",
         },
       }}
       TransitionComponent={Fade}

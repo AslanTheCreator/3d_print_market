@@ -792,8 +792,9 @@ test("pending actions stay desktop-only while mobile profile remains lightweight
     sellerOrderRequests += 1;
     return void fulfillJson(route, [
       {
+        orderId: 1,
         actualStatus: "BOOKED",
-        product: { imageId: 0 },
+        product: { imageId: 0, sellerId: 10 },
       },
     ]);
   });

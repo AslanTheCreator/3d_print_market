@@ -7,6 +7,7 @@ export type CaseCommand = { caseId: number } & (
 );
 export type CaseAttempt = CaseCommand & {
   actor: number; identity: string; version: number; orderStatus: OrderCaseDetail["orderStatus"];
+  stockProductId?: number;
   returnedCaseId?: number; invalidReceipt?: boolean; status: "accepted" | "unknown" | "rejected" | "conflict";
   checked: boolean; synced: boolean; terminal?: boolean; openChecked?: boolean;
 };

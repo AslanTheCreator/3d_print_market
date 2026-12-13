@@ -18,8 +18,10 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: cases load onl
   await page.route("**/order/*/cases", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
     reads++; expect(route.request().headers().authorization).toMatch(/^Bearer /);
-    return fulfillJson(route, [detail(),
-      { ...detail(), orderCase: { ...detail().orderCase, id: 11, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Отмена отклонена", resolvedAt: "2026-10-02T10:00:00Z", telegramUrl: "https://t.me/order_discussion" } },
+    const previousCase = detail();
+    return fulfillJson(route, [
+      { ...previousCase, orderCase: { ...previousCase.orderCase, id: 11, createdAt: "2026-10-03T10:00:00Z" } },
+      { ...previousCase, orderCase: { ...previousCase.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Отмена отклонена", resolvedAt: "2026-10-02T10:00:00Z", telegramUrl: "https://t.me/order_discussion" } },
       { ...detail(), orderCase: { id: 12, state: "RESOLVED", kind: "NEW_KIND", openedBy: 777, outcome: "LEGACY", telegramUrl: "https://t.me.evil.invalid/fake" } },
     ]);
   });

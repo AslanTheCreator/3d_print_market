@@ -28,13 +28,13 @@ export function AdminCaseDetail({ caseId, session, close }: { caseId: number; se
       {data.orderCase?.resolvedBy != null && <Typography>Решение принял: участник #{data.orderCase.resolvedBy}</Typography>}
       <OrderCaseCard detail={data} />
       <Divider />
-      {groups && <>
+      {groups && action.canViewImages && <>
         <Typography variant="h6">Файлы заказа</Typography>
-        {groups.orderImageIds.length ? <AdminImages session={session} ids={groups.orderImageIds} /> : <Typography>Нет доступных ID файлов заказа.</Typography>}
+        {groups.orderImageIds.length ? <AdminImages session={session} ids={groups.orderImageIds} viewerLabel="Файлы заказа" /> : <Typography>Нет доступных ID файлов заказа.</Typography>}
         <Typography variant="h6">Подтверждение оплаты</Typography>
-        {groups.proofIds.length ? groups.proofIds.map(id => <AdminImages key={id} session={session} ids={[id]} />) : <Typography>Подтверждение оплаты не указано в данных обращения.</Typography>}
+        {groups.proofIds.length ? groups.proofIds.map(id => <AdminImages key={id} session={session} ids={[id]} viewerLabel="Подтверждение оплаты" />) : <Typography>Подтверждение оплаты не указано в данных обращения.</Typography>}
         <Typography variant="h6">Доказательства обращения</Typography>
-        {groups.cases[0].imageIds.length ? <AdminImages session={session} ids={groups.cases[0].imageIds} /> : <Typography>Нет доступных ID доказательств обращения.</Typography>}
+        {groups.cases[0].imageIds.length ? <AdminImages session={session} ids={groups.cases[0].imageIds} viewerLabel="Доказательства обращения" /> : <Typography>Нет доступных ID доказательств обращения.</Typography>}
       </>}
     </>}
     <AdminOrderCaseForms action={action} />
