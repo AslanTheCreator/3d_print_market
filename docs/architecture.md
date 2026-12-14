@@ -7,7 +7,7 @@
 Ролевые API, чтение обращений и история условий принадлежат `entities/order`.
 
 `app/admin` содержит `/orders`, `/order-cases`, `/products`, `/products/[productId]`, `/agents`,
-`/agents/[agentId]`, `/giveaways`, `/giveaways/new` и `/giveaways/[productId]`; `/admin` перенаправляет на заказы. Маршрут бота
+`/agents/[agentId]`, `/giveaways`, `/giveaways/new`, `/giveaways/[productId]` и `/promocodes`; `/admin` перенаправляет на заказы. Маршрут бота
 собирает три widget через slots, без cross-widget imports. Бот имеет вкладки
 заказов, товаров и настроек. Детали заказа открываются в Drawer, отдельного
 order route нет. Фильтры и страницы хранятся в URL, редактор принимает
@@ -48,6 +48,10 @@ receipt принадлежат той же feature, поля приза и B3 ma
 Переиспользуются настройки этапа 9, категории, валюты, PRODUCT upload и AdminImages;
 seller forms/mutations и их дисковый draft не расширяются. Переходы между созданием
 и историей используют Next Link, сохраняя память QueryClient в административной ветке.
+
+`/admin/promocodes` использует общий `AdminAccess` и композицию `widgets/admin-products`.
+Фильтры, карточка и черновик RHF хранятся в памяти экрана текущей сессии.
+DTO, правила ввода и запросы принадлежат `entities/promo-code`.
 
 Редактор товара бота в `features/admin-product-management` поддерживает явные варианты
 EXTERNAL_PRODUCT/GIVEAWAY, включая преобразование и повторное изменение розыгрыша.
