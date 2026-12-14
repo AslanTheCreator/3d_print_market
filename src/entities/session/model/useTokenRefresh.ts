@@ -7,7 +7,7 @@ import { useAuthStore } from "./authStore";
 export const useTokenRefresh = (): void => {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const refreshToken = useAuthStore((state) => state.refreshToken);
-  const logout = useAuthStore((state) => state.logout);
+  const logout = useAuthStore((state) => state.expireSession);
   const isInitializedRef = useRef(false);
 
   useEffect(() => {

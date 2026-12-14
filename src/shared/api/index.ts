@@ -1,4 +1,4 @@
-export { publicClient, authClient } from "./axios/instances";
+export { publicClient, authClient, getApiBaseUrl } from "./axios/instances";
 export {
   registerAuthSessionAdapter,
 } from "./axios/authSessionAdapter";

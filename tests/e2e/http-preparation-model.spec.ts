@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import * as errorHandler from "@/shared/lib/errorHandler";
+import * as accessTokenOwner from "@/shared/lib/token/accessTokenOwner";
 import { parseRuntimeApiUrl } from "@/shared/config/env";
 
 const deferred = <T,>() => {
@@ -30,6 +31,7 @@ const fixture = (options: {
   const module = { exports: {} };
   const mocks: Record<string, unknown> = {
     axios, "@/shared/lib/errorHandler": errorHandler,
+    "@/shared/lib/token/accessTokenOwner": accessTokenOwner,
     "@/shared/config/env": {
       getServerApiBaseUrl: options.fallback ?? (() => "https://fallback.invalid/api"),
       parseRuntimeApiUrl,

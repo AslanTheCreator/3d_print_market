@@ -10,3 +10,4 @@ export {
   useTokenRefresh,
 } from "./model/useTokenRefresh";
 export * from "./model/types";
+export { browserSessionKey, currentBrowserActor, readBrowserSession, registerLogoutCleanup } from "./model/browserSession";

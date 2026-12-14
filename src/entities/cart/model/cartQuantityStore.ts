@@ -11,6 +11,7 @@ export type CartQuantitySyncStatus =
   | "needsValidation";
 
 interface CheckoutLine {
+  attemptKey?: string;
   productName: string;
   submittedRevision: number;
   selectionChanged: boolean;
@@ -38,9 +39,9 @@ export interface CartQuantityState {
   decrementQuantity: (productId: number) => number;
   getQuantity: (productId: number) => number;
   getSyncStatus: (productId: number) => CartQuantitySyncStatus;
-  beginCheckout: (productId: number, productName: string) => void;
+  beginCheckout: (productId: number, productName: string, attemptKey?: string) => void;
   noteCheckoutSelectionChange: (productId: number) => void;
-  finishCheckout: (productId: number, success: boolean) => boolean;
+  finishCheckout: (productId: number, success: boolean, attemptKey?: string) => boolean;
   removeItem: (productId: number) => void;
   clearQuantities: () => void;
   getAllItems: () => CartQuantityItem[];
@@ -146,10 +147,10 @@ export const useCartQuantityStore = create<CartQuantityState>()(
           : "synced";
       },
 
-      beginCheckout: (productId, productName) => {
+      beginCheckout: (productId, productName, attemptKey) => {
         const sync = get().syncStates[productId];
         if (!sync) return;
-        const checkout = { productName, submittedRevision: sync.revision, selectionChanged: false, settled: false };
+        const checkout = { attemptKey, productName, submittedRevision: sync.revision, selectionChanged: false, settled: false };
         set(state => ({ syncStates: { ...state.syncStates, [productId]: { ...sync, checkout } } }));
       },
 
@@ -160,9 +161,10 @@ export const useCartQuantityStore = create<CartQuantityState>()(
         set(state => ({ syncStates: { ...state.syncStates, [productId]: { ...sync, checkout } } }));
       },
 
-      finishCheckout: (productId, success) => {
+      finishCheckout: (productId, success, attemptKey) => {
         const sync = get().syncStates[productId];
         if (!sync?.checkout) return !sync && success;
+        if (attemptKey !== undefined && sync.checkout.attemptKey !== attemptKey) return false;
         if (success && !hasCheckoutEdit(sync)) {
           get().removeItem(productId);
           return true;

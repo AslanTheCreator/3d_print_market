@@ -10,11 +10,13 @@ import {
   type ProductBasket,
 } from "@/entities/cart";
 import type { Transfer } from "@/entities/transfer";
+import { checkoutMinorUnits, formatCheckoutMoney, type CheckoutQuoteLine } from "@/entities/order";
 import { useNotification } from "@/shared/ui/notification";
 import type { SellerCheckoutGroup } from "../model/types";
 import { SellerDeliverySelector } from "./SellerDeliverySelector";
 
 interface CheckoutSellerGroupCardProps {
+  quoteLines?: readonly CheckoutQuoteLine[];
   showSellerDelivery: boolean;
   group: SellerCheckoutGroup;
   selectedProductIds: Set<number>;
@@ -27,12 +29,14 @@ interface CheckoutSellerGroupCardProps {
 
 const CheckoutQuantityCartItem = ({
   item,
+  line,
   isSelected,
   onSelectChange,
   onRemove,
   isRemoving,
 }: {
   item: ProductBasket;
+  line?: CheckoutQuoteLine;
   isSelected: boolean;
   onSelectChange: (id: number, selected: boolean) => void;
   onRemove: (id: number) => void;
@@ -52,8 +56,15 @@ const CheckoutQuantityCartItem = ({
       onSyncError: handleSyncError,
     });
 
+  const amounts = line ? {
+    amount: formatCheckoutMoney(checkoutMinorUnits(line.goodsAmount)!, line.currency),
+    original: formatCheckoutMoney(checkoutMinorUnits(line.originalGoodsAmount)!, line.currency),
+    discount: checkoutMinorUnits(line.discountAmount) === BigInt(0) ? undefined :
+      formatCheckoutMoney(checkoutMinorUnits(line.discountAmount)!, line.currency),
+  } : undefined;
   return (
     <CheckoutCartItemCard
+      amounts={amounts}
       item={item}
       isSelected={isSelected}
       onSelectChange={onSelectChange}
@@ -69,6 +80,7 @@ const CheckoutQuantityCartItem = ({
 };
 
 export const CheckoutSellerGroupCard = ({
+  quoteLines,
   showSellerDelivery,
   group,
   selectedProductIds,
@@ -122,6 +134,7 @@ export const CheckoutSellerGroupCard = ({
       <Box>
         {group.items.map((item) => (
           <CheckoutQuantityCartItem
+            line={quoteLines?.find(line => line.productId === item.product.id)}
             key={item.product.id}
             item={item}
             isSelected={selectedProductIds.has(item.product.id)}

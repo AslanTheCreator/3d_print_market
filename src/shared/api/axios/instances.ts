@@ -26,6 +26,7 @@ import {
 } from "@/shared/lib/errorHandler";
 import { getServerApiBaseUrl, parseRuntimeApiUrl } from "@/shared/config/env";
 import { getAuthSessionAdapter } from "./authSessionAdapter";
+import { accessTokenOwner } from "@/shared/lib/token/accessTokenOwner";
 
 // ============================================================================
 // ТИПЫ
@@ -35,6 +36,7 @@ declare module "axios" {
   interface AxiosRequestConfig {
     replayAfterRefresh?: boolean;
     rejectedAfterRefresh?: true;
+    actorBinding?: { id: number; isCurrent: () => boolean };
   }
 }
 
@@ -71,7 +73,9 @@ const logError = (message: string, error?: unknown): void => {
 // ============================================================================
 
 const assertRequestActive = (config: RetryableRequestConfig): void => {
-  if (config.signal?.aborted || config._sessionSignal?.aborted) {
+  const binding = config.actorBinding;
+  if (config.signal?.aborted || config._sessionSignal?.aborted ||
+    (binding && (!binding.isCurrent() || accessTokenOwner(tokenStorage.getAccessToken()) !== binding.id))) {
     throw new CanceledError("Запрос отменён", config);
   }
 };
@@ -213,7 +217,7 @@ const loadApiBaseUrl = async (): Promise<string> => {
   }
 };
 
-const getApiBaseUrl = (): Promise<string> => {
+export const getApiBaseUrl = (): Promise<string> => {
   if (cachedApiUrl) return Promise.resolve(cachedApiUrl);
   if (!pendingApiConfig) {
     pendingApiConfig = loadApiBaseUrl().then((apiUrl) => {
@@ -297,6 +301,9 @@ const setupAuthInterceptor = (instance: AxiosInstance): void => {
       config._sessionSignal ??= getAuthSessionAdapter()?.getSessionSignal();
       assertRequestActive(config);
       const token = tokenStorage.getAccessToken();
+      if (config.actorBinding && accessTokenOwner(token) !== config.actorBinding.id) {
+        throw new CanceledError("Запрос отменён", config);
+      }
       if (token) {
         config.headers["Authorization"] = `Bearer ${token}`;
       }

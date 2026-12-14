@@ -1,375 +1,352 @@
 "use client";
 
-import { usePrivateScope } from "@/shared/lib/query";
-import { useState, useCallback, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useStore } from "zustand";
-import { getCheckoutAttempt, isConfirmedOrderRejection } from "./checkoutAttempt";
+import { cartKeys, useCartQuantityStore, type ProductBasket } from "@/entities/cart";
+import { isCheckoutQuoteHeader, orderApi, positiveId, type CheckoutActor, type CheckoutQuote } from "@/entities/order";
+import { browserSessionKey, currentBrowserActor, readBrowserSession, useAuthStore } from "@/entities/session";
+import { getApiBaseUrl } from "@/shared/api";
+import { usePrivateScope } from "@/shared/lib/query";
 import {
-  cartKeys,
-  type ProductBasket,
-  useCartQuantityStore,
-} from "@/entities/cart";
-import { orderApi } from "@/entities/order";
-import { productKeys } from "@/entities/product";
-import { ErrorCodes } from "@/shared/lib/errorHandler";
-import { buildOrderToCreate, getFailedOrders, hasCreatedOrderIds, toOrderRequest } from "./orderCreatePayload";
-import {
-  buildCheckoutResult,
-  mergeCheckoutResults,
-} from "./orderCreateResult";
+  changeCheckout, checkoutJournalEvent, checkoutPurgePending, finishCheckoutLogout,
+  pendingCheckoutKey, readCheckout, withCheckoutLock, type CheckoutSnapshot, type JournalRow,
+} from "./checkoutJournal";
+import { checkoutErrorMessage, confirmedCheckoutError, isPromoError } from "./checkoutErrors";
+import { buildOrderToCreate, hasCreatedOrderIds, toOrderRequest } from "./orderCreatePayload";
+import { useCheckoutPreview } from "./useCheckoutPreview";
 import { useOrderCreateSideEffects } from "./useOrderCreateSideEffects";
-import type {
-  CheckoutResult,
-  OrderResult,
-  OrderToCreate,
-  UseOrderCreateSubmitProps,
-} from "./types";
+import type { CheckoutResult, OrderToCreate, UseOrderCreateSubmitProps } from "./types";
 
-const UNKNOWN_ERROR_MESSAGE = "Неизвестная ошибка";
-const UNKNOWN_PRODUCT_NAME = "Неизвестный товар";
-const NETWORK_ERROR_MESSAGE = "Ошибка сети";
-const NON_PURCHASABLE_PRODUCT_ERROR_MESSAGE =
-  "Этот товар сейчас недоступен для покупки";
+const noItems: ProductBasket[] = [];
+const storageError = "Не удалось открыть или обновить сохранённую попытку. Повторите проверку хранилища.";
+const busyError = "Оформление уже выполняется в другой вкладке. Проверьте состояние попытки.";
+const knownReceipts = new Map<string, number[]>();
 
-interface ProductSubmissionCheck {
-  canSubmit: boolean;
+function currentOrdersMatch(orders: readonly OrderToCreate[], quote: CheckoutQuote) {
+  const quantities = new Map(quote.items.map(line => [line.productId, line.count]));
+  return orders.length > 0 && orders.length === quantities.size &&
+    orders.every(order => quantities.get(order.productId) === order.count);
 }
 
-export const useOrderCreateSubmit = ({
-  cartItems,
-  checkoutState,
-  onSuccess,
-  onPartialSuccess,
-  onError,
-}: UseOrderCreateSubmitProps) => {
+function isRecoverable(snapshot: CheckoutSnapshot, key?: string) {
+  if (!snapshot || typeof snapshot.key !== "string" ||
+    (key !== undefined && key !== snapshot.key) ||
+    !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(snapshot.key) ||
+    !isCheckoutQuoteHeader(snapshot.quote) ||
+    !(snapshot.code === null || (typeof snapshot.code === "string" && /^[A-Z0-9_-]{1,64}$/.test(snapshot.code))) ||
+    !Array.isArray(snapshot.positions) || !snapshot.positions.length || typeof snapshot.body !== "string") return false;
+  try {
+    const orders = JSON.parse(snapshot.body);
+    return Array.isArray(orders) && orders.length === snapshot.positions.length && orders.every((order, index) => {
+      const position = snapshot.positions[index];
+      return order && position && positiveId(order.productId) && positiveId(order.count) &&
+        (index === 0 || orders[index - 1].productId < order.productId) &&
+        order.productId === position.productId && order.count === position.count &&
+        typeof position.productName === "string";
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function useOrderCreateSubmit({
+  buyerId, previewEnabled, cartItems = noItems, checkoutState, onSuccess, onError,
+}: UseOrderCreateSubmitProps) {
   const scope = usePrivateScope();
-  const attempt = getCheckoutAttempt(scope.signal);
-  const { pending: isSubmitting, uncertain: hasUncertainOrders } = useStore(attempt);
+  const client = useQueryClient();
+  const syncAfterSubmit = useOrderCreateSideEffects();
+  const [actor, setActor] = useState<CheckoutActor>();
+  const [journal, setJournal] = useState<JournalRow>();
+  const [previewRevision, setPreviewRevision] = useState<string>();
+  const [sessionChanged, setSessionChanged] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<CheckoutResult | null>(null);
-  const resultRef = useRef<CheckoutResult | null>(null);
-  const selectionRef = useRef<number[]>([]);
-  const successfulIds = useRef(new Set<number>());
-  const [retryMessage, setRetryMessage] = useState<string | null>(null);
-  const failedOrdersRef = useRef<OrderToCreate[]>([]);
-  const queryClient = useQueryClient();
-  const { getQuantity } = useCartQuantityStore();
-  const { syncAfterSubmit, notifySubmitResult } = useOrderCreateSideEffects({
-    onSuccess,
-    onPartialSuccess,
-    onError,
+  const [message, setMessage] = useState<string>();
+  const [reload, setReload] = useState(0);
+  const running = useRef(false);
+  const mounted = useRef(false);
+  const observedJournal = useRef<JournalRow>(undefined);
+  const preview = useCheckoutPreview(cartItems, actor,
+    previewEnabled && journal?.entry.kind === "empty" && !isSubmitting, previewRevision);
+  const latest = useRef({ quote: preview.quote, onSuccess, onError, preview });
+  useLayoutEffect(() => {
+    latest.current = { quote: preview.quote, onSuccess, onError, preview };
   });
-
-  const checkProductsForSubmission = useCallback(
-    (
-      productIds: number[],
-      fallbackItems: ProductBasket[],
-    ): ProductSubmissionCheck => {
-      const cartQueryState = queryClient.getQueryState(scope.key(cartKeys.all));
-
-      if (
-        cartQueryState?.fetchStatus === "fetching" ||
-        cartQueryState?.status === "error"
-      ) {
-        return { canSubmit: false };
-      }
-
-      const latestCartItems = queryClient.getQueryData<ProductBasket[]>(
-        scope.key(cartKeys.all),
-      );
-      const latestItemsById = latestCartItems
-        ? new Map(
-            latestCartItems.map((item) => [item.product.id, item] as const),
-          )
-        : null;
-      const fallbackItemsById = new Map(
-        fallbackItems.map((item) => [item.product.id, item] as const),
-      );
-      const resolvedItems = productIds.map((productId) =>
-        latestItemsById
-          ? latestItemsById.get(productId)
-          : fallbackItemsById.get(productId),
-      );
-
-      if (resolvedItems.some((item) => item === undefined)) {
-        return { canSubmit: false };
-      }
-
-      const quantityState = useCartQuantityStore.getState();
-      const localProductIds = new Set(
-        quantityState.items.map((item) => item.productId),
-      );
-
-      if (
-        productIds.some(
-          (productId) =>
-            !localProductIds.has(productId) ||
-            quantityState.syncStates[productId] === undefined ||
-            quantityState.getSyncStatus(productId) !== "synced",
-        )
-      ) {
-        return { canSubmit: false };
-      }
-
-      return {
-        canSubmit: resolvedItems.every(
-          (item) => item !== undefined && item.enoughStock !== false &&
-            item.count === quantityState.getQuantity(item.product.id) &&
-            Number.isSafeInteger(item.count) && item.count > 0,
-        ),
-      };
-    },
-    [scope, queryClient],
-  );
-
-  const refreshNonPurchasableProducts = useCallback(
-    async (productIds: readonly number[]) => {
-      await Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: scope.key(cartKeys.all) }),
-        queryClient.invalidateQueries({ queryKey: productKeys.all }),
-        ...productIds.map((productId) =>
-          queryClient.invalidateQueries({
-            queryKey: productKeys.detail(productId),
-          }),
-        ),
-      ]);
-    },
-    [scope, queryClient],
-  );
-
-  const createOrderPayload = useCallback(
-    (item: ProductBasket): OrderToCreate | null => {
-      return buildOrderToCreate({
-        item,
-        quantity: getQuantity(item.product.id),
-        addressId: checkoutState.selectedAddress?.id,
-        transferId: checkoutState.getTransferIdForSeller(item.product.sellerId),
-        comment: checkoutState.comment,
-        carrierDelivery: checkoutState.carrierDelivery,
-      });
-    },
-    [checkoutState, getQuantity],
-  );
-
-  const submitOrderBatch = useCallback(
-    async (orders: OrderToCreate[]): Promise<{ positions: OrderResult[]; batchError?: string }> => {
-      if (!scope.isCurrent()) throw new Error("Session ended");
-      const positions = orders.map(({ productId, productName }) => ({ productId, productName }));
-      try {
-        const response = await orderApi.createOrder(orders.map(toOrderRequest));
-        if (!hasCreatedOrderIds(response, orders.length)) {
-          return { positions: positions.map(position => ({
-            ...position,
-            status: "unknown",
-            errorMessage: "Сервер не подтвердил создание всех заказов. Проверьте покупки.",
-          })) };
-        }
-        return { positions: positions.map(position => ({ ...position, status: "success" })) };
-      } catch (error) {
-        const rejected = isConfirmedOrderRejection(error);
-        const unavailable = rejected && error.isCode(ErrorCodes.PRODUCT_NOT_PURCHASABLE);
-        const insufficientStock = rejected && (error.isCode("OUT_OF_STOCK") || error.isCode("NOT_ENOUGH_STOCK"));
-        if (scope.isCurrent() && (unavailable || insufficientStock)) {
-          await refreshNonPurchasableProducts(positions.map(position => position.productId));
-        }
-        // A batch error does not identify the affected positions or confirm a rollback.
-        if (orders.length > 1) {
-          return {
-            batchError: error instanceof Error ? error.message : UNKNOWN_ERROR_MESSAGE,
-            positions: positions.map(position => ({ ...position, status: "unknown" })),
-          };
-        }
-        return { positions: positions.map(position => ({
-          ...position,
-          status: rejected ? "error" : "unknown",
-          retryable: rejected && !unavailable && !insufficientStock,
-          errorCode: rejected ? error.code : undefined,
-          errorMessage: unavailable ? NON_PURCHASABLE_PRODUCT_ERROR_MESSAGE
-            : error instanceof Error ? error.message : UNKNOWN_ERROR_MESSAGE,
-        })) };
-      }
-    },
-    [refreshNonPurchasableProducts, scope],
-  );
-
-  const executeOrders = useCallback(
-    async (ordersToCreate: OrderToCreate[]): Promise<CheckoutResult> => {
-      const cart = useCartQuantityStore.getState();
-      for (const order of ordersToCreate) cart.beginCheckout(order.productId, order.productName);
-      const batches = ordersToCreate[0]?.deliveryCarrier
-        ? [ordersToCreate]
-        : ordersToCreate.map(order => [order]);
-      const results = await Promise.allSettled(batches.map(submitOrderBatch));
-      const positions = results.flatMap<PromiseSettledResult<OrderResult>>((result, index) =>
-        result.status === "fulfilled"
-          ? result.value.positions.map(value => ({ status: "fulfilled", value }))
-          : batches[index].map(() => result),
-      );
-
-      const result = buildCheckoutResult(positions, {
-        totalCount: ordersToCreate.length,
-        unknownProductName: UNKNOWN_PRODUCT_NAME,
-        networkErrorMessage: NETWORK_ERROR_MESSAGE,
-        orders: ordersToCreate,
-      });
-      const batch = results[0];
-      if (batch?.status === "fulfilled" && batch.value.batchError) result.batchError = batch.value.batchError;
-      if (!scope.isCurrent()) return result;
-      attempt.setState({ uncertain: result.failed.some(item => item.status === "unknown") });
-      await syncAfterSubmit();
-      if (!scope.isCurrent()) return result;
-      for (const item of result.failed) cart.finishCheckout(item.productId, false);
-      for (const item of result.success) {
-        if (cart.finishCheckout(item.productId, true)) successfulIds.current.add(item.productId);
-        else item.cartItemChanged = true;
-      }
-      return result;
-    },
-    [attempt, scope, submitOrderBatch, syncAfterSubmit],
-  );
-
-  const handleSubmit = useCallback(async () => {
-    const selectedCartItems = (cartItems ?? []).filter(item => !successfulIds.current.has(item.product.id));
-    const selectedProductIds = selectedCartItems.map(
-      (item) => item.product.id,
-    );
-
-    const submissionCheck = checkProductsForSubmission(
-      selectedProductIds,
-      selectedCartItems,
-    );
-
-    if (
-      !scope.isCurrent() || attempt.getState().pending || attempt.getState().uncertain ||
-      selectedCartItems.length === 0 ||
-      !checkoutState.isReadyToSubmit ||
-      !submissionCheck.canSubmit
-    ) {
-      return;
-    }
-
-    attempt.setState({ pending: true });
-    selectionRef.current = selectedProductIds;
-    setRetryMessage(null);
-    setSubmitResult(null);
-
-    try {
-      const ordersToCreate = selectedCartItems.map(createOrderPayload).filter(order => order !== null);
-      if (ordersToCreate.length !== selectedCartItems.length) return;
-      const checkoutResult = await executeOrders(ordersToCreate);
-      if (!scope.isCurrent()) return;
-      resultRef.current = checkoutResult;
-
-      failedOrdersRef.current = getFailedOrders(
-        ordersToCreate,
-        checkoutResult.failed,
-      );
-      setSubmitResult(checkoutResult);
-      notifySubmitResult(checkoutResult);
-
-      return checkoutResult;
-    } finally {
-      attempt.setState({ pending: false });
-    }
-  }, [
-    attempt,
-    scope,
-    cartItems,
-    checkProductsForSubmission,
-    checkoutState.isReadyToSubmit,
-    createOrderPayload,
-    executeOrders,
-    notifySubmitResult,
-  ]);
-
-  const retryFailed = useCallback(async () => {
-    const resultBeforeRetry = resultRef.current;
-    if (
-      !scope.isCurrent() || attempt.getState().pending || attempt.getState().uncertain ||
-      !resultBeforeRetry ||
-      resultBeforeRetry.failed.length === 0
-    ) {
-      return;
-    }
-
-    const retryOrders = failedOrdersRef.current;
-    const retryProductIds = retryOrders.map((order) => order.productId);
-    const fallbackItems = cartItems ?? [];
-
-    const submissionCheck = checkProductsForSubmission(
-      retryProductIds,
-      fallbackItems,
-    );
-
-    const selectedItems = fallbackItems.filter(item => !successfulIds.current.has(item.product.id));
-    const expectedSelection = selectionRef.current.filter(id => !successfulIds.current.has(id));
-    const unchanged = selectedItems.length === expectedSelection.length &&
-      selectedItems.every(item => expectedSelection.includes(item.product.id)) &&
-      retryOrders.every(order => {
-        const item = selectedItems.find(item => item.product.id === order.productId);
-        if (!item) return false;
-        const current = createOrderPayload(item);
-        return current !== null && current.count === order.count && current.addressId === order.addressId &&
-          current.transferId === order.transferId && current.comment === order.comment &&
-          current.deliveryCarrier === order.deliveryCarrier && current.deliveryAddress === order.deliveryAddress;
-      });
-    if (retryOrders.length === 0) return resultBeforeRetry;
-    if (!checkoutState.isReadyToSubmit || !submissionCheck.canSubmit || !unchanged) {
-      failedOrdersRef.current = [];
-      const staleResult = { ...resultBeforeRetry, failed: resultBeforeRetry.failed.map(item => ({ ...item, retryable: false })) };
-      resultRef.current = staleResult;
-      setSubmitResult(staleResult);
-      setRetryMessage("Параметры заказа изменились или ещё не проверены. Вернитесь к оформлению и проверьте товары, адрес и доставку.");
-      return resultBeforeRetry;
-    }
-
-    attempt.setState({ pending: true });
-
-    try {
-      const retryResult = await executeOrders(retryOrders);
-      if (!scope.isCurrent()) return;
-      const updatedResult = mergeCheckoutResults(
-        resultBeforeRetry,
-        retryResult,
-      );
-
-      failedOrdersRef.current = getFailedOrders(
-        retryOrders,
-        retryResult.failed,
-      );
-      resultRef.current = updatedResult;
-      setSubmitResult(updatedResult);
-      notifySubmitResult(updatedResult);
-
-      return updatedResult;
-    } finally {
-      attempt.setState({ pending: false });
-    }
-  }, [
-    attempt,
-    scope,
-    checkoutState,
-    createOrderPayload,
-    cartItems,
-    checkProductsForSubmission,
-    executeOrders,
-    notifySubmitResult,
-  ]);
-
-  const clearResult = useCallback(() => {
-    failedOrdersRef.current = [];
-    resultRef.current = null;
-    setRetryMessage(null);
-    setSubmitResult(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
 
+  useEffect(() => {
+    if (!positiveId(buyerId) || !scope.isCurrent()) return;
+    const authSignal = useAuthStore.getState().getSessionSignal();
+    let epoch: string | null;
+    try {
+      epoch = readBrowserSession();
+    } catch {
+      queueMicrotask(() => { if (scope.isCurrent()) setMessage(storageError); });
+      return;
+    }
+    const binding = {
+      id: buyerId,
+      isCurrent: () => {
+        try {
+          return scope.isCurrent() && !authSignal.aborted && currentBrowserActor() === buyerId &&
+            epoch === readBrowserSession() && !checkoutPurgePending(buyerId);
+        } catch { return false; }
+      },
+    };
+    let stopped = false;
+    let readNumber = 0;
+    function revoke() {
+      observedJournal.current = undefined;
+      setActor(undefined);
+      setJournal(undefined);
+      setSessionChanged(true);
+    }
+    async function read() {
+      const number = ++readNumber;
+      const isCurrent = () => !stopped && number === readNumber && binding.isCurrent();
+      let checkingCart = false;
+      try {
+        if (!navigator.locks) throw new Error(storageError);
+        await finishCheckoutLogout(binding.id);
+        const backend = await getApiBaseUrl();
+        if (stopped || number !== readNumber) return;
+        if (!binding.isCurrent()) {
+          if (scope.isCurrent()) revoke();
+          return;
+        }
+        const row = await readCheckout(binding.id, backend);
+        if (!isCurrent()) return;
+
+        const observed = observedJournal.current;
+        if (row.entry.kind === "empty" && row.revision &&
+          (observed?.revision !== row.revision || observed?.owner !== row.owner || observed?.backend !== row.backend)) {
+          // A quote only prices the submitted items. It cannot tell us whether another tab removed them.
+          setJournal(undefined);
+          setPreviewRevision(undefined);
+          checkingCart = true;
+          const cartQuery = { queryKey: scope.key(cartKeys.all), exact: true };
+          await client.cancelQueries(cartQuery);
+          if (!isCurrent()) return;
+          await client.invalidateQueries(cartQuery, { throwOnError: true });
+          if (!isCurrent()) return;
+          void syncAfterSubmit([], binding.isCurrent, false);
+        }
+
+        observedJournal.current = row;
+        setActor(binding);
+        setJournal(row);
+        if (row.entry.kind === "empty") setPreviewRevision(row.revision);
+        setMessage(undefined);
+      } catch {
+        if (!stopped && number === readNumber && scope.isCurrent()) {
+          setJournal(undefined);
+          setPreviewRevision(undefined);
+          setMessage(checkingCart ? "Не удалось обновить корзину после предыдущего оформления. Повторите проверку." : storageError);
+        }
+      }
+    }
+    const refresh = (event: StorageEvent) => {
+      if (event.key === browserSessionKey || event.key === null) {
+        if (!binding.isCurrent()) revoke();
+      } else if (event.key === checkoutJournalEvent) {
+        void read();
+      }
+    };
+    const focus = () => { if (!running.current) void read(); };
+    void read();
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", focus);
+    return () => {
+      stopped = true;
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", focus);
+    };
+  }, [buyerId, scope, reload, syncAfterSubmit, client]);
+
+  const ready = !!(actor && journal?.entry.kind === "empty" && actor.id === buyerId && preview.quote);
+
+  function makeSnapshot(quote: CheckoutQuote) {
+    const key = scope.key(cartKeys.all);
+    const state = client.getQueryState(key);
+    const cart = useCartQuantityStore.getState();
+    const latestItems = client.getQueryData<ProductBasket[]>(key);
+    if (!latestItems || state?.fetchStatus !== "idle" || state.status !== "success") return;
+    const byId = new Map(latestItems.map(item => [item.product.id, item]));
+    if (byId.size !== latestItems.length) return;
+    const orders: OrderToCreate[] = [];
+    for (const original of cartItems) {
+      const item = byId.get(original.product.id);
+      if (!item || item.product.sellerId === buyerId || item.enoughStock === false) return;
+      const quantity = cart.getQuantity(item.product.id);
+      if (cart.syncStates[item.product.id]?.status !== "synced" || item.count !== quantity ||
+        original.count !== quantity || !positiveId(quantity)) return;
+      const order = buildOrderToCreate({ item, quantity, addressId: checkoutState.selectedAddress?.id,
+        transferId: checkoutState.getTransferIdForSeller(item.product.sellerId), comment: checkoutState.comment,
+        carrierDelivery: checkoutState.carrierDelivery });
+      if (!order) return;
+      orders.push(order);
+    }
+    orders.sort((a, b) => a.productId - b.productId);
+    if (!currentOrdersMatch(orders, quote)) return;
+    return {
+      key: crypto.randomUUID(), quote: quote.quote, code: quote.code, quoted: quote,
+      body: JSON.stringify(orders.map(toOrderRequest)),
+      positions: orders.map(({ productId, productName, count }) => ({
+        productId, productName, count, hasPrepayment: (byId.get(productId)?.product.prepaymentAmount ?? 0) > 0,
+      })),
+    };
+  }
+
+  async function run(action: "submit" | "retry" | "resolve") {
+    if (running.current || !actor?.isCurrent() || !journal || actor.id !== buyerId) return;
+    const quote = preview.quote;
+    if (action === "submit" && (!ready || !checkoutState.isReadyToSubmit || !quote)) return;
+    if (action === "retry" && journal.entry.kind !== "pending") return;
+    if (action === "resolve" && (journal.entry.kind === "empty" ||
+      (journal.entry.kind === "review" && !journal.entry.key) ||
+      (journal.entry.kind === "pending" && (!pendingCheckoutKey(journal.entry) ||
+        isRecoverable(journal.entry.snapshot, pendingCheckoutKey(journal.entry)))))) return;
+
+    running.current = true;
+    setMessage(undefined);
+    setIsSubmitting(true);
+    const isCurrent = () => actor.isCurrent() && scope.isCurrent();
+    const publish = (row: JournalRow) => {
+      if (!mounted.current || !isCurrent()) return;
+      observedJournal.current = row;
+      setJournal(row);
+      if (row.entry.kind === "empty") setPreviewRevision(row.revision);
+    };
+    const inform = (result: CheckoutResult, success: boolean) => {
+      if (!mounted.current || !isCurrent()) return;
+      setSubmitResult(result);
+      if (success) latest.current.onSuccess(result);
+      else latest.current.onError(result);
+    };
+
+    try {
+      const snapshot = action === "submit" && quote ? makeSnapshot(quote) : undefined;
+      if (action === "submit" && !snapshot) return;
+      const completed = await withCheckoutLock(journal.owner, journal.backend, async () => {
+        let row = await readCheckout(journal.owner, journal.backend);
+        if (!isCurrent()) return true;
+        if (row.revision !== journal.revision) {
+          setJournal(undefined);
+          setPreviewRevision(undefined);
+          setMessage("Состояние оформления изменилось. Проверьте текущий расчёт или покупку.");
+          setReload(value => value + 1);
+          return true;
+        }
+        if (action === "resolve") {
+          publish(await changeCheckout(row, { kind: "empty" }, isCurrent));
+          await syncAfterSubmit([], isCurrent);
+          return true;
+        }
+        if (snapshot && row.entry.kind === "empty") {
+          if (latest.current.quote !== quote) return true;
+          row = await changeCheckout(row, { kind: "pending", key: snapshot.key, snapshot }, isCurrent);
+          publish(row);
+        }
+        if (row.entry.kind !== "pending") return true;
+        const stored = row.entry.snapshot;
+        if (!isRecoverable(stored, pendingCheckoutKey(row.entry))) return true;
+        if (!isCurrent() || actor.id !== row.owner || actor.id !== buyerId) return true;
+        if (snapshot) {
+          const currentCart = client.getQueryState<ProductBasket[]>(scope.key(cartKeys.all));
+          const quantities = useCartQuantityStore.getState();
+          const cannotSend = currentCart?.status !== "success" || currentCart.fetchStatus !== "idle" ||
+            snapshot.positions.some(({ productId, count }) =>
+              !currentCart.data?.some(item => item.product.id === productId && item.count === count &&
+                item.enoughStock !== false && item.product.sellerId !== buyerId) ||
+              quantities.syncStates[productId]?.status !== "synced" || quantities.getQuantity(productId) !== count);
+          if (latest.current.quote !== quote || cannotSend) {
+            publish(await changeCheckout(row, { kind: "empty" }, isCurrent));
+            return true;
+          }
+          for (const position of snapshot.positions) {
+            useCartQuantityStore.getState().beginCheckout(position.productId, position.productName, snapshot.key);
+          }
+        }
+
+        const products = stored.positions.map(position => position.productId);
+        const receiptKey = JSON.stringify([row.backend, row.owner, stored.key]);
+        let response: unknown;
+        try {
+          response = knownReceipts.get(receiptKey) ?? await orderApi.createOrder(stored.body, {
+            quote: stored.quote, code: stored.code, key: stored.key, actor, signal: scope.signal,
+          });
+        } catch (error) {
+          if (!isCurrent() || !confirmedCheckoutError(error)) return true;
+          if (error.code === "CHECKOUT_REQUEST_KEY_CONFLICT") {
+            publish(await changeCheckout(row, { kind: "review", reason: "conflict", key: stored.key }, isCurrent));
+            return true;
+          }
+          const errorMessage = checkoutErrorMessage(error);
+          const refreshQuote = error.code === "CHECKOUT_QUOTE_STALE" || error.code === "CHECKOUT_QUOTE_REQUIRED";
+          if (mounted.current) latest.current.preview.reject(stored.code, errorMessage, refreshQuote, stored.quoted);
+          for (const id of products) useCartQuantityStore.getState().finishCheckout(id, false, stored.key);
+          publish(await changeCheckout(row, { kind: "empty" }, isCurrent));
+          if (isPromoError(error.code) || refreshQuote) return true;
+          inform({ success: [], failed: stored.positions.map(position => ({ ...position, status: "error" })),
+            successCount: 0, totalCount: products.length, batchError: errorMessage }, false);
+          await syncAfterSubmit(products, isCurrent);
+          return true;
+        }
+        if (!isCurrent() || !hasCreatedOrderIds(response, products.length)) return true;
+
+        knownReceipts.set(receiptKey, response);
+        const cartKey = scope.key(cartKeys.all);
+        const oldUpdateCount = client.getQueryState(cartKey)?.dataUpdateCount;
+        const synchronization = syncAfterSubmit(products, isCurrent);
+        let settled = false;
+        try {
+          publish(await changeCheckout(row, { kind: "empty" }, isCurrent));
+          knownReceipts.delete(receiptKey);
+          settled = true;
+        } catch {
+          if (mounted.current && isCurrent()) setMessage("Заказы оформлены. Не удалось завершить запись о попытке в браузере.");
+        }
+        await synchronization;
+        if (!isCurrent()) return true;
+        const cart = useCartQuantityStore.getState();
+        const refreshedCart = client.getQueryState<ProductBasket[]>(cartKey);
+        const freshRead = refreshedCart?.status === "success" && refreshedCart.dataUpdateCount !== oldUpdateCount;
+        const success = stored.positions.map((position, index) => {
+          const reappeared = freshRead && refreshedCart.data?.some(item => item.product.id === position.productId);
+          const remove = settled && snapshot !== undefined && !reappeared;
+          const cleaned = cart.finishCheckout(position.productId, remove, stored.key);
+          return {
+            ...position, status: "success" as const, orderId: response[index],
+            cartItemChanged: remove ? !cleaned : useCartQuantityStore.getState().items.some(item => item.productId === position.productId),
+          };
+        });
+        if (mounted.current) latest.current.preview.resetConfirmation();
+        inform({ success, failed: [], successCount: success.length, totalCount: success.length }, true);
+        return true;
+      });
+      if (completed === undefined && isCurrent()) setMessage(busyError);
+    } catch {
+      if (isCurrent()) setMessage(storageError);
+    } finally {
+      running.current = false;
+      if (mounted.current && scope.isCurrent()) setIsSubmitting(false);
+    }
+  }
+
+  const entry = journal?.entry;
+  const pendingKey = entry?.kind === "pending" ? pendingCheckoutKey(entry) : undefined;
+  const recovery = entry?.kind === "review" ? entry :
+    entry?.kind === "pending" ? { key: pendingKey, reason: isRecoverable(entry.snapshot, pendingKey) ? "retry" as const : "missing" as const } : undefined;
   return {
-    handleSubmit,
-    retryFailed,
-    isSubmitting,
-    submitResult,
-    clearResult,
-    hasUncertainOrders,
-    retryMessage,
+    preview, ready, recovery, isSubmitting, submitResult, message, sessionChanged,
+    isCheckingJournal: !journal && !message,
+    handleSubmit: () => run("submit"),
+    retry: () => run("retry"),
+    resolve: () => run("resolve"),
+    reloadJournal: () => setReload(value => value + 1),
+    clearResult: () => setSubmitResult(null),
   };
-};
+}

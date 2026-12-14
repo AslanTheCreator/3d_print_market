@@ -4,11 +4,22 @@ import { mkdir, writeFile } from "node:fs/promises";
 import net from "node:net";
 
 export const output = ".cache/backend-stage12";
-export async function connectDev() {
+export async function connectDev({ requireCheckout = false } = {}) {
   assert.equal(process.env.FIGURZILLA_DEV_INTEGRATION, "true", "Explicit DEV integration opt-in required");
   process.loadEnvFile(".env.local");
-  const runtime = JSON.parse(execFileSync("docker", ["inspect", "3d_print_market-backend-1", "--format", "{{json .Config.Env}}"], { encoding: "utf8" }));
+  const container = process.env.FIGURZILLA_DEV_BACKEND_CONTAINER ?? "3d_print_market-backend-1";
+  const port = Number(process.env.FIGURZILLA_DEV_BACKEND_PORT ?? 8081);
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, "Invalid local DEV backend port");
+  const backend = `http://localhost:${port}`;
+  const published = JSON.parse(execFileSync("docker", ["inspect", container, "--format", "{{json .NetworkSettings.Ports}}"], { encoding: "utf8" }));
+  assert.ok(published?.["8081/tcp"]?.some(binding => Number(binding.HostPort) === port), "DEV backend port does not match the checked container");
+  const runtime = JSON.parse(execFileSync("docker", ["inspect", container, "--format", "{{json .Config.Env}}"], { encoding: "utf8" }));
   const env = Object.fromEntries(runtime.map(value => value.split(/=(.*)/s).slice(0, 2)));
+  if (requireCheckout) {
+    const image = execFileSync("docker", ["inspect", container, "--format", "{{.Config.Image}}"], { encoding: "utf8" }).trim();
+    assert.equal(image, "ready555/model_store:v1.42");
+    assert.ok((env.SPRING_PROFILES_ACTIVE ?? "").split(",").includes("legacy"), "Expected explicit Java legacy profile");
+  }
   assert.equal(env.SPRING_MAIL_HOST, "host.docker.internal", "External SMTP must be disconnected");
   assert.equal(env.SPRING_MAIL_PORT, "2525");
   assert.ok(/^r2dbc:postgresql:\/\/db:5432\/model_store(?:\?|$)/.test(env.SPRING_R2DBC_URL ?? ""), "Expected local DEV database");
@@ -23,16 +34,16 @@ export async function connectDev() {
       if (valid) resolve(); else reject(new Error("Unexpected DEV SMTP sink"));
     });
   });
-  const marker = `S12-${Date.now()}`;
+  const marker = `${requireCheckout ? "F15F16" : "S12"}-${Date.now()}`;
   /** @type {{marker: string, products: number[], orders: number[], images: number[], cases: number[], transfers: number[], checks: object[]}} */
   const manifest = { marker, products: [], orders: [], images: [], cases: [], transfers: [], checks: [] };
   /** @type {Record<string, {access_token: string, refresh_token: string}>} */
   const sessions = {};
-  async function request(role, path, body, method, multipart) {
-    const headers = {};
+  async function request(role, path, body, method, multipart, requestHeaders = {}) {
+    const headers = { ...requestHeaders };
     if (sessions[role]) headers.Authorization = `Bearer ${sessions[role].access_token}`;
     if (body !== undefined && !multipart) headers["Content-Type"] = "application/json";
-    const response = await fetch(`http://localhost:8081${path}`, {
+    const response = await fetch(`${backend}${path}`, {
       method: method ?? (body === undefined ? "GET" : "POST"), headers,
       ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }),
       redirect: "error", signal: AbortSignal.timeout(20_000),
@@ -52,15 +63,23 @@ export async function connectDev() {
     ["seller", "CODEX_TEST_BUYER_LOGIN", "CODEX_TEST_BUYER_PASSWORD"],
     ["buyer", "CODEX_TEST_SELLER_LOGIN", "CODEX_TEST_SELLER_PASSWORD"],
   ]) sessions[role] = success(await request(null, "/auth/login", { mail: process.env[login], password: process.env[password] }));
-  for (const [role, agent] of [["agent", 2], ["outsider", 3]]) {
-    const pair = success(await request("admin", `/admin/actions/agents/${agent}/token`, undefined, "POST"));
-    sessions[role] = { access_token: pair.accessToken, refresh_token: pair.refreshToken };
+  if (!requireCheckout) {
+    for (const [role, agent] of [["agent", 2], ["outsider", 3]]) {
+      const pair = success(await request("admin", `/admin/actions/agents/${agent}/token`, undefined, "POST"));
+      sessions[role] = { access_token: pair.accessToken, refresh_token: pair.refreshToken };
+    }
   }
   /** @type {Record<string, {id: number, role: string}>} */
   const profiles = {};
   for (const role of ["admin", "seller", "buyer"]) profiles[role] = success(await request(role, "/auth/profile"));
   assert.equal(profiles.admin.role, "ADMIN");
-  assert.equal(profiles.seller.id, 18); assert.equal(profiles.buyer.id, 14);
+  if (requireCheckout) {
+    const actors = Object.values(profiles).map(profile => profile.id);
+    assert.ok(actors.every(id => Number.isSafeInteger(id) && id > 0));
+    assert.equal(new Set(actors).size, 3, "Checkout needs three distinct DEV accounts");
+  } else {
+    assert.equal(profiles.seller.id, 18); assert.equal(profiles.buyer.id, 14);
+  }
   await mkdir(`${output}/manifests`, { recursive: true });
   const save = () => writeFile(`${output}/manifests/${marker}.json`, JSON.stringify(manifest, null, 2));
   async function product(availability = "PURCHASABLE", extra = {}, role = "seller") {
@@ -117,7 +136,7 @@ export async function connectDev() {
     assert.equal(success(await request("admin", `/admin/actions/giveaways/${id}`)).product.id, id); return id;
   }
   async function refresh(role) {
-    const response = await fetch("http://localhost:8081/auth/refresh", { method: "POST", headers: { "X-Refresh-Token": sessions[role].refresh_token }, signal: AbortSignal.timeout(20_000) });
+    const response = await fetch(`${backend}/auth/refresh`, { method: "POST", headers: { "X-Refresh-Token": sessions[role].refresh_token }, signal: AbortSignal.timeout(20_000) });
     manifest.checks.push({ method: "POST", path: "/auth/refresh", role, status: response.status });
     assert.equal(response.status, 200);
     const raw = await response.text();

@@ -1,11 +1,14 @@
 "use client";
 
 import { ReactNode, useEffect } from "react";
-import { useAuthStore, useTokenRefresh } from "@/entities/session";
+import { registerLogoutCleanup, useAuthStore, useTokenRefresh } from "@/entities/session";
 import { registerAuthSessionAdapter } from "@/shared/api";
+import { purgeCheckoutOnLogout } from "@/features/order-create";
+
+registerLogoutCleanup(purgeCheckoutOnLogout);
 
 const expireSession = () => {
-  useAuthStore.getState().logout();
+  useAuthStore.getState().expireSession();
 
   if (typeof window !== "undefined") {
     window.location.assign(new URL("/auth/login", window.location.origin));

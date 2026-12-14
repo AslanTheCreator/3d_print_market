@@ -63,10 +63,10 @@ export const DashboardMobileNavigation = () => {
   const { showNotification } = useNotification();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      logout();
+      await logout();
       router.push("/auth/login");
     } catch {
       setIsLoggingOut(false);

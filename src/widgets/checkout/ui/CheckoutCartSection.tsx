@@ -5,10 +5,12 @@ import { Box, Checkbox, Paper, Stack, Typography, alpha, useTheme } from "@mui/m
 import { useCartItemRemoval } from "@/entities/cart";
 import { useNotification } from "@/shared/ui/notification";
 import type { Transfer } from "@/entities/transfer";
+import type { CheckoutQuoteLine } from "@/entities/order";
 import type { SellerCheckoutGroup } from "../model/types";
 import { CheckoutSellerGroupCard } from "./CheckoutSellerGroupCard";
 
 interface CheckoutCartSectionProps {
+  quoteLines?: readonly CheckoutQuoteLine[];
   showSellerDelivery: boolean;
   sellerGroups: SellerCheckoutGroup[];
   selectedProductIds: Set<number>;
@@ -21,6 +23,7 @@ interface CheckoutCartSectionProps {
 }
 
 export const CheckoutCartSection = ({
+  quoteLines,
   showSellerDelivery,
   sellerGroups,
   selectedProductIds,
@@ -98,6 +101,7 @@ export const CheckoutCartSection = ({
       <Stack spacing={2}>
         {sellerGroups.map((group) => (
           <CheckoutSellerGroupCard
+            quoteLines={quoteLines}
             showSellerDelivery={showSellerDelivery}
             key={group.sellerId}
             group={group}

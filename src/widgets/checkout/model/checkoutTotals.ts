@@ -1,58 +1,37 @@
-import { ProductBasket } from "@/entities/cart";
-import { Currency } from "@/shared/types";
-import { Transfer } from "@/entities/transfer";
+import { checkoutMinorUnits, formatCheckoutMoney, type CheckoutQuoteLine } from "@/entities/order";
+import type { Currency } from "@/shared/types";
+import type { SelectedSellerDelivery } from "./types";
 
-interface QuantityItem {
-  productId: number;
-  quantity: number;
+function add(totals: Map<Currency, bigint>, currency: Currency, amount: bigint) {
+  totals.set(currency, (totals.get(currency) ?? BigInt(0)) + amount);
 }
 
-interface CalculateCheckoutTotalsProps {
-  cartItems: ProductBasket[];
-  quantityItems: QuantityItem[];
-  deliveryTransfers: Transfer[];
+export function deliveryMinorUnits(price: number): bigint | null {
+  if (!Number.isFinite(price) || price < 0 || !Number.isSafeInteger(Math.round(price * 100))) return null;
+  return checkoutMinorUnits(price.toFixed(2));
 }
 
-export interface CheckoutTotals {
-  itemsCount: number;
-  productTotals: Map<Currency, number>;
-  deliveryTotals: Map<Currency, number>;
-  orderTotals: Map<Currency, number>;
+export function calculateCheckoutTotals(lines: readonly CheckoutQuoteLine[], deliveries: readonly SelectedSellerDelivery[]) {
+  const original = new Map<Currency, bigint>();
+  const discounts = new Map<Currency, bigint>();
+  const goods = new Map<Currency, bigint>();
+  const delivery = new Map<Currency, bigint>();
+  for (const line of lines) {
+    add(original, line.currency, checkoutMinorUnits(line.originalGoodsAmount)!);
+    add(goods, line.currency, checkoutMinorUnits(line.goodsAmount)!);
+    const discount = checkoutMinorUnits(line.discountAmount)!;
+    if (discount > BigInt(0)) add(discounts, line.currency, discount);
+  }
+  const total = new Map(goods);
+  for (const { transfer } of deliveries) {
+    const amount = deliveryMinorUnits(transfer.price);
+    if (amount === null) continue;
+    add(delivery, transfer.currency, amount);
+    add(total, transfer.currency, amount);
+  }
+  return { original, discounts, goods, delivery, total };
 }
 
-export const calculateCheckoutTotals = ({
-  cartItems,
-  quantityItems,
-  deliveryTransfers,
-}: CalculateCheckoutTotalsProps): CheckoutTotals => {
-  const quantitiesByProductId = new Map(
-    quantityItems.map((item) => [item.productId, item.quantity]),
-  );
-  const productTotals = new Map<Currency, number>();
-  const deliveryTotals = new Map<Currency, number>();
-  let itemsCount = 0;
-
-  for (const item of cartItems) {
-    const quantity = quantitiesByProductId.get(item.product.id) ?? 1;
-    const currentTotal = productTotals.get(item.product.currency) ?? 0;
-
-    productTotals.set(
-      item.product.currency,
-      currentTotal + item.product.price * quantity,
-    );
-    itemsCount += quantity;
-  }
-
-  for (const transfer of deliveryTransfers) {
-    const currentTotal = deliveryTotals.get(transfer.currency) ?? 0;
-    deliveryTotals.set(transfer.currency, currentTotal + transfer.price);
-  }
-
-  const orderTotals = new Map(productTotals);
-
-  for (const [currency, deliveryTotal] of deliveryTotals) {
-    orderTotals.set(currency, (orderTotals.get(currency) ?? 0) + deliveryTotal);
-  }
-
-  return { itemsCount, productTotals, deliveryTotals, orderTotals };
-};
+export function formatCheckoutTotals(totals: ReadonlyMap<Currency, bigint>) {
+  return [...totals].map(([currency, value]) => formatCheckoutMoney(value, currency)).join(" · ") || "—";
+}

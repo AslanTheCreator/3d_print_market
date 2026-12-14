@@ -1,3 +1,4 @@
+import { checkoutFixtureToken, expectCheckoutHeaders, setupCheckoutPreview } from "./helpers/checkout";
 import {
   expect,
   type BrowserContext,
@@ -8,7 +9,7 @@ import {
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type",
+  "Access-Control-Allow-Headers": "authorization, content-type, x-checkout-quote, idempotency-key, x-promo-code",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -23,7 +24,7 @@ const authenticate = async (
   await context.addCookies([
     {
       name: "access_token",
-      value: "checkout-test-access-token",
+      value: checkoutFixtureToken(30),
       url: baseURL,
     },
   ]);
@@ -129,10 +130,11 @@ test("selects delivery independently for each seller", async ({
       enoughStock: true,
     },
   ];
-  const createdOrders: unknown[] = [];
-  let orderResponseMode: "partial" | "failure" | "success" = "partial";
+  const createdOrders: { productId: number; count: number; addressId: number; transferId: number; comment: string }[][] = [];
+  let orderResponseMode: "failure" | "success" = "failure";
 
   await page.route("**/basket/find", (route) => fulfillJson(route, cartItems));
+  await setupCheckoutPreview(page, () => cartItems, fulfillJson);
   await page.route("**/auth/profile", (route) =>
     fulfillJson(route, {
       id: 30,
@@ -200,18 +202,13 @@ test("selects delivery independently for each seller", async ({
       return;
     }
 
-    const requestBody = route.request().postDataJSON() as Array<{
-      productId: number;
-    }>;
+    const requestBody = route.request().postDataJSON() as typeof createdOrders[number];
+    expectCheckoutHeaders(route);
     createdOrders.push(requestBody);
 
-    if (orderResponseMode === "partial" && requestBody[0]?.productId === 1) {
-      await fulfillJson(route, [createdOrders.length]);
-      return;
-    }
-
     if (orderResponseMode === "success") {
-      await fulfillJson(route, [createdOrders.length]);
+      for (const { productId } of requestBody) cartItems.splice(cartItems.findIndex(x => x.product.id === productId), 1);
+      await fulfillJson(route, requestBody.map(({ productId }) => 100 + productId));
       return;
     }
 
@@ -292,111 +289,19 @@ test("selects delivery independently for each seller", async ({
   await expect(submitButton).toBeEnabled();
 
   await submitButton.click();
-  await expect.poll(() => createdOrders.length).toBe(3);
-  await expect(page.getByTestId("checkout-result-title")).toHaveText(
-    "Часть заказов оформлена",
-  );
-
-  const returnToCheckoutButton = page.getByRole("button", {
-    name: "Вернуться к оформлению",
-  });
-  await returnToCheckoutButton.click();
-
-  await expect(page.getByTestId("checkout-result-dialog")).toHaveCount(0);
-  await expect(
-    page.getByRole("heading", { name: "Оформление заказа" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("checkbox", { name: "Выбрать товар Товар 1" }),
-  ).toHaveCount(0);
-  await expect(submitButton).toBeEnabled();
-
-  orderResponseMode = "failure";
-  await submitButton.click();
-  await expect.poll(() => createdOrders.length).toBe(5);
-  await expect(page.getByTestId("checkout-result-title")).toHaveText(
-    "Не удалось оформить заказы",
-  );
-  expect(
-    createdOrders
-      .slice(3, 5)
-      .map((requestBody) => {
-        const [order] = requestBody as Array<{
-          productId: number;
-          count: number;
-        }>;
-        return [order.productId, order.count] as const;
-      })
-      .sort(([left], [right]) => left - right),
-  ).toEqual([
-    [2, 1],
-    [3, 1],
+  await expect.poll(() => createdOrders.length).toBe(1);
+  await expect(page.getByTestId("checkout-result-title")).toHaveText("Не удалось оформить заказы");
+  expect(createdOrders[0].map(({ productId, transferId, addressId }) => [productId, transferId, addressId])).toEqual([
+    [1, 101, 50], [2, 101, 50], [3, 201, 50],
   ]);
-
-  const retryButton = page.getByRole("button", {
-    name: "Повторить для неудачных",
-  });
-  await retryButton.click();
-  await expect.poll(() => createdOrders.length).toBe(7);
-  await expect(page.getByText("Не удалось оформить (2)")).toBeVisible();
-  expect(
-    createdOrders
-      .slice(5, 7)
-      .map((requestBody) => {
-        const [order] = requestBody as Array<{
-          productId: number;
-          count: number;
-        }>;
-        return [order.productId, order.count] as const;
-      })
-      .sort(([left], [right]) => left - right),
-  ).toEqual([
-    [2, 1],
-    [3, 1],
-  ]);
-
+  await page.getByRole("button", { name: "Вернуться к оформлению" }).click();
+  await expect(page.getByRole("checkbox", { name: "Выбрать товар Товар 1" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Выбрать товар Товар 2" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Выбрать товар Товар 3" })).toBeChecked();
   orderResponseMode = "success";
-  await retryButton.click();
-  await expect.poll(() => createdOrders.length).toBe(9);
-  await expect(page.getByTestId("checkout-result-title")).toHaveText(
-    "Заказы успешно оформлены!",
-  );
-  await expect(
-    page.getByText(
-      'Все 2 заказа успешно оформлены. Вы можете отслеживать их статус в разделе "Мои покупки".',
-    ),
-  ).toBeVisible();
-  expect(
-    createdOrders
-      .slice(7, 9)
-      .map((requestBody) => {
-        const [order] = requestBody as Array<{
-          productId: number;
-          count: number;
-        }>;
-        return [order.productId, order.count] as const;
-      })
-      .sort(([left], [right]) => left - right),
-  ).toEqual([
-    [2, 1],
-    [3, 1],
-  ]);
-
-  const transferByProduct = new Map(
-    createdOrders.slice(0, 3).map((requestBody) => {
-      const [order] = requestBody as Array<{
-        productId: number;
-        transferId: number;
-      }>;
-      return [order.productId, order.transferId];
-    }),
-  );
-
-  expect(transferByProduct).toEqual(
-    new Map([
-      [1, 101],
-      [2, 101],
-      [3, 201],
-    ]),
-  );
+  await expect(submitButton).toBeEnabled();
+  await submitButton.click();
+  await expect.poll(() => createdOrders.length).toBe(2);
+  expect(createdOrders[1]).toEqual(createdOrders[0]);
+  await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
 });

@@ -1,3 +1,4 @@
+import { checkoutFixtureToken, checkoutPreviewResponse } from "./helpers/checkout";
 import { expect, type Page, type Route, test } from "@playwright/test";
 
 test.setTimeout(90_000);
@@ -46,7 +47,7 @@ const setup = async (page: Page, baseURL: string | undefined) => {
       ],
     } as Record<number, Array<{ id: number; sending: string; price: number; currency: string; participantId: number; status: string }>>,
   };
-  await page.context().addCookies([{ name: "access_token", value: "mobile-cart-test-token", url: baseURL }]);
+  await page.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(999), url: baseURL }]);
   await page.route("**/api/config", (route) => reply(route, { apiUrl: "http://127.0.0.1:9" }));
   await page.route("https://mc.yandex.ru/**", (route) => route.fulfill({ status: 200, body: "" }));
   await page.route("http://127.0.0.1:9/**", async (route) => {
@@ -56,6 +57,7 @@ const setup = async (page: Page, baseURL: string | undefined) => {
       id: 999, login: "buyer", fullName: "Покупатель", role: "USER",
       email: "buyer@example.com", imageId: null, image: [], exp: 0, type: "access",
     });
+    if (url.pathname === "/order/promo/preview") return reply(route, checkoutPreviewResponse(route, state.cart));
     if (url.pathname === "/basket/find") return reply(route, state.cart);
     if (url.pathname === "/basket" && route.request().method() === "PUT") {
       const productId = Number(url.searchParams.get("productId"));
@@ -116,8 +118,11 @@ test("cart layout fits narrow screens, large amounts and touch targets", async (
     }
   }
   await page.setViewportSize({ width: 375, height: 900 });
-  await expect(page.getByTestId("checkout-preorder-prepayment-1")).toContainText("5 980");
-  await expect(page.getByTestId("checkout-preorder-remainder-1")).toContainText("20 000");
+  await page.getByTestId("checkout-cart-item-2").getByRole("checkbox").uncheck();
+  await expect(page.getByTestId("checkout-preorder-total-1")).toContainText("25 980");
+  await expect(page.getByTestId("checkout-preorder-finance-1"))
+    .toContainText("Размер предоплаты и остаток к оплате будут указаны в заказе.");
+  await expect(page.getByTestId("checkout-preorder-prepayment-1")).toHaveCount(0);
   await page.getByTestId("checkout-seller-10").screenshot({ path: testInfo.outputPath("cart-375.png") });
   await page.setViewportSize({ width: 320, height: 900 });
   await card.screenshot({ path: testInfo.outputPath("cart-320.png") });
@@ -147,7 +152,9 @@ test("delivery drafts apply per seller, cancel safely and survive selection and 
   await expect(page.getByTestId("checkout-summary-delivery-10")).toContainText("300 ₽");
   await expect(page.getByTestId("checkout-summary-delivery-20")).toContainText("700 ₽");
   await expect(page.getByTestId("checkout-summary-delivery-total")).toHaveText("1 000 ₽");
-  await expect(page.getByTestId("checkout-summary-order-total")).toContainText("53 980");
+  await expect(page.getByTestId("checkout-summary-order-total")).toHaveText("—");
+  await page.getByTestId("checkout-cart-item-2").getByRole("checkbox").uncheck();
+  await expect(page.getByTestId("checkout-summary-order-total")).toContainText("40 480");
 
   await first.click();
   await dialog(page).getByRole("radio", { name: /Транспортная компания/ }).check();

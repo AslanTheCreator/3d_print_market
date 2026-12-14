@@ -1,58 +1,27 @@
 "use client";
 
-import { usePrivateScope } from "@/shared/lib/query";
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cartKeys } from "@/entities/cart";
 import { orderQueryKeys } from "@/entities/order";
-import type { CheckoutResult } from "./types";
+import { productKeys } from "@/entities/product";
+import { usePrivateScope } from "@/shared/lib/query";
 
-interface UseOrderCreateSideEffectsProps {
-  onSuccess: (result: CheckoutResult) => void;
-  onPartialSuccess: (result: CheckoutResult) => void;
-  onError: (result: CheckoutResult) => void;
-}
-
-export const useOrderCreateSideEffects = ({
-  onSuccess,
-  onPartialSuccess,
-  onError,
-}: UseOrderCreateSideEffectsProps) => {
+export function useOrderCreateSideEffects() {
   const scope = usePrivateScope();
-  const queryClient = useQueryClient();
-
-  const syncAfterSubmit = useCallback(
-    async () => {
-      if (!scope.isCurrent()) return;
-      await queryClient.invalidateQueries({ queryKey: scope.key(cartKeys.all) });
-      if (!scope.isCurrent()) return;
-      await queryClient.invalidateQueries({
-        queryKey: scope.key(orderQueryKeys.customerOrders()),
-      });
-    },
-    [scope, queryClient],
-  );
-
-  const notifySubmitResult = useCallback(
-    (result: CheckoutResult) => {
-      if (!scope.isCurrent()) return;
-      if (result.successCount === result.totalCount) {
-        onSuccess(result);
-        return;
-      }
-
-      if (result.successCount > 0) {
-        onPartialSuccess(result);
-        return;
-      }
-
-      onError(result);
-    },
-    [scope, onSuccess, onPartialSuccess, onError],
-  );
-
-  return {
-    syncAfterSubmit,
-    notifySubmitResult,
-  };
-};
+  const client = useQueryClient();
+  return useCallback(async (products: readonly number[], isCurrent: () => boolean, includeCart = true) => {
+    if (!isCurrent()) return;
+    const keys = [
+      ...(includeCart ? [scope.key(cartKeys.all)] : []),
+      scope.key(orderQueryKeys.customerOrders()), productKeys.lists(),
+      ...products.flatMap(id => [
+        scope.key(orderQueryKeys.orderData(id)), scope.key(productKeys.detail(id)),
+        productKeys.detail(id), productKeys.detail(String(id)),
+      ]),
+    ];
+    await Promise.allSettled(keys.map(queryKey => client.cancelQueries({ queryKey })));
+    if (!isCurrent()) return;
+    await Promise.allSettled(keys.map(queryKey => client.invalidateQueries({ queryKey })));
+  }, [scope, client]);
+}

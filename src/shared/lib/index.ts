@@ -18,3 +18,4 @@ export { useUnsavedChanges, confirmDiscardChanges, useUnsavedChangesNavigation }
 export { useGuardedRouter } from "./navigation/useGuardedRouter";
 export { useUrlState } from "./navigation/useUrlState";
 export { formatDateTime } from "./utils/formatDateTime";
+export { accessTokenOwner } from "./token/accessTokenOwner";

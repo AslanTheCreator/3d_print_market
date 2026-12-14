@@ -25,7 +25,7 @@ export const LogoutButton: React.FC = () => {
     if (!confirmDiscardChanges()) return;
     try {
       setIsLoading(true);
-      logout();
+      await logout();
       router.push("/auth/login");
     } catch (error) {
       console.error("Logout error:", serializeApiError(error));

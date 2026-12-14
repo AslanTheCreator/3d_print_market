@@ -108,11 +108,11 @@ export const MobileAccountMenu = ({
     if (open && isDesktop) onClose();
   }, [isDesktop, onClose, open]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (!confirmDiscardChanges()) return;
     try {
       setIsLoggingOut(true);
-      logout();
+      await logout();
       onClose();
       router.push("/auth/login");
     } catch (error) {

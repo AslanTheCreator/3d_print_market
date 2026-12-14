@@ -8,6 +8,7 @@ import { authApi, useAuthStore } from "@/entities/session";
 import { tokenStorage } from "@/shared/lib";
 import { parseRuntimeApiUrl } from "@/shared/config/env";
 import * as errorHandler from "@/shared/lib/errorHandler";
+import * as accessTokenOwner from "@/shared/lib/token/accessTokenOwner";
 import { orderQueryKeys } from "@/entities/order/model/queryKeys";
 
 const { ApiError, serializeApiError, transformToApiError, logApiError } = errorHandler;
@@ -186,6 +187,7 @@ for (const mode of ["development", "production"] as const) {
         const mocks = {
           axios,
           "@/shared/lib/errorHandler": errorHandler,
+          "@/shared/lib/token/accessTokenOwner": accessTokenOwner,
           "@/shared/lib": {
             tokenStorage: { canRefresh: () => true, getAccessToken: () => secrets[0] },
             tokenRefreshManager: { reset: () => {} },
@@ -272,10 +274,34 @@ for (const mode of ["development", "production"] as const) {
         }
         expect(loggedHooks.sort()).toEqual([
           "useCancelOrder", "useConfirmOrderBySeller", "useConfirmReceiptByCustomer",
-          "useCreateOrder", "useDeleteProduct", "useExtendProductExpiration", "useSendOrderBySeller",
+          "useDeleteProduct", "useExtendProductExpiration", "useSendOrderBySeller",
         ]);
         expectSafe(captured.calls);
         for (const args of captured.calls) expect(args[1]).toMatchObject({ status: 400, code: "COUNT_INVALID" });
+      } finally { captured.restore(); }
+    });
+
+    test("BOOKED failures log only safe fields", async () => {
+      const captured = captureConsole();
+      const failure = makeError();
+      const body = JSON.stringify([{ comment: secrets[3], address: secrets[4] }]);
+      Object.assign(failure.config!, { data: body, url: "/order/BOOKED" });
+      try {
+        const { orderApi } = loadModule<typeof import("@/entities/order/api/orderApi")>(
+          "src/entities/order/api/orderApi.ts", {
+            "@/shared/api": { authClient: { post: async () => { throw failure; } } },
+            "@/shared/lib/errorHandler": errorHandler,
+            "./orderTextResponse": {},
+          },
+        );
+        const result = await orderApi.createOrder(body, {
+          actor: { id: 42, isCurrent: () => true }, signal: new AbortController().signal,
+          quote: "fixture-quote", code: null, key: "fixture-key",
+        }).then(() => undefined, (error: unknown) => error);
+        expect(result).toBe(failure);
+        expect(captured.calls).toHaveLength(1);
+        expect(captured.calls[0][1]).toMatchObject({ status: 400, code: "COUNT_INVALID", route: "/order/BOOKED" });
+        expectSafe(captured.calls);
       } finally { captured.restore(); }
     });
 
@@ -287,6 +313,7 @@ for (const mode of ["development", "production"] as const) {
       try {
         tokenStorage.getAccessToken = () => { throw makeError(500); };
         await useAuthStore.getState().initializeAuth();
+        tokenStorage.getAccessToken = () => undefined;
         authApi.refreshAccessToken = async () => { throw makeError(401); };
         expect(await useAuthStore.getState().refreshToken()).toBe(false);
         expectSafe(captured.calls);

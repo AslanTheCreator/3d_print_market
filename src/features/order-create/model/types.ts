@@ -5,11 +5,10 @@ import type { DeliveryCarrier, OrderCreateModel } from "@/entities/order";
 export interface OrderResult {
   productId: number;
   productName: string;
-  status: "success" | "error" | "unknown";
-  errorMessage?: string;
-  errorCode?: string;
-  retryable?: boolean;
+  status: "success" | "error";
+  hasPrepayment?: boolean;
   cartItemChanged?: boolean;
+  orderId?: number;
 }
 
 export type OrderToCreate = OrderCreateModel & {
@@ -33,9 +32,10 @@ export interface OrderCreateCheckoutState {
 }
 
 export interface UseOrderCreateSubmitProps {
+  buyerId: number | undefined;
+  previewEnabled: boolean;
   cartItems: ProductBasket[] | undefined;
   checkoutState: OrderCreateCheckoutState;
   onSuccess: (result: CheckoutResult) => void;
-  onPartialSuccess: (result: CheckoutResult) => void;
   onError: (result: CheckoutResult) => void;
 }

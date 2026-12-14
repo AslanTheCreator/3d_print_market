@@ -1,3 +1,4 @@
+import { checkoutFixtureToken, expectCheckoutHeaders, setupCheckoutPreview } from "./helpers/checkout";
 import {
   expect,
   type BrowserContext,
@@ -8,7 +9,7 @@ import {
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type",
+  "Access-Control-Allow-Headers": "authorization, content-type, x-checkout-quote, idempotency-key, x-promo-code",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -23,7 +24,7 @@ const authenticate = async (
   await context.addCookies([
     {
       name: "access_token",
-      value: "checkout-preorder-test-access-token",
+      value: checkoutFixtureToken(999),
       url: baseURL,
     },
   ]);
@@ -93,6 +94,7 @@ const setupCheckoutApi = async (
   await page.route("**/basket/find", (route) =>
     fulfillJson(route, cartItems),
   );
+  await setupCheckoutPreview(page, () => cartItems, fulfillJson);
   await page.route("**/auth/profile", (route) =>
     fulfillJson(route, {
       id: 999,
@@ -151,8 +153,14 @@ const setupCheckoutApi = async (
       return;
     }
 
-    orderRequests.push(route.request().postDataJSON());
-    await fulfillJson(route, [100 + orderRequests.length]);
+    expectCheckoutHeaders(route);
+    const request = route.request().postDataJSON() as { productId: number }[];
+    orderRequests.push(request);
+    for (const { productId } of request) {
+      const index = cartItems.findIndex(item => item.product.id === productId);
+      if (index >= 0) cartItems.splice(index, 1);
+    }
+    await fulfillJson(route, request.map(({ productId }) => 100 + productId));
   });
 
   return orderRequests;
@@ -203,12 +211,8 @@ test("shows preorder breakdown while checkout total stays based on full prices",
   await expect(
     preorderCard.getByTestId("checkout-preorder-total-1"),
   ).toContainText("2 000");
-  await expect(
-    preorderCard.getByTestId("checkout-preorder-prepayment-1"),
-  ).toContainText("500");
-  await expect(
-    preorderCard.getByTestId("checkout-preorder-remainder-1"),
-  ).toContainText("1 500");
+  await expect(preorderCard.getByTestId("checkout-preorder-finance-1")).toHaveText("Размер предоплаты и остаток к оплате будут указаны в заказе.");
+  await expect(preorderCard.getByTestId("checkout-preorder-prepayment-1")).toHaveCount(0);
 
   const regularCard = page.getByTestId("checkout-cart-item-2");
   await expect(
@@ -266,7 +270,7 @@ test("explains preorder payment stages in a successful result", async ({
     "Для заказа с предоплатой продавец сначала подтвердит заказ",
   );
   await expect(resultDialog).toContainText(
-    "внести предоплату и после её подтверждения — оплатить остаток",
+    "внести предоплату и оплатить остаток",
   );
 });
 
@@ -322,9 +326,8 @@ for (const prepaymentAmount of [0, 250]) {
     await expect(item.getByTestId("checkout-stock-availability-1")).toHaveText("Количество не ограничено");
     await expect(item.getByTestId("checkout-preorder-badge-1")).toHaveCount(0);
     if (prepaymentAmount > 0) {
-      await expect(item.getByTestId("checkout-preorder-prepayment-1")).toContainText("750");
-      await expect(item.getByTestId("checkout-preorder-remainder-1")).toContainText("2 250");
-      await expect(item).toContainText("Предварительный расчёт");
+      await expect(item.getByTestId("checkout-preorder-finance-1")).toContainText("Размер предоплаты и остаток к оплате будут указаны в заказе.");
+      await expect(item.getByTestId("checkout-preorder-prepayment-1")).toHaveCount(0);
     } else {
       await expect(item.getByTestId("checkout-preorder-finance-1")).toHaveCount(0);
     }

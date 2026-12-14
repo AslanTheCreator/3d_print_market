@@ -1,7 +1,7 @@
 import { usePrivateScope, usePrivateMutation } from "@/shared/lib/query";
 import { serializeApiError } from "@/shared/lib/errorHandler";
 import { useQueryClient } from "@tanstack/react-query";
-import { OrderCreateModel, OrderCancel } from "../model/types";
+import { OrderCancel } from "../model/types";
 import { orderApi } from "../api/orderApi";
 import { orderQueryKeys } from "./queryKeys";
 
@@ -23,26 +23,6 @@ const logMutationError = (message: string) => {
   return (error: unknown) => {
     console.error(message, serializeApiError(error));
   };
-};
-
-// Хук для создания заказа
-export const useCreateOrder = () => {
-  const scope = usePrivateScope();
-  const queryClient = useQueryClient();
-
-  return usePrivateMutation({
-    mutationFn: (orderData: OrderCreateModel) =>
-      orderApi.createOrder([orderData]),
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: scope.key(orderQueryKeys.orderData(variables.productId)),
-      });
-      queryClient.invalidateQueries({
-        queryKey: scope.key(orderQueryKeys.customerOrders()),
-      });
-    },
-    onError: logMutationError("Ошибка создания заказа:"),
-  });
 };
 
 // Хук для подтверждения заказа продавцом

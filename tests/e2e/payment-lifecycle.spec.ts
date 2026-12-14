@@ -1,3 +1,4 @@
+import { checkoutFixtureToken, checkoutPreviewResponse, expectCheckoutHeaders } from "./helpers/checkout";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { adminCaseFixture, adminOrderFixture, setupAdmin } from "./helpers/admin";
 import { adminReviewFixture } from "./helpers/adminPaymentReview";
@@ -14,6 +15,7 @@ const proof = { name: "receipt.png", mimeType: "image/png", buffer: Buffer.from(
 async function marketplace(buyer: Page, seller: Page, admin: Page, baseURL: string, preorder: boolean,
   beforeDecision?: (role: Reviewer, version: number) => Promise<void>, beforeSubmit?: () => Promise<void>) {
   await setupMobileAccount(buyer, baseURL, apiUrl);
+  await buyer.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(buyerId), url: baseURL }]);
   const sellerState = await setupMobileAccount(seller, baseURL, apiUrl);
   const adminState = await setupAdmin(admin, baseURL, "ADMIN", apiUrl);
   const order = { ...adminOrderFixture(201, "BOOKED", preorder ? 1000 : 0), termsVersion: 0,
@@ -46,7 +48,9 @@ async function marketplace(buyer: Page, seller: Page, admin: Page, baseURL: stri
   await on(buyer, "/order/customer", route => fulfillJson(route, created
     ? [{ ...order, userInfo: { ...order.userInfo, id: sellerId } }] : []));
   await on(buyer, "/order?productId=*", route => fulfillJson(route, { addresses: [], sellerTransfers: [] }));
+  await on(buyer, "/order/promo/preview", route => fulfillJson(route, checkoutPreviewResponse(route, [{ product: order.product }])));
   await on(buyer, "/order/BOOKED", async route => {
+    expectCheckoutHeaders(route);
     expect(route.request().postDataJSON()).toEqual([{ productId: order.product.id, count: 1, deliveryCarrier: "YANDEX", deliveryAddress: address }]);
     expect(created).toBe(false);
     created = true;

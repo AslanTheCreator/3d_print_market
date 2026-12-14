@@ -1,3 +1,4 @@
+import { checkoutFixtureToken, expectCheckoutHeaders, setupCheckoutPreview } from "./helpers/checkout";
 import {
   expect,
   type BrowserContext,
@@ -9,7 +10,7 @@ import type { Address, AddressInput } from "@/entities/address";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type",
+  "Access-Control-Allow-Headers": "authorization, content-type, x-checkout-quote, idempotency-key, x-promo-code",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -77,7 +78,7 @@ const authenticate = async (
   await context.addCookies([
     {
       name: "access_token",
-      value: "checkout-address-test-access-token",
+      value: checkoutFixtureToken(999),
       url: baseURL,
     },
   ]);
@@ -144,6 +145,7 @@ const setupCheckoutApi = async (
   await page.route("**/basket/find", (route) =>
     fulfillJson(route, [createCartItem(1), createCartItem(2)]),
   );
+  await setupCheckoutPreview(page, () => [createCartItem(1), createCartItem(2)], fulfillJson);
   await page.route("**/auth/profile", (route) =>
     fulfillJson(route, {
       id: 999,
@@ -254,10 +256,11 @@ const setupCheckoutApi = async (
       return;
     }
 
+    expectCheckoutHeaders(route);
     controller.orderRequests.push(
       route.request().postDataJSON() as OrderInputFixture[],
     );
-    await fulfillJson(route, [101]);
+    await fulfillJson(route, controller.orderRequests.at(-1)!.map(({ productId }) => 100 + productId));
   });
 
   return controller;
@@ -378,7 +381,7 @@ test.describe("checkout address creation", () => {
     }
     await page.route("http://127.0.0.1:9/auth/login", route => {
       if (route.request().method() === "POST") owner = 1000;
-      return fulfillJson(route, { access_token: "fixture-new-owner", refresh_token: "fixture-refresh-new-owner" });
+      return fulfillJson(route, { access_token: checkoutFixtureToken(1000), refresh_token: "fixture-refresh-new-owner" });
     });
     await page.goto("/checkout");
     await openAddressForm(page);

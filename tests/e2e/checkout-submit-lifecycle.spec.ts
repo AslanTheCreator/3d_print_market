@@ -1,367 +1,758 @@
-import { expect, test } from "@playwright/test";
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
-import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
-import { useOrderCreateSubmit } from "@/features/order-create/model/useOrderCreateSubmit";
-import { getCheckoutAttempt } from "@/features/order-create/model/checkoutAttempt";
-import { orderApi } from "@/entities/order/api/orderApi";
-import { cartKeys } from "@/entities/cart/model/queryKeys";
-import { cartApi } from "@/entities/cart/api/cartApi";
-import { bindCartQuantityProjection } from "@/entities/cart/model/cartQuantityProjection";
-import { orderQueryKeys } from "@/entities/order/model/queryKeys";
-import { useCartQuantityStore } from "@/entities/cart/model/cartQuantityStore";
-import type { ProductBasket } from "@/entities/cart";
-import type { OrderCreateCheckoutState } from "@/features/order-create";
-import { ApiError } from "@/shared/lib/errorHandler";
-import { orderFixture } from "./helpers/mobileAccount";
-import { shouldRetryQuery } from "@/shared/lib/query";
+import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { checkoutFixtureToken, checkoutPreviewResponse, expectCheckoutHeaders } from "./helpers/checkout";
+import { setupMobileAccount } from "./helpers/mobileAccount";
 
-function setup() {
-  const client = new QueryClient();
-  const scope = createPrivateScope(1, () => true);
-  const items: ProductBasket[] = [1, 2].map(id => ({
-    product: { ...orderFixture(id, "BOOKED", 1).product, id, image: [], availability: "PURCHASABLE", currency: "RUB", status: "ACTIVE" },
-    count: 5, availableCount: 10, enoughStock: true,
-  }));
-  const selected = [...items];
-  const state: OrderCreateCheckoutState = {
-    selectedAddress: { id: 50 } as OrderCreateCheckoutState["selectedAddress"],
-    comment: "Комментарий", isReadyToSubmit: true, getTransferIdForSeller: () => 101,
-  };
-  const sync = () => {
-    client.setQueryData(scope.key(cartKeys.all), [...items]);
-    useCartQuantityStore.getState().syncWithServer(items.map(item => ({ productId: item.product.id, count: item.count })));
-  };
-  useCartQuantityStore.getState().clearQuantities();
-  sync();
-  let notifications = 0;
-  function mount() {
-    let hook!: ReturnType<typeof useOrderCreateSubmit>;
-    function Probe() {
-      hook = useOrderCreateSubmit({ cartItems: selected, checkoutState: state,
-        onSuccess: () => notifications++, onPartialSuccess: () => notifications++, onError: () => notifications++ });
-      return null;
+const apiUrl = "http://127.0.0.1:41799";
+const owner = 999;
+const submit = (page: Page) => page.getByRole("button", { name: "Оформить заказ", exact: true });
+const delivery = "Тестовый ПВЗ для checkout";
+const cart = [
+  { product: { id: 2, name: "Фигурка B", currency: "USD", price: 2500, sellerId: 20,
+    sellerLogin: "fixture-20", availability: "PURCHASABLE", status: "ACTIVE", count: 10, categories: [] },
+  count: 1, availableCount: 10, enoughStock: true },
+  { product: { id: 1, name: "Фигурка A", currency: "RUB", price: 2000, sellerId: 10,
+    sellerLogin: "fixture-10", availability: "PURCHASABLE", status: "ACTIVE", count: 10, categories: [] },
+  count: 1, availableCount: 10, enoughStock: true },
+];
+
+async function reply(route: Route, body: unknown, status = 200) {
+  await route.fulfill({
+    status: route.request().method() === "OPTIONS" ? 204 : status,
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "authorization,content-type,x-checkout-quote,idempotency-key,x-promo-code,x-refresh-token",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+    },
+    json: route.request().method() === "OPTIONS" ? undefined : body,
+  });
+}
+
+async function fixture(context: BrowserContext, page: Page, baseURL: string) {
+  let buyer = owner;
+  let completed = false;
+  await setupMobileAccount(page, baseURL, apiUrl);
+  await context.addCookies([{ name: "access_token", value: checkoutFixtureToken(owner), url: baseURL }]);
+  await page.route(apiUrl + "/auth/profile", route => reply(route, { id: buyer, role: "USER", login: "buyer" }));
+  await page.route(apiUrl + "/participant", route => reply(route, { id: buyer, login: "buyer", email: "fixture@example.test" }));
+  await page.route(apiUrl + "/basket/find", route => reply(route, completed ? [] : cart));
+  await page.route(apiUrl + "/order?productId=*", route => reply(route, { addresses: [], sellerTransfers: [] }));
+  await page.route(apiUrl + "/order/promo/preview", route => reply(route,
+    route.request().method() === "OPTIONS" ? undefined : checkoutPreviewResponse(route, cart)));
+  await page.route(apiUrl + "/order/customer", route => reply(route, []));
+  return { complete: () => { completed = true; }, switchBuyer: () => { buyer = owner + 1; } };
+}
+
+async function ready(page: Page) {
+  await page.goto("/checkout", { waitUntil: "domcontentloaded" });
+  await page.getByRole("radio", { name: "Служба доставки и новый адрес" }).check();
+  await page.getByRole("combobox", { name: "Служба доставки" }).click();
+  await page.getByRole("option", { name: /Яндекс/ }).click();
+  await page.getByRole("textbox", { name: "Адрес доставки или ПВЗ" }).fill(delivery);
+  await page.getByRole("textbox", { name: "Комментарий к заказу" }).fill("Первоначальный комментарий");
+  await expect(submit(page)).toBeEnabled();
+}
+
+function requestSnapshot(route: Route) {
+  const headers = expectCheckoutHeaders(route);
+  return { body: route.request().postData(), key: headers["idempotency-key"],
+    quote: headers["x-checkout-quote"], code: headers["x-promo-code"] };
+}
+
+for (const outcome of ["lost", "invalid-receipt", "unknown-4xx"] as const) {
+  test(`replays the original batch after ${outcome} and ${outcome === "invalid-receipt" ? "closing the tab" : "reload"}`, async ({ page, context, baseURL }) => {
+    let state = await fixture(context, page, baseURL!);
+    const posts: ReturnType<typeof requestSnapshot>[] = [];
+    const book = async (route: Route) => {
+      if (route.request().method() === "OPTIONS") return reply(route, undefined);
+      posts.push(requestSnapshot(route));
+      if (posts.length === 1) {
+        if (outcome !== "unknown-4xx") state.complete();
+        if (outcome === "lost") return route.abort("failed");
+        if (outcome === "invalid-receipt") return reply(route, [101, 101]);
+        return reply(route, { code: "BAD_REQUEST", message: "Unknown rejection" }, 400);
+      }
+      state.complete();
+      await reply(route, [101, 102]);
+    };
+    await page.route(apiUrl + "/order/BOOKED", book);
+    if (outcome === "lost") {
+      await page.route(apiUrl + "/order/promo/preview", route => {
+        if (route.request().method() === "OPTIONS") return reply(route, undefined);
+        const response = checkoutPreviewResponse(route, cart);
+        if (route.request().postDataJSON().code === "figure500") {
+          Object.assign(response, { code: "FIGURE500", sellerId: 10, currency: "RUB",
+            eligibleGoodsAmount: "2000.00", discountAmount: "500.00", quote: "promo-replay-quote" });
+          Object.assign(response.items[0], { discountAmount: "500.00", goodsAmount: "1500.00" });
+        }
+        return reply(route, response);
+      });
     }
-    renderToString(createElement(QueryClientProvider, { client },
-      createElement(PrivateScopeContext.Provider, { value: scope }, createElement(Probe))));
-    return hook;
-  }
-  return { client, scope, items, selected, state, sync, mount, notifications: () => notifications,
-    close: () => { scope.dispose(); client.clear(); useCartQuantityStore.getState().clearQuantities(); } };
-}
 
-for (const failure of [new ApiError("Timeout", "TIMEOUT"), new ApiError("Server failed", "UNKNOWN", 500), new Error("Lost response")]) {
-  test(`unknown result blocks retry, clear and remount: ${failure.message}`, async () => {
-    const env = setup();
-    const original = orderApi.createOrder;
-    let posts = 0;
-    orderApi.createOrder = async () => { posts++; throw failure; };
-    try {
-      const hook = env.mount();
-      const result = await hook.handleSubmit();
-      expect(result?.failed.map(item => item.status)).toEqual(["unknown", "unknown"]);
-      await hook.retryFailed();
-      hook.clearResult();
-      await hook.handleSubmit();
-      await env.mount().handleSubmit();
-      env.client.setQueryData(env.scope.key(cartKeys.all), []);
-      expect(getCheckoutAttempt(env.scope.signal).getState().uncertain).toBe(true);
-      expect(posts).toBe(2);
-    } finally { orderApi.createOrder = original; env.close(); }
+    await ready(page);
+    if (outcome === "lost") {
+      await page.getByRole("textbox", { name: "Промокод" }).fill("figure500");
+      await page.getByRole("button", { name: "Применить", exact: true }).click();
+      await expect(page.getByText("Промокод FIGURE500 применён")).toBeVisible();
+    }
+    await submit(page).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await expect(page.getByRole("heading", { name: "Результат оформления неизвестен" })).toBeVisible();
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0].body!)).toEqual([1, 2].map(productId => ({ productId, count: 1,
+      deliveryCarrier: "YANDEX", deliveryAddress: delivery, comment: "Первоначальный комментарий" })));
+    if (outcome === "lost") expect(posts[0]).toMatchObject({ code: "FIGURE500", quote: "promo-replay-quote" });
+    else expect(posts[0].code).toBeUndefined();
+    let recovered = page;
+    if (outcome === "invalid-receipt") {
+      await page.close();
+      recovered = await context.newPage();
+      state = await fixture(context, recovered, baseURL!);
+      state.complete();
+      await recovered.route(apiUrl + "/order/BOOKED", book);
+      await recovered.goto("/checkout", { waitUntil: "domcontentloaded" });
+    } else {
+      await recovered.reload({ waitUntil: "domcontentloaded" });
+    }
+    await recovered.getByRole("button", { name: "Повторить исходную попытку" }).click();
+    await expect(recovered.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(posts[0]);
   });
 }
 
-for (const change of ["quantity", "address", "delivery", "selection", "readiness", "comment", "cacheQuantity"] as const) {
-  test(`retry checks current ${change} instead of submitting stale payload`, async () => {
-    const env = setup();
-    const original = orderApi.createOrder;
-    let posts = 0;
-    orderApi.createOrder = async () => { posts++; throw new ApiError("Отказ", "COUNT_INVALID", 400); };
-    try {
-      const hook = env.mount();
-      await hook.handleSubmit();
-      if (change === "quantity") { env.items[0].count = 1; env.sync(); }
-      if (change === "cacheQuantity") env.client.setQueryData(env.scope.key(cartKeys.all), env.items.map(item => ({ ...item, count: 1 })));
-      if (change === "address") env.state.selectedAddress = null;
-      if (change === "delivery") env.state.getTransferIdForSeller = () => 102;
-      if (change === "selection") env.selected.pop();
-      if (change === "readiness") env.state.isReadyToSubmit = false;
-      if (change === "comment") env.state.comment = "Новый комментарий";
-      await hook.retryFailed();
-      await hook.retryFailed();
-      expect(posts).toBe(2);
-    } finally { orderApi.createOrder = original; env.close(); }
+for (const code of ["CHECKOUT_QUOTE_STALE", "CHECKOUT_QUOTE_REQUIRED"] as const) {
+  test(`${code} shows changed terms and requires a different UUID after confirmation`, async ({ page, context, baseURL }) => {
+    const state = await fixture(context, page, baseURL!);
+    const posts: ReturnType<typeof requestSnapshot>[] = [];
+    let current = false;
+    await page.route(apiUrl + "/order/promo/preview", route => {
+      if (route.request().method() === "OPTIONS") return reply(route, undefined);
+      const response = checkoutPreviewResponse(route, cart);
+      if (current) {
+        response.quote += "-current";
+        Object.assign(response.items[0], { originalGoodsAmount: "2222.22", goodsAmount: "2222.22" });
+      }
+      return reply(route, response);
+    });
+    await page.route(apiUrl + "/order/BOOKED", async route => {
+      if (route.request().method() === "OPTIONS") return reply(route, undefined);
+      posts.push(requestSnapshot(route));
+      if (posts.length === 1) {
+        current = true;
+        return reply(route, { code, message: "Условия изменились" }, code === "CHECKOUT_QUOTE_STALE" ? 409 : 400);
+      }
+      state.complete();
+      return reply(route, [101, 102]);
+    });
+    await ready(page);
+    await submit(page).click();
+    await expect(page.getByText(/теперь 2.222,22/)).toBeVisible();
+    expect(posts).toHaveLength(1);
+    await page.getByRole("button", { name: "Подтвердить и оформить" }).click();
+    await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+    expect(posts).toHaveLength(2);
+    expect(posts[1].quote).not.toBe(posts[0].quote);
+    expect(posts[1].key).not.toBe(posts[0].key);
   });
 }
 
-test("carrier batch is submitted once and a late success after session change cannot clear the cart", async () => {
-  const env = setup();
-  env.state.carrierDelivery = { deliveryCarrier: "RUSSIAN_POST", deliveryAddress: "  Казань, ПВЗ  " };
-  const original = orderApi.createOrder;
-  const response = deferredRead();
-  const posts: Parameters<typeof original>[0][] = [];
-  orderApi.createOrder = async payload => {
-    posts.push(payload);
-    await response.promise;
-    return [201, 202];
+type PausedWindow = Window & { releaseCheckoutCommit?: () => void };
+async function pauseAfterPersist(page: Page) {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "attempts" && value?.entry?.kind === "pending") {
+        const invoke = this.transaction.oncomplete;
+        this.transaction.oncomplete = function (event) {
+          (window as PausedWindow).releaseCheckoutCommit = () => invoke?.call(this, event);
+        };
+      }
+      return put.call(this, value, key);
+    };
+  });
+}
+function readJournal(page: Page) {
+  return page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("figurzilla-checkout", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<{ entry: Record<string, unknown> }[]>(resolve => {
+        const read = db.transaction("attempts").objectStore("attempts").getAll();
+        read.onsuccess = () => resolve(read.result);
+      });
+    } finally { db.close(); }
+  });
+}
+
+test("two tabs confirming the same cart cannot start two different bookings", async ({ page, context, baseURL }) => {
+  const original = await fixture(context, page, baseURL!);
+  const neighbor = await context.newPage();
+  const other = await fixture(context, neighbor, baseURL!);
+  await pauseAfterPersist(page);
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  const book = async (route: Route) => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    original.complete();
+    other.complete();
+    await reply(route, [101, 102]);
   };
+  await page.route(apiUrl + "/order/BOOKED", book);
+  await neighbor.route(apiUrl + "/order/BOOKED", book);
+  await ready(neighbor);
+  await ready(page);
+  await submit(page).click();
   try {
-    const hook = env.mount();
-    env.client.setQueryData(env.scope.key(cartKeys.all), [env.items[0]]);
-    await hook.handleSubmit();
+    await expect.poll(() => page.evaluate(() => !!(window as PausedWindow).releaseCheckoutCommit)).toBe(true);
+    await submit(neighbor).evaluate((button: HTMLButtonElement) => button.click());
+    await expect(neighbor.getByText(/Оформление уже выполняется в другой вкладке/)).toBeVisible();
     expect(posts).toHaveLength(0);
-    env.sync();
-    const pending = hook.handleSubmit();
-    await env.mount().handleSubmit();
-    expect(posts).toEqual([[1, 2].map(productId => ({
-      productId, count: 5, deliveryCarrier: "RUSSIAN_POST", deliveryAddress: "Казань, ПВЗ", comment: "Комментарий",
-    }))]);
-    env.scope.dispose();
-    response.release();
-    await pending;
-    expect(env.notifications()).toBe(0);
-    expect(useCartQuantityStore.getState().items.map(item => item.productId)).toEqual([1, 2]);
-  } finally { response.release(); orderApi.createOrder = original; env.close(); }
+  } finally {
+    await page.evaluate(() => (window as PausedWindow).releaseCheckoutCommit?.());
+  }
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(posts).toHaveLength(1);
 });
 
-test("only confirmed failed positions retry; successful positions never repeat", async () => {
-  const env = setup();
-  const original = orderApi.createOrder;
-  const posts: number[] = [];
-  orderApi.createOrder = async orders => {
-    const id = orders[0].productId;
-    posts.push(id);
-    if (id === 2 && posts.filter(value => value === 2).length === 1) throw new ApiError("Отказ", "COUNT_INVALID", 400);
-    return [id];
-  };
+test("logout in another tab strips the committed snapshot before the paused POST", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  await pauseAfterPersist(page);
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() !== "OPTIONS") posts++;
+    return reply(route, [101, 102]);
+  });
+  const neighbor = await context.newPage();
+  await fixture(context, neighbor, baseURL!);
+  await neighbor.setViewportSize({ width: 393, height: 727 });
+  await neighbor.goto("/dashboard/purchase", { waitUntil: "domcontentloaded" });
+  await ready(page);
+  await submit(page).click();
+  await expect.poll(() => page.evaluate(() => !!(window as PausedWindow).releaseCheckoutCommit)).toBe(true);
+  const pending = (await readJournal(page))[0].entry;
+  expect(pending.kind).toBe("pending");
+  const key = (pending.snapshot as { key: string }).key;
+  await neighbor.bringToFront();
+  await neighbor.getByRole("button", { name: "Открыть меню разделов профиля" }).click();
+  await neighbor.getByRole("dialog").getByRole("button", { name: "Выйти", exact: true }).click();
+  await expect(neighbor).toHaveURL(/\/auth\/login/);
+  expect((await readJournal(page))[0].entry).toEqual({ kind: "review", reason: "logout", key });
+  await page.evaluate(() => (window as PausedWindow).releaseCheckoutCommit?.());
+  await expect(page.getByText(/Сессия изменилась в другой вкладке/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Адрес доставки или ПВЗ" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Комментарий к заказу" })).toHaveCount(0);
+  expect(posts).toBe(0);
+  await context.addCookies([{ name: "access_token", value: checkoutFixtureToken(owner), url: baseURL! }]);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByText(key)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Завершить сверку" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Поддержка подтвердила результат именно этой попытки" }).check();
+  await page.getByRole("button", { name: "Завершить сверку" }).click();
+  await expect(page.getByRole("heading", { name: "Оформление заказа" })).toBeVisible();
+  expect(posts).toBe(0);
+});
+
+test("a new JWT owner in another tab cannot send the paused buyer's snapshot", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  await pauseAfterPersist(page);
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() !== "OPTIONS") posts++;
+    return reply(route, [101, 102]);
+  });
+  const neighbor = await context.newPage();
+  await fixture(context, neighbor, baseURL!);
+  await ready(page);
+  await submit(page).click();
+  await expect.poll(() => page.evaluate(() => !!(window as PausedWindow).releaseCheckoutCommit)).toBe(true);
+  await neighbor.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(owner + 1), url: baseURL! }]);
+  await page.evaluate(() => (window as PausedWindow).releaseCheckoutCommit?.());
+  state.switchBuyer();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Оформление заказа" })).toBeVisible();
+  expect(posts).toBe(0);
+  expect((await readJournal(page))[0].entry.kind).toBe("pending");
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
+});
+test("BOOKED uses the applied code and promo rejection never triggers a full-price purchase", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  const promoted: { code?: string; items: { productId: number; count: number }[] }[] = [];
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route(apiUrl + "/order/promo/preview", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    const input = route.request().postDataJSON() as typeof promoted[number];
+    promoted.push(input);
+    const response = checkoutPreviewResponse(route, cart);
+    if (!input.code) return reply(route, response);
+    if (input.code === "slow") await delayed;
+    Object.assign(response, { code: input.code.toUpperCase(), sellerId: 10, currency: "RUB",
+      eligibleGoodsAmount: "2000.00", discountAmount: "500.00", quote: "promo-" + input.code });
+    Object.assign(response.items[0], { discountAmount: "500.00", goodsAmount: "1500.00" });
+    try { await reply(route, response); } catch { /* The browser may cancel the obsolete request. */ }
+  });
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  await page.route(apiUrl + "/order/BOOKED", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    if (posts.length === 1) return reply(route, { code: "PROMO_CODE_DISABLED", message: "Промокод отключён" }, 400);
+    state.complete();
+    await reply(route, [101, 102]);
+  });
+  await ready(page);
+  const field = page.getByRole("textbox", { name: "Промокод" });
+  await field.fill("slow");
+  await expect(submit(page)).toBeDisabled();
+  expect(promoted.filter(request => request.code)).toHaveLength(0);
+  await page.getByRole("button", { name: "Применить", exact: true }).click();
+  await expect.poll(() => promoted.some(request => request.code === "slow")).toBe(true);
+  await field.fill("figure500");
+  await page.getByRole("button", { name: "Применить", exact: true }).click();
+  await expect(page.getByText("Промокод FIGURE500 применён")).toBeVisible();
+  release();
+  await expect(page.getByText("Промокод SLOW применён")).toHaveCount(0);
+  expect(promoted.find(request => request.code === "figure500")?.items).toEqual([{productId: 1, count: 1}, {productId: 2, count: 1}]);
+  await expect(page.getByTestId("checkout-summary-discount")).toHaveText("500 ₽");
+  await page.getByRole("button", { name: "Убрать" }).click();
+  await expect(page.getByTestId("checkout-summary-discount")).toHaveCount(0);
+  await expect(submit(page)).toBeEnabled();
+  await field.fill("figure500");
+  await page.getByRole("button", { name: "Применить", exact: true }).click();
+  await submit(page).click();
+  await expect(page.getByText("Промокод отключён.")).toBeVisible();
+  await expect(field).toHaveValue("figure500");
+  await expect(submit(page)).toBeDisabled();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ code: "FIGURE500", quote: "promo-figure500" });
+  await page.getByRole("button", { name: "Убрать" }).click();
+  await expect(submit(page)).toBeEnabled();
+  expect(posts).toHaveLength(1);
+  await submit(page).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(posts[1].code).toBeUndefined();
+  expect(posts[1].key).not.toBe(posts[0].key);
+});
+
+test("a pending promo preview cannot become ready after the buyer changes", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  const neighbor = await context.newPage();
+  await page.bringToFront();
+  let release!: () => void;
+  let sent = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(apiUrl + "/order/promo/preview", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    const response = checkoutPreviewResponse(route, cart);
+    if (route.request().postDataJSON().code) {
+      sent = true;
+      await gate;
+      Object.assign(response, { code: "FIGURE500", sellerId: 10, currency: "RUB",
+        eligibleGoodsAmount: "2000.00", discountAmount: "500.00", quote: "old-session-quote" });
+      Object.assign(response.items[0], { discountAmount: "500.00", goodsAmount: "1500.00" });
+    }
+    await reply(route, response);
+  });
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() !== "OPTIONS") posts++;
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  await page.getByRole("textbox", { name: "Промокод" }).fill("figure500");
+  await page.getByRole("button", { name: "Применить", exact: true }).click();
+  await expect.poll(() => sent).toBe(true);
   try {
-    const hook = env.mount();
-    const first = await hook.handleSubmit();
-    expect(first?.successCount).toBe(1);
-    env.sync();
-    const retried = await hook.retryFailed();
-    expect(retried?.successCount).toBe(2);
-    hook.clearResult();
-    await hook.handleSubmit();
-    expect(posts).toEqual([1, 2, 2]);
-  } finally { orderApi.createOrder = original; env.close(); }
+    await neighbor.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(owner + 1), url: baseURL! }]);
+    const response = page.waitForResponse(res => res.url() === apiUrl + "/order/promo/preview" && res.request().method() === "POST");
+    release();
+    await (await response).finished();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(page.getByText("Промокод FIGURE500 применён")).toHaveCount(0);
+    await expect(submit(page)).toBeDisabled();
+    expect(posts).toBe(0);
+  } finally {
+    release();
+  }
+  state.switchBuyer();
+  await ready(page);
+  await expect(page.getByRole("textbox", { name: "Промокод" })).toHaveValue("");
 });
 
-test("pending survives remount, old scope settlement cannot block the new session", async () => {
-  const env = setup();
-  const original = orderApi.createOrder;
+test("refresh in the same account preserves the exact protected request", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  await context.addCookies([{ name: "refresh_token", value: "fixture-refresh", url: baseURL! }]);
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  const tokens: string[] = [];
+  let refreshes = 0;
+  await page.route(apiUrl + "/auth/refresh", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    refreshes++;
+    return reply(route, checkoutFixtureToken(owner) + "-refreshed");
+  });
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    tokens.push(route.request().headers().authorization);
+    if (posts.length === 1) return reply(route, { code: "TOKEN_INVALID_OR_EXPIRED", message: "Истёк токен" }, 401);
+    state.complete();
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(refreshes).toBe(1);
+  expect(posts).toHaveLength(2);
+  expect(posts[0]).toEqual(posts[1]);
+  expect(tokens[1]).toBe(tokens[0] + "-refreshed");
+});
+test("a rounded fractional order ID keeps the original attempt recoverable", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts++;
+    return route.fulfill({ contentType: "application/json", body: "[101.00000000000000001,102]",
+      headers: { "access-control-allow-origin": "*" } });
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toBeVisible();
+  expect(posts).toBe(1);
+  expect((await readJournal(page))[0].entry.kind).toBe("pending");
+});
+
+test("a tab that missed the journal event must reread the cart before quoting a settled revision", async ({ page, context, baseURL }) => {
+  const first = await fixture(context, page, baseURL!);
+  const other = await context.newPage();
+  await other.addInitScript(() => {
+    window.addEventListener("storage", event => {
+      if (event.key === "figurzilla:checkout-changed") event.stopImmediatePropagation();
+    }, true);
+  });
+  await fixture(context, other, baseURL!);
+  let booked = false;
+  let otherReads = 0;
+  let release!: () => void;
+  const readGate = new Promise<void>(resolve => { release = resolve; });
+  await other.route(apiUrl + "/basket/find", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    if (!booked) return reply(route, cart);
+    otherReads++;
+    await readGate;
+    return reply(route, []);
+  });
+  let secondPosts = 0;
+  await other.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() !== "OPTIONS") secondPosts++;
+    return reply(route, [103, 104]);
+  });
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    booked = true;
+    first.complete();
+    return reply(route, [101, 102]);
+  });
+  await ready(other);
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  try {
+    await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => otherReads).toBe(1);
+    await expect(submit(other)).toBeDisabled();
+    expect(secondPosts).toBe(0);
+  } finally {
+    release();
+  }
+  await expect(other.getByRole("heading", { name: "Корзина пуста" })).toBeVisible();
+});
+
+test("a late checkout refresh cannot restore cookies after logout in another tab", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  const neighbor = await context.newPage();
+  await fixture(context, neighbor, baseURL!);
+  await context.addCookies([{ name: "refresh_token", value: "review-refresh", url: baseURL! }]);
+  await neighbor.setViewportSize({ width: 393, height: 727 });
+  await neighbor.goto("/dashboard/purchase", { waitUntil: "domcontentloaded" });
+  let refreshStarted = 0;
+  let posts = 0;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  let posts = 0;
-  orderApi.createOrder = async () => { posts++; await gate; throw new Error("Lost response"); };
+  await page.route(apiUrl + "/auth/refresh", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    refreshStarted++;
+    await gate;
+    await reply(route, checkoutFixtureToken(owner) + "-late");
+  });
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts++;
+    return reply(route, { code: "TOKEN_INVALID_OR_EXPIRED", message: "Истёк токен" }, 401);
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect.poll(() => refreshStarted).toBe(1);
   try {
-    const hook = env.mount();
-    const pending = hook.handleSubmit();
-    await hook.handleSubmit();
-    await env.mount().handleSubmit();
-    expect(posts).toBe(2);
-    env.scope.dispose();
-    const newScope = createPrivateScope(2, () => true);
+    await neighbor.bringToFront();
+    await neighbor.getByRole("button", { name: "Открыть меню разделов профиля" }).click();
+    await neighbor.getByRole("dialog").getByRole("button", { name: "Выйти", exact: true }).click();
+    await expect(neighbor).toHaveURL(/\/auth\/login/);
+    const response = page.waitForResponse(res => res.url() === apiUrl + "/auth/refresh" && res.request().method() === "POST");
     release();
-    await pending;
-    expect(env.notifications()).toBe(0);
-    expect(getCheckoutAttempt(newScope.signal).getState()).toEqual({ pending: false, uncertain: false });
-    newScope.dispose();
-  } finally { release(); orderApi.createOrder = original; env.close(); }
+    await (await response).finished();
+    await page.bringToFront();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect((await context.cookies()).filter(cookie => ["access_token", "refresh_token"].includes(cookie.name))).toEqual([]);
+    expect(posts).toBe(1);
+    expect((await readJournal(page))[0].entry).toMatchObject({ kind: "review", reason: "logout" });
+  } finally {
+    release();
+  }
 });
+test("failed IndexedDB read blocks checkout until the pending attempt can be read", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    if (posts.length === 1) return route.abort("failed");
+    state.complete();
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  await submit(page).click();
+  const retry = page.getByRole("button", { name: "Повторить исходную попытку" });
+  await expect(retry).toBeVisible();
 
-for (const failedRead of ["cart", "orders"] as const) {
-  test(`confirmed writes survive failed ${failedRead} confirmation and remount without replaying the attempt`, async () => {
-    // P08 / FTA-037: api-and-auth.md «Товары и доставка в checkout»:
-    // подтверждённый POST не становится unknown из-за ошибки отдельного read;
-    // retry прежней попытки не повторяет успешные позиции.
-    const env = setup();
-    const originals = { createOrder: orderApi.createOrder, getCart: cartApi.getCart,
-      getCustomerOrders: orderApi.getCustomerOrders };
-    const posts: Parameters<typeof orderApi.createOrder>[0][] = [];
-    const gates = [deferredRead(), deferredRead()];
-    let failedReads = 0;
-    let recover = false;
-    const confirmedOrders: Awaited<ReturnType<typeof orderApi.getCustomerOrders>> = env.items.map(item => {
-      const order = orderFixture(100 + item.product.id, "BOOKED", 1);
-      return { ...order, actualStatus: "BOOKED", product: { ...item.product, count: item.count },
-        transfer: { ...order.transfer, currency: item.product.currency },
-        histories: [{ status: "BOOKED", comment: "", changedAt: order.createdAt }] };
-    });
-    const read = async <T,>(snapshot: T): Promise<T> => {
-      if (recover) return snapshot;
-      const gate = gates[failedReads++];
-      if (gate) await gate.promise;
-      throw new ApiError("Confirmation read failed", "UNKNOWN", 500);
+  await page.addInitScript(() => {
+    const get = IDBObjectStore.prototype.get;
+    let abortOnce = true;
+    IDBObjectStore.prototype.get = function (query) {
+      const request = get.call(this, query);
+      if (abortOnce && this.name === "attempts" && this.transaction.mode === "readonly") {
+        abortOnce = false;
+        this.transaction.abort();
+      }
+      return request;
     };
-    orderApi.createOrder = async payload => { posts.push(payload); return [100 + payload[0].productId]; };
-    cartApi.getCart = async () => failedRead === "cart" ? read([...env.items]) : [...env.items];
-    orderApi.getCustomerOrders = async () => failedRead === "orders" ? read(confirmedOrders) : confirmedOrders;
-    const cartKey = env.scope.key(cartKeys.all);
-    const ordersKey = env.scope.key(orderQueryKeys.customerOrders());
-    env.client.setQueryData(ordersKey, []);
-    const unbind = bindCartQuantityProjection(env.client, env.scope);
-    const cart = new QueryObserver(env.client, { queryKey: cartKey,
-      queryFn: ({ signal }) => cartApi.getCart({ size: 100 }, signal), staleTime: 300_000, retry: 1 });
-    const orders = new QueryObserver(env.client, { queryKey: ordersKey,
-      queryFn: ({ signal }) => orderApi.getCustomerOrders(signal), staleTime: 120_000, retry: shouldRetryQuery });
-    const unsubscribeCart = cart.subscribe(() => undefined);
-    const unsubscribeOrders = orders.subscribe(() => undefined);
-    try {
-      const originalAttempt = env.mount();
-      const pending = originalAttempt.handleSubmit();
-      await expect.poll(() => failedReads).toBe(1);
-      expect(posts).toEqual([1, 2].map(productId => [{
-        productId, count: 5, addressId: 50, transferId: 101, comment: "Комментарий",
-      }]));
-      expect(getCheckoutAttempt(env.scope.signal).getState()).toEqual({ pending: true, uncertain: false });
-      expect(env.notifications()).toBe(0);
-      await env.mount().handleSubmit();
-      expect(posts).toHaveLength(2);
-      gates[0].release();
-      await expect.poll(() => failedReads).toBe(2);
-      expect(env.client.getQueryState(failedRead === "cart" ? cartKey : ordersKey)?.fetchStatus).toBe("fetching");
-      await env.mount().handleSubmit();
-      expect(posts).toHaveLength(2);
-      gates[1].release();
-      const result = await pending;
-      expect(result).toMatchObject({ totalCount: 2, successCount: 2, failed: [],
-        success: [{ productId: 1, status: "success" }, { productId: 2, status: "success" }] });
-      expect(env.client.getQueryState(failedRead === "cart" ? cartKey : ordersKey)).toMatchObject({ status: "error", fetchStatus: "idle" });
-      expect(getCheckoutAttempt(env.scope.signal).getState()).toEqual({ pending: false, uncertain: false });
-      expect(env.notifications()).toBe(1);
-      expect(failedReads).toBe(2);
-      await originalAttempt.retryFailed();
-      await originalAttempt.handleSubmit();
-      await env.mount().retryFailed();
-      expect(posts).toHaveLength(2);
-
-      // Восстановление перечитывает данные; оно не является новой записью заказа.
-      recover = true;
-      await Promise.all([cart.refetch(), orders.refetch()]);
-      expect(env.client.getQueryState(cartKey)?.status).toBe("success");
-      expect(env.client.getQueryData(ordersKey)).toEqual(confirmedOrders);
-      expect(useCartQuantityStore.getState().getSyncStatus(1)).toBe("synced");
-      await originalAttempt.retryFailed();
-      await env.mount().retryFailed();
-      expect(posts).toHaveLength(2);
-      expect(env.notifications()).toBe(1);
-
-      // Уточнение пользователя для P08 (2026-10-14): отдельное явное
-      // оформление после свежего чтения и известного успеха — новый intent.
-      const newIntent = await env.mount().handleSubmit();
-      expect(newIntent).toMatchObject({ successCount: 2, failed: [] });
-      expect(posts).toEqual([1, 2, 1, 2].map(productId => [{
-        productId, count: 5, addressId: 50, transferId: 101, comment: "Комментарий",
-      }]));
-      expect(env.notifications()).toBe(2);
-    } finally {
-      gates.forEach(gate => gate.release());
-      unsubscribeCart(); unsubscribeOrders(); unbind();
-      Object.assign(orderApi, { createOrder: originals.createOrder, getCustomerOrders: originals.getCustomerOrders });
-      cartApi.getCart = originals.getCart;
-      env.close();
-    }
   });
-}
-
-for (const mutation of ["increase", "round trip", "selection"] as const) {
-  test(`checkout preserves a newer cart edit through a missing control read: ${mutation}`, async () => {
-    const env = setup();
-    env.items[1].count = 1;
-    env.sync();
-    env.state.carrierDelivery = { deliveryCarrier: "OZON", deliveryAddress: "ПВЗ" };
-    const gate = deferredRead();
-    const original = orderApi.createOrder;
-    const posts: Parameters<typeof original>[0][] = [];
-    orderApi.createOrder = async orders => { posts.push(orders); await gate.promise; return [501, 502]; };
-    const key = env.scope.key(cartKeys.all);
-    const unbind = bindCartQuantityProjection(env.client, env.scope);
-    const third = { ...env.items[1], product: { ...env.items[1].product, id: 3 } };
-    let reads = 0;
-    const observer = new QueryObserver(env.client, { queryKey: key, staleTime: Infinity,
-      queryFn: async () => { reads++; return [third]; } });
-    const unsubscribe = observer.subscribe(() => undefined);
-    try {
-      const pending = env.mount().handleSubmit();
-      expect(posts[0].map(item => [item.productId, item.count])).toEqual([[1, 5], [2, 1]]);
-      const cart = useCartQuantityStore.getState();
-      if (mutation === "selection") cart.noteCheckoutSelectionChange(1);
-      else {
-        cart.setQuantity(1, 6);
-        if (mutation === "round trip") cart.setQuantity(1, 5);
-      }
-      const wanted = mutation === "increase" ? 6 : 5;
-      const revision = useCartQuantityStore.getState().syncStates[1].revision;
-      // The quantity PUT may already be acknowledged before BOOKED finishes.
-      cart.acknowledgeUpdate(1, revision, wanted);
-      cart.validateUpdate(1, revision, wanted);
-      env.client.setQueryData(key, [{ ...env.items[0], count: wanted }, env.items[1], third]);
-      gate.release();
-      const result = await pending;
-      expect(result?.success.map(item => [item.productId, !!item.cartItemChanged])).toEqual([[1, true], [2, false]]);
-      expect(reads).toBe(1);
-      expect(useCartQuantityStore.getState().getQuantity(1)).toBe(wanted);
-      expect(useCartQuantityStore.getState().syncStates[1]).toMatchObject({ revision, status: "needsValidation" });
-      expect(useCartQuantityStore.getState().items.map(item => item.productId).sort()).toEqual([1, 3]);
-      await observer.refetch();
-      expect(useCartQuantityStore.getState().getQuantity(1)).toBe(wanted);
-      env.client.setQueryData(key, [{ ...env.items[0], count: wanted }, third]);
-      expect(useCartQuantityStore.getState().syncStates[1]).toMatchObject({ revision, status: "synced" });
-      expect(useCartQuantityStore.getState().syncStates[1].checkout).toBeUndefined();
-      expect(posts).toHaveLength(1);
-    } finally { gate.release(); unsubscribe(); unbind(); orderApi.createOrder = original; env.close(); }
-  });
-}
-
-for (const changeAccount of [false, true]) {
-  test(`batch stock error respects the active account: switch=${changeAccount}`, async () => {
-    const env = setup();
-    env.state.carrierDelivery = { deliveryCarrier: "OZON", deliveryAddress: "ПВЗ" };
-    const original = orderApi.createOrder;
-    const gate = deferredRead();
-    orderApi.createOrder = async () => { await gate.promise; throw new ApiError("Нет остатка", "NOT_ENOUGH_STOCK", 400); };
-    try {
-      const pending = env.mount().handleSubmit();
-      if (changeAccount) { env.scope.dispose(); useCartQuantityStore.getState().clearQuantities(); }
-      const key = ["products", "list", { sessionKey: changeAccount ? 2 : 1 }];
-      env.client.setQueryData(key, []);
-      gate.release();
-      const result = await pending;
-      expect(env.client.getQueryState(key)?.isInvalidated).toBe(!changeAccount);
-      expect(env.notifications()).toBe(changeAccount ? 0 : 1);
-      if (changeAccount) expect(result).toBeUndefined();
-      else {
-        expect(result?.batchError).toBe("Нет остатка");
-        expect(result?.failed.map(item => [item.status, item.errorMessage])).toEqual([["unknown", undefined], ["unknown", undefined]]);
-        expect(getCheckoutAttempt(env.scope.signal).getState().uncertain).toBe(true);
-      }
-    } finally { gate.release(); orderApi.createOrder = original; env.close(); }
-  });
-}
-
-test("a new quantity edit after confirmed checkout uses normal cart rollback", async () => {
-  const env = setup();
-  const original = orderApi.createOrder;
-  const gate = deferredRead();
-  orderApi.createOrder = async orders => { await gate.promise; return [orders[0].productId]; };
-  try {
-    const pending = env.mount().handleSubmit();
-    const cart = useCartQuantityStore.getState();
-    const revision = cart.setQuantity(1, 6);
-    cart.acknowledgeUpdate(1, revision, 6);
-    cart.validateUpdate(1, revision, 6);
-    gate.release();
-    await pending;
-    const later = cart.setQuantity(1, 7);
-    expect(cart.rollbackUpdate(1, later)).toBe(true);
-    expect(cart.getQuantity(1)).toBe(6);
-  } finally { gate.release(); orderApi.createOrder = original; env.close(); }
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByText(/Не удалось открыть или обновить сохранённую попытку/)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(submit(page)).toBeDisabled();
+  expect(posts).toHaveLength(1);
+  await page.getByRole("button", { name: "Проверить", exact: true }).click();
+  await expect(retry).toBeVisible();
+  expect(posts).toHaveLength(1);
+  await retry.click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(posts).toEqual([posts[0], posts[0]]);
 });
 
-function deferredRead() {
+test("aborted IndexedDB reserve blocks every BOOKED until a successful write", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  await page.addInitScript(() => {
+    const original = IDBObjectStore.prototype.put;
+    let abortOnce = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (abortOnce && this.name === "attempts" && value?.entry?.kind === "pending") {
+        abortOnce = false;
+        this.transaction.abort();
+        return {} as IDBRequest<IDBValidKey>;
+      }
+      return original.call(this, value, key);
+    };
+  });
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts++;
+    state.complete();
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByText(/Не удалось открыть или обновить сохранённую попытку/)).toBeVisible();
+  expect(posts).toBe(0);
+  expect(await readJournal(page)).toEqual([]);
+  await submit(page).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(posts).toBe(1);
+});
+
+test("failed receipt cleanup cannot create a new UUID after reload", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  await page.addInitScript(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "attempts" && value?.entry?.kind === "empty" && !sessionStorage.getItem("review-cleanup-failed")) {
+        sessionStorage.setItem("review-cleanup-failed", "yes");
+        this.transaction.abort();
+        return {} as IDBRequest<IDBValidKey>;
+      }
+      return original.call(this, value, key);
+    };
+  });
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
+  expect((await readJournal(page))[0].entry.kind).toBe("pending");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(submit(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toBeVisible();
+  expect(posts).toHaveLength(1);
+  await page.getByRole("button", { name: "Повторить исходную попытку" }).click();
+  await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
+  expect(posts).toEqual([posts[0], posts[0]]);
+  expect((await readJournal(page))[0].entry).toEqual({ kind: "empty" });
+});
+
+test("lost snapshot retains its reference for manual verification without a booking replay", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts++;
+    return route.abort("failed");
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toBeVisible();
+  const entry = (await readJournal(page))[0].entry;
+  const key = entry.key as string;
+  expect(key).toBeTruthy();
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("figurzilla-checkout", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("attempts", "readwrite");
+        const request = tx.objectStore("attempts").openCursor();
+        request.onsuccess = () => {
+          const row = request.result!;
+          const entry = row.value;
+          delete entry.entry.snapshot;
+          row.update(entry);
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByText(key, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Завершить сверку" })).toBeDisabled();
+  expect(posts).toBe(1);
+});
+test("checkout confirms the latest A calculation when selection goes A to B to A", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  let armed = false;
+  let fullRequests = 0;
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
   let release!: () => void;
-  const promise = new Promise<void>(resolve => { release = resolve; });
-  return { promise, release };
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(apiUrl + "/order/promo/preview", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    const result = checkoutPreviewResponse(route, cart);
+    if (armed && result.items.length === 2) {
+      const number = ++fullRequests;
+      if (number === 1) await gate;
+      result.quote = "quote-for-A-" + number;
+    }
+    try { await reply(route, result); } catch { /* Browser may abort the old request. */ }
+  });
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    state.complete();
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  armed = true;
+  const selectedB = page.getByTestId("checkout-cart-item-2").getByRole("checkbox");
+  await selectedB.uncheck();
+  await expect(submit(page)).toBeEnabled();
+  await selectedB.check();
+  try {
+    await expect.poll(() => fullRequests).toBe(1);
+    await expect(submit(page)).toBeDisabled();
+    await selectedB.uncheck();
+    await expect(submit(page)).toBeEnabled();
+    await selectedB.check();
+    await expect.poll(() => fullRequests).toBe(2);
+    await expect(submit(page)).toBeEnabled();
+  } finally { release(); }
+  await submit(page).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(posts.map(post => post.quote)).toEqual(["quote-for-A-2"]);
+});
+
+test("a successful response arriving after logout cannot replace the blocking marker", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  const neighbor = await context.newPage();
+  await fixture(context, neighbor, baseURL!);
+  await neighbor.setViewportSize({ width: 393, height: 727 });
+  await neighbor.goto("/dashboard/purchase", { waitUntil: "domcontentloaded" });
+  let posts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(apiUrl + "/order/BOOKED", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts++;
+    await gate;
+    try { await reply(route, [101, 102]); } catch { /* The request may already be cancelled. */ }
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect.poll(() => posts).toBe(1);
+  try {
+    const pending = (await readJournal(page))[0].entry;
+    await neighbor.bringToFront();
+    await neighbor.getByRole("button", { name: "Открыть меню разделов профиля" }).click();
+    await neighbor.getByRole("dialog").getByRole("button", { name: "Выйти", exact: true }).click();
+    await expect(neighbor).toHaveURL(/\/auth\/login/);
+    release();
+    await expect(page.getByText(/Сессия изменилась в другой вкладке/)).toBeVisible();
+    await expect(page.getByTestId("checkout-result-title")).toHaveCount(0);
+    expect((await readJournal(page))[0].entry).toEqual({ kind: "review", reason: "logout", key: pending.key });
+    expect(posts).toBe(1);
+  } finally { release(); }
+});
+for (const code of ["CHECKOUT_REQUEST_KEY_CONFLICT", "CHECKOUT_REQUEST_KEY_REQUIRED"] as const) {
+  test(`${code} does not silently make another BOOKED request`, async ({ page, context, baseURL }) => {
+    await fixture(context, page, baseURL!);
+    const conflict = code === "CHECKOUT_REQUEST_KEY_CONFLICT";
+    const posts: ReturnType<typeof requestSnapshot>[] = [];
+    await page.route(apiUrl + "/order/BOOKED", route => {
+      if (route.request().method() === "OPTIONS") return reply(route, undefined);
+      posts.push(requestSnapshot(route));
+      return reply(route, { code, message: "Test rejection" }, conflict ? 409 : 400);
+    });
+    await ready(page);
+    await submit(page).click();
+    if (conflict) {
+      await expect(page.getByRole("heading", { name: "Конфликт ключа оформления" })).toBeVisible();
+      await expect(page.getByText(posts[0].key)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Завершить сверку" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
+      expect((await readJournal(page))[0].entry).toEqual({ kind: "review", reason: "conflict", key: posts[0].key });
+    } else {
+      await expect(page.getByTestId("checkout-result-dialog")).toContainText("без обязательного ключа оформления");
+      expect((await readJournal(page))[0].entry).toEqual({ kind: "empty" });
+    }
+    expect(posts).toHaveLength(1);
+  });
 }

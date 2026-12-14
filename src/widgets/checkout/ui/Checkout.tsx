@@ -1,10 +1,8 @@
 "use client";
 
 import React, {
-  useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { Typography, Alert, Button, Stack } from "@mui/material";
@@ -18,6 +16,7 @@ import { useCartProducts, useCartQuantityStore } from "@/entities/cart";
 import { useProfileUser } from "@/entities/user";
 import { useCheckoutState } from "../model/useCheckoutState";
 import { CheckoutResultDialog } from "./CheckoutResultDialog";
+import { CheckoutRecovery } from "./CheckoutRecovery";
 import { CheckoutContent } from "./CheckoutContent";
 import { CheckoutSkeleton } from "./CheckoutSkeleton";
 import { OrderSuccessState } from "@/shared/ui/states";
@@ -39,6 +38,7 @@ const Checkout = () => {
     isLoading: isCartLoading,
     isError: isCartError,
     isFetching: isCartFetching,
+    dataUpdatedAt: cartUpdatedAt,
     refetch: refetchCart,
   } = useCartProducts({ forceRefetchOnMount: true });
   const {
@@ -52,27 +52,13 @@ const Checkout = () => {
     const sync = syncStates[productId];
     return sync?.checkout?.settled && cartItems?.find(item => item.product.id === productId)?.count !== quantity;
   });
-  const prepaymentProductIdsRef = useRef<Set<number>>(new Set());
-
-  useEffect(() => {
-    for (const item of cartItems ?? []) {
-      if (item.product.prepaymentAmount > 0) {
-        prepaymentProductIdsRef.current.add(item.product.id);
-      } else {
-        prepaymentProductIdsRef.current.delete(item.product.id);
-      }
-    }
-  }, [cartItems]);
-
-  const [completedProductIds, setCompletedProductIds] = useState<Set<number>>(
-    () => new Set(),
-  );
+  const [completed, setCompleted] = useState<{ ids: Set<number>; cartUpdatedAt: number }>();
   const checkoutCartItems = useMemo(
     () =>
       (cartItems ?? []).filter(
-        (item) => !completedProductIds.has(item.product.id),
+        (item) => completed?.cartUpdatedAt !== cartUpdatedAt || !completed.ids.has(item.product.id),
       ),
-    [cartItems, completedProductIds],
+    [cartItems, cartUpdatedAt, completed],
   );
 
   const checkoutState = useCheckoutState({
@@ -90,21 +76,11 @@ const Checkout = () => {
   const [lastResultHasPrepayment, setLastResultHasPrepayment] = useState(false);
   const [lastResult, setLastResult] = useState<CheckoutResult | null>(null);
 
-  const rememberSuccessfulOrders = useCallback((result: CheckoutResult) => {
-    const hasPrepayment = result.success.some((order) =>
-      prepaymentProductIdsRef.current.has(order.productId),
-    );
+  const rememberSuccessfulOrders = (result: CheckoutResult) => {
+    const hasPrepayment = result.success.some(order => order.hasPrepayment);
 
     if (result.success.length > 0) {
-      setCompletedProductIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-
-        for (const order of result.success) {
-          if (!order.cartItemChanged) nextIds.add(order.productId);
-        }
-
-        return nextIds.size === currentIds.size ? currentIds : nextIds;
-      });
+      setCompleted({ cartUpdatedAt, ids: new Set(result.success.filter(order => !order.cartItemChanged).map(order => order.productId)) });
     }
 
     if (hasPrepayment) {
@@ -112,45 +88,41 @@ const Checkout = () => {
     }
 
     return hasPrepayment;
-  }, []);
+  };
 
-  const handleSuccess = useCallback(
-    (result: CheckoutResult) => {
-      setLastResultHasPrepayment(rememberSuccessfulOrders(result));
-      setResultDialogOpen(true);
-      setOrderCompleted(true);
-      setLastResult(result);
-    },
-    [rememberSuccessfulOrders],
-  );
+  const handleSuccess = (result: CheckoutResult) => {
+    setLastResultHasPrepayment(rememberSuccessfulOrders(result));
+    setResultDialogOpen(true);
+    setOrderCompleted(true);
+    setLastResult(result);
+  };
 
-  const handlePartialSuccess = useCallback(
-    (result: CheckoutResult) => {
-      setLastResultHasPrepayment(rememberSuccessfulOrders(result));
-      setResultDialogOpen(true);
-      setLastResult(result);
-    },
-    [rememberSuccessfulOrders],
-  );
-
-  const handleError = useCallback((result: CheckoutResult) => {
+  const handleError = (result: CheckoutResult) => {
     setLastResultHasPrepayment(false);
     setResultDialogOpen(true);
     setLastResult(result);
-  }, []);
+  };
 
-  const { handleSubmit, retryFailed, isSubmitting, submitResult, clearResult, hasUncertainOrders, retryMessage } =
-    useOrderCreateSubmit({
+  const booking = useOrderCreateSubmit({
+      buyerId: currentUser?.id,
+      previewEnabled: !isCartFetching && !isCartError,
       cartItems: checkoutState.selectedItems,
       checkoutState,
       onSuccess: handleSuccess,
-      onPartialSuccess: handlePartialSuccess,
       onError: handleError,
     });
 
+  const { setComment, setDeliveryAddress, setSelectedAddress } = checkoutState;
+  useEffect(() => {
+    if (!booking.sessionChanged) return;
+    setComment("");
+    setDeliveryAddress("");
+    setSelectedAddress(null);
+  }, [booking.sessionChanged, setComment, setDeliveryAddress, setSelectedAddress]);
+
   const handleCloseResultDialog = () => {
     setResultDialogOpen(false);
-    clearResult();
+    booking.clearResult();
 
     if (lastResult?.successCount === lastResult?.totalCount && !lastResult?.success.some(item => item.cartItemChanged)) {
       router.push("/dashboard/purchase");
@@ -167,18 +139,22 @@ const Checkout = () => {
     router.push("/dashboard/purchase");
   };
 
-  if (hasUncertainOrders && (!resultDialogOpen || checkoutCartItems.length === 0)) {
+  if (booking.sessionChanged) {
+    return <Alert severity="warning" action={<Button color="inherit" sx={{ minHeight: 44 }}
+      onClick={() => window.location.reload()}>Обновить страницу</Button>}>
+      Сессия изменилась в другой вкладке. Обновите страницу для продолжения.
+    </Alert>;
+  }
+
+  if (booking.recovery && !booking.isSubmitting && !orderCompleted) {
+    return <CheckoutRecovery key={booking.recovery.key ?? booking.recovery.reason}
+      recovery={booking.recovery} isSubmitting={booking.isSubmitting}
+      message={booking.message} onRetry={() => void booking.retry()}
+      onResolve={() => void booking.resolve()} onGoToOrders={handleGoToOrders} />;
+  }
+  if (booking.recovery && booking.isSubmitting && checkoutCartItems.length === 0 && !orderCompleted) {
     return (
-      <Stack spacing={2}>
-        <Alert severity="warning" role="status">
-          Результат оформления неизвестен. Заказы могли быть созданы. Повторное оформление
-          в текущей сессии заблокировано. Проверьте покупки и корзину; отсутствие заказа
-          в списке ещё не подтверждает, что он не был создан.
-          {lastResult?.batchError && <Typography>Ответ на весь пакет: {lastResult.batchError}</Typography>}
-        </Alert>
-        <Button onClick={handleGoToOrders}>Мои покупки</Button>
-        <Button disabled={isCartFetching} onClick={() => void refetchCart()}>Обновить корзину</Button>
-      </Stack>
+      <Alert severity="info" role="status">Оформляем заказы…</Alert>
     );
   }
 
@@ -249,14 +225,18 @@ const Checkout = () => {
 
     return (
       <OrderSuccessState
-        orderCount={lastResult?.successCount ?? completedProductIds.size}
+        orderCount={lastResult?.successCount ?? 0}
         onGoToOrders={handleGoToOrders}
         onGoHome={handleGoHome}
       />
     );
   }
 
-  if (checkoutCartItems.length === 0 && !draftNotice) {
+  if (checkoutCartItems.length === 0 && !draftNotice && booking.isCheckingJournal && !isCurrentUserError) {
+    return <CheckoutSkeleton />;
+  }
+
+  if (checkoutCartItems.length === 0 && !draftNotice && !booking.message) {
     return (
       <EmptyPageState
         icon={
@@ -309,23 +289,27 @@ const Checkout = () => {
       </Typography>
 
       {draftNotice}
+      {booking.message && (
+        <Alert severity="warning" action={<Button color="inherit" onClick={booking.reloadJournal}>Проверить</Button>}>
+          {booking.message}
+        </Alert>
+      )}
       <CheckoutContent
         checkoutState={checkoutState}
-        isSubmitting={isSubmitting}
-        onSubmit={handleSubmit}
+        preview={booking.preview}
+        canBook={booking.ready}
+        isSubmitting={booking.isSubmitting}
+        onSubmit={() => { setOrderCompleted(false); void booking.handleSubmit(); }}
         onRetryStockValidation={() => void refetchCart()}
       />
 
       <CheckoutResultDialog
         open={resultDialogOpen}
-        result={submitResult}
+        result={booking.submitResult}
         onClose={handleCloseResultDialog}
-        onRetry={retryFailed}
         onGoHome={handleGoHome}
         onGoToOrders={handleGoToOrders}
-        isRetrying={isSubmitting}
         hasPrepaymentSuccess={lastResultHasPrepayment}
-        retryMessage={retryMessage}
       />
     </>
   );

@@ -1,22 +1,45 @@
-import { orderListResponse } from "./orderTextResponse";
+import { orderListResponse, orderTextResponse } from "./orderTextResponse";
 import {
-  OrderCreateModel,
   OrderGetDataModel,
   ListOrdersDto,
   OrderCancel,
 } from "../model/types";
 import { authClient } from "@/shared/api";
+import { serializeApiError } from "@/shared/lib/errorHandler";
+import type { CheckoutActor, CheckoutBookingOptions, CheckoutQuoteRequest } from "../model/checkoutQuote";
 
 const API_URL = `/order`;
 
 export const orderApi = {
-  // Создание заказа
-  createOrder: async (orderData: OrderCreateModel[]) => {
-    const { data } = await authClient.post<number[]>(
-      `${API_URL}/BOOKED`,
-      orderData,
-    );
+  previewCheckout: async (request: CheckoutQuoteRequest, actor: CheckoutActor, signal: AbortSignal) => {
+    const { data } = await authClient.post<unknown>(`${API_URL}/promo/preview`, request, { actorBinding: actor, signal });
     return data;
+  },
+
+  createOrder: async (body: string, { quote, code, key, actor, signal }: CheckoutBookingOptions) => {
+    const { data } = await authClient.post<unknown>(
+      `${API_URL}/BOOKED`,
+      body,
+      {
+        ...orderTextResponse,
+        actorBinding: actor,
+        signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Checkout-Quote": quote,
+          "Idempotency-Key": key,
+          ...(code === null ? {} : { "X-Promo-Code": code }),
+        },
+      },
+    ).catch((error: unknown) => {
+      console.error("Ошибка создания заказа:", serializeApiError(error));
+      throw error;
+    });
+    // Java returns List<Long>. Validate the wire form before JSON.parse can round IDs.
+    if (typeof data !== "string" || !/^\s*\[\s*(?:[1-9]\d*(?:\s*,\s*[1-9]\d*)*)?\s*\]\s*$/.test(data)) {
+      return null;
+    }
+    return JSON.parse(data) as unknown;
   },
 
   // Подтверждение заказа продавцом

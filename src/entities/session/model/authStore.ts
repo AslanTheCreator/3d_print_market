@@ -7,8 +7,15 @@ import { tokenRefreshManager, tokenStorage } from "@/shared/lib";
 import { authApi } from "../api/authApi";
 import { advanceSessionGeneration, getSessionSignal } from "./sessionGeneration";
 import { createAuthStorage } from "./authPersistence";
+import { changeBrowserSession, cleanAfterLogout, currentBrowserActor, readBrowserSession } from "./browserSession";
 
 let pendingRefresh: { generation: AbortSignal; promise: Promise<boolean> } | null = null;
+let sessionOwner: number | undefined;
+
+function refreshEpoch() {
+  try { return readBrowserSession(); }
+  catch { return undefined; }
+}
 
 export interface AuthState {
   isAuthenticated: boolean;
@@ -20,7 +27,8 @@ export interface AuthState {
     mail?: string;
   } | null;
   login: (mail: string, password: string) => Promise<boolean>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  expireSession: () => void;
   initializeAuth: () => Promise<void>;
   checkAuthStatus: () => boolean;
   refreshToken: () => Promise<boolean>;
@@ -45,12 +53,14 @@ export const useAuthStore = create<AuthState>()(
 
       login: async (mail: string, password: string) => {
         const generation = advanceSessionGeneration();
+        changeBrowserSession();
         tokenRefreshManager.stop();
         try {
           const success = await authApi.loginUser({ mail, password });
           if (generation.aborted) return false;
 
           if (success) {
+            sessionOwner = currentBrowserActor();
             log("Login successful");
             set((state) => ({
               isAuthenticated: true,
@@ -74,7 +84,16 @@ export const useAuthStore = create<AuthState>()(
         }
       },
 
-      logout: () => {
+      logout: async () => {
+        const owner = sessionOwner ?? currentBrowserActor();
+        changeBrowserSession();
+        const cleanup = cleanAfterLogout(owner);
+        get().expireSession();
+        await cleanup;
+      },
+
+      expireSession: () => {
+        sessionOwner = undefined;
         advanceSessionGeneration();
         log("Logging out");
         tokenRefreshManager.stop();
@@ -88,7 +107,9 @@ export const useAuthStore = create<AuthState>()(
       },
 
       setAuthenticated: () => {
+        sessionOwner = currentBrowserActor();
         advanceSessionGeneration();
+        changeBrowserSession();
         tokenRefreshManager.stop();
         log("Setting authenticated");
         set((state) => ({
@@ -109,6 +130,7 @@ export const useAuthStore = create<AuthState>()(
           const refreshToken = tokenStorage.getRefreshToken();
 
           if (accessToken) {
+            sessionOwner = currentBrowserActor();
             log("Access token found, setting authenticated");
             set((state) => ({
               isAuthenticated: true,
@@ -123,6 +145,7 @@ export const useAuthStore = create<AuthState>()(
             log("Only refresh token found, attempting refresh");
             const refreshSuccess = await get().refreshToken();
             if (generation.aborted) return;
+            if (refreshSuccess) sessionOwner = currentBrowserActor();
 
             set({
               isAuthenticated: refreshSuccess,
@@ -172,12 +195,33 @@ export const useAuthStore = create<AuthState>()(
         const generation = getSessionSignal();
         if (pendingRefresh?.generation === generation) return pendingRefresh.promise;
         const refreshToken = tokenStorage.getRefreshToken();
+        const epoch = refreshEpoch();
+        const owner = currentBrowserActor();
         log("Refreshing token...");
+
+        function ownsRefresh() {
+          if (generation.aborted) return false;
+          if (epoch === refreshEpoch() && refreshToken === tokenStorage.getRefreshToken() &&
+            (owner === undefined || owner === currentBrowserActor())) return true;
+
+          // Another tab may already have signed in. Revoke only this tab's state.
+          advanceSessionGeneration();
+          tokenRefreshManager.stop();
+          sessionOwner = undefined;
+          set(state => ({
+            isAuthenticated: false,
+            isInitialized: true,
+            user: null,
+            sessionRevision: state.sessionRevision + 1,
+            accountRevision: state.accountRevision + 1,
+          }));
+          return false;
+        }
 
         const promise = (async () => {
           try {
             const accessToken = await authApi.refreshAccessToken(refreshToken);
-            if (generation.aborted) return false;
+            if (!ownsRefresh()) return false;
             tokenStorage.saveTokens({ accessToken, refreshToken });
             log("Token refreshed successfully");
             set((state) => ({
@@ -190,7 +234,7 @@ export const useAuthStore = create<AuthState>()(
             }
             return true;
           } catch (error) {
-            if (generation.aborted) return false;
+            if (!ownsRefresh()) return false;
             console.error("Token refresh failed:", serializeApiError(error));
             set({ isAuthenticated: false, user: null });
             return false;

@@ -137,7 +137,7 @@ function ProductDetails({
                   component={Link}
                   href={getAuthSwitchPath("/auth/login", `/catalog/${productId}/detail`)}
                   prefetch={false}
-                  onClick={failure === "unauthorized" && isAuthenticated ? logout : undefined}
+                  onClick={failure === "unauthorized" && isAuthenticated ? () => { void logout().catch(() => undefined); } : undefined}
                   variant="contained"
                   sx={{ minHeight: 44 }}
                 >

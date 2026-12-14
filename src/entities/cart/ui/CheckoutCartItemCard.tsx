@@ -9,11 +9,12 @@ import Link from "next/link";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { useEffect, useState } from "react";
 import { ProductBasket } from "../model/types";
-import { formatPrice, getImageUrl } from "@/shared/lib";
+import { getImageUrl } from "@/shared/lib";
 import { QuantityCounter } from "@/shared/ui/quantity-counter";
 import { ImageFallback } from "@/shared/ui/image-fallback";
 
 interface CheckoutCartItemCardProps {
+  amounts?: { amount: string; original: string; discount?: string };
   item: ProductBasket;
   isSelected: boolean;
   onSelectChange: (id: number, selected: boolean) => void;
@@ -27,6 +28,7 @@ interface CheckoutCartItemCardProps {
 }
 
 export const CheckoutCartItemCard = ({
+  amounts,
   item, isSelected, onSelectChange, quantity, onQuantityIncrement,
   onQuantityDecrement, onQuantitySet, onRemove, isRemoving = false,
   maxQuantity,
@@ -37,13 +39,10 @@ export const CheckoutCartItemCard = ({
 
   // Деструктурируем product из ProductBasket
   const { product } = item;
-  const { id, name, price, categories, image, currency } = product;
+  const { id, name, categories, image } = product;
   const isPreorder = product.availability === "PREORDER";
   const hasPrepayment = product.prepaymentAmount > 0;
   const isStockInsufficient = item.enoughStock === false;
-  const fullPrice = price * quantity;
-  const preorderPrepayment = product.prepaymentAmount * quantity;
-  const preorderRemainder = (price - product.prepaymentAmount) * quantity;
   const productImage = image?.[0] ?? null;
   const productImageSrc = getImageUrl(productImage, "thumbnail");
   const imageSrc = productImageSrc && !hasImageError ? productImageSrc : null;
@@ -205,14 +204,14 @@ export const CheckoutCartItemCard = ({
         direction="row" justifyContent="space-between" alignItems="center"
         flexWrap="wrap" gap={1} sx={{ gridColumn: "1 / -1" }}
       >
-        <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }} data-testid={hasPrepayment ? `checkout-preorder-total-${id}` : undefined}>
+        {amounts && <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }} data-testid={hasPrepayment ? `checkout-preorder-total-${id}` : undefined}>
           <Typography variant="h6" component="p" fontWeight={700} sx={{ fontSize: { xs: "1.125rem", sm: "1.25rem" } }}>
-            {formatPrice(fullPrice, currency)}
+            {amounts.amount}
           </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {hasPrepayment ? "Полная стоимость" : `${formatPrice(price, currency)} / шт.`}
-          </Typography>
-        </Box>
+          {amounts.discount && <Typography variant="caption" color="text.secondary">
+            <Box component="s">{amounts.original}</Box> · Скидка {amounts.discount}
+          </Typography>}
+        </Box>}
         <QuantityCounter
           value={quantity}
           onIncrement={onQuantityIncrement}
@@ -232,10 +231,8 @@ export const CheckoutCartItemCard = ({
           sx={{ gridColumn: "1 / -1", p: 1.5, bgcolor: "action.hover", borderRadius: 1.5 }}
         >
           <Typography variant="caption" color="text.secondary">
-            Предварительный расчёт. Итоговые суммы будут указаны в заказе.
+            Размер предоплаты и остаток к оплате будут указаны в заказе.
           </Typography>
-          <PriceRow testId={`checkout-preorder-prepayment-${id}`} label="Предоплата" value={formatPrice(preorderPrepayment, currency)} />
-          <PriceRow testId={`checkout-preorder-remainder-${id}`} label="Остаток после предоплаты" value={formatPrice(preorderRemainder, currency)} />
         </Stack>
       )}
 
@@ -260,20 +257,3 @@ export const CheckoutCartItemCard = ({
     </Box>
   );
 };
-
-interface PriceRowProps {
-  testId: string;
-  label: string;
-  value: string;
-}
-
-const PriceRow = ({ testId, label, value }: PriceRowProps) => (
-  <Stack data-testid={testId} direction="row" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={0.5}>
-    <Typography variant="caption" color="text.secondary" sx={{ flex: "1 1 110px" }}>
-      {label}
-    </Typography>
-    <Typography variant="body2" fontWeight={600} sx={{ ml: "auto", overflowWrap: "anywhere" }}>
-      {value}
-    </Typography>
-  </Stack>
-);

@@ -6,6 +6,7 @@ import ts from "typescript";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import * as errorHandler from "@/shared/lib/errorHandler";
+import * as accessTokenOwner from "@/shared/lib/token/accessTokenOwner";
 import * as authTypes from "@/entities/session/model/types";
 import { createAuthStorage } from "@/entities/session/model/authPersistence";
 import { parseRuntimeApiUrl } from "@/shared/config/env";
@@ -28,6 +29,7 @@ const deferred = <T,>() => {
 // Реальные store, API, manager и Axios interceptors; подменены только окружение и транспорт.
 const fixture = () => {
   const timers = new Map<number, { callback: () => unknown; delay: number }>();
+  const browserStorage = new Map<string, string>();
   let timerId = 0;
   const load = <T,>(file: string, mocks: Record<string, unknown>): T => {
     const module = { exports: {} };
@@ -35,7 +37,11 @@ const fixture = () => {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     }).outputText, {
       module, exports: module.exports, process, console, AbortController, FormData, URLSearchParams,
-      window: {},
+      window: {}, crypto,
+      localStorage: {
+        getItem: (key: string) => browserStorage.get(key) ?? null,
+        setItem: (key: string, value: string) => browserStorage.set(key, value),
+      },
       fetch: async () => ({ ok: true, json: async () => ({ apiUrl: "https://fixture.invalid" }) }),
       setTimeout: (callback: () => unknown, delay: number) => {
         timers.set(++timerId, { callback, delay });
@@ -68,11 +74,17 @@ const fixture = () => {
   const generation = load<typeof import("@/entities/session/model/sessionGeneration")>(
     "src/entities/session/model/sessionGeneration.ts", {},
   );
+  const browserSession = load<typeof import("@/entities/session/model/browserSession")>(
+    "src/entities/session/model/browserSession.ts", {
+      "@/shared/lib": { tokenStorage, ...accessTokenOwner },
+    },
+  );
   let sessionAdapter: AuthSessionAdapter;
   const clients = load<{ authClient: AxiosInstance; publicClient: AxiosInstance }>(
     "src/shared/api/axios/instances.ts", {
       axios, "@/shared/lib": { tokenStorage },
       "@/shared/lib/errorHandler": errorHandler,
+      "@/shared/lib/token/accessTokenOwner": accessTokenOwner,
       "@/shared/config/env": { getServerApiBaseUrl: () => "https://fixture.invalid", parseRuntimeApiUrl },
       "./authSessionAdapter": { getAuthSessionAdapter: () => sessionAdapter },
     },
@@ -98,15 +110,16 @@ const fixture = () => {
       "@/shared/lib/errorHandler": errorHandler,
       "../api/authApi": api, "./sessionGeneration": generation,
       "./authPersistence": { createAuthStorage },
+      "./browserSession": browserSession,
     },
   );
   let expired = 0;
   sessionAdapter = {
     getSessionSignal: store.getState().getSessionSignal,
     refreshAccessToken: store.getState().refreshToken,
-    onSessionExpired: () => { expired++; store.getState().logout(); },
+    onSessionExpired: () => { expired++; store.getState().expireSession(); },
   };
-  manager.init({ refreshToken: store.getState().refreshToken, logout: store.getState().logout });
+  manager.init({ refreshToken: store.getState().refreshToken, logout: store.getState().expireSession });
   store.setState({ isAuthenticated: true, isInitialized: true, accountRevision: 1 });
   const refreshes: ReturnType<typeof deferred<string>>[] = [];
   const sent: InternalAxiosRequestConfig[] = [];

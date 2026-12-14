@@ -1,26 +1,16 @@
 "use client";
 
-import React from "react";
-import {
-  Box,
-  Paper,
-  Typography,
-  Button,
-  Divider,
-  alpha,
-  useTheme,
-  CircularProgress,
-} from "@mui/material";
-import { ShoppingCart } from "@mui/icons-material";
-import { formatPrice } from "@/shared/lib";
-import type { Currency } from "@/shared/types";
-import { ProductBasket, useCartQuantityStore } from "@/entities/cart";
-import { calculateCheckoutTotals } from "../model/checkoutTotals";
+import { Alert, Box, Button, CircularProgress, Divider, Paper, Stack, TextField, Typography } from "@mui/material";
+import { formatCheckoutMoney } from "@/entities/order";
+import type { ProductBasket } from "@/entities/cart";
+import type { CheckoutPreview } from "@/features/order-create";
+import { calculateCheckoutTotals, deliveryMinorUnits, formatCheckoutTotals } from "../model/checkoutTotals";
 import type { SelectedSellerDelivery } from "../model/types";
 
 interface CheckoutSummaryProps {
   cartItems: ProductBasket[];
   sellerDeliveries: SelectedSellerDelivery[];
+  preview: CheckoutPreview;
   hasIncompleteDelivery: boolean;
   hasUnknownDeliveryCost: boolean;
   isReadyToSubmit: boolean;
@@ -31,241 +21,101 @@ interface CheckoutSummaryProps {
   onRetryStockValidation: () => void;
 }
 
-export const CheckoutSummary: React.FC<CheckoutSummaryProps> = ({
-  cartItems,
-  sellerDeliveries,
-  hasIncompleteDelivery,
-  hasUnknownDeliveryCost,
-  isReadyToSubmit,
-  submitBlockerMessage,
-  isSubmitting,
-  onSubmit,
-  showStockValidationRetry,
-  onRetryStockValidation,
-}) => {
-  const theme = useTheme();
-  const deliveryTransfers = React.useMemo(
-    () => sellerDeliveries.map((delivery) => delivery.transfer),
-    [sellerDeliveries],
-  );
-
-  // Подписываемся на items для реактивного обновления при изменении количества
-  const items = useCartQuantityStore((state) => state.items);
-
-  // Вычисляем итоги
-  const { itemsCount, productTotals, deliveryTotals, orderTotals } =
-    React.useMemo(
-      () =>
-        calculateCheckoutTotals({
-          cartItems,
-          quantityItems: items,
-          deliveryTransfers,
-        }),
-      [cartItems, deliveryTransfers, items],
-    );
-
-  const formattedProductTotal = formatCurrencyTotals(productTotals, "0 ₽");
-  const formattedDeliveryTotal =
-    deliveryTransfers.length > 0 &&
-    [...deliveryTotals.values()].every((total) => total === 0)
-      ? "Бесплатно"
-      : formatCurrencyTotals(deliveryTotals, "—");
-  const formattedOrderTotal = formatCurrencyTotals(orderTotals, "0 ₽");
-
-  // Плюрализация
-  const getItemsWord = (count: number): string => {
-    const lastDigit = count % 10;
-    const lastTwoDigits = count % 100;
-
-    if (lastTwoDigits >= 11 && lastTwoDigits <= 19) {
-      return "товаров";
-    }
-
-    if (lastDigit === 1) {
-      return "товар";
-    }
-
-    if (lastDigit >= 2 && lastDigit <= 4) {
-      return "товара";
-    }
-
-    return "товаров";
-  };
+export function CheckoutSummary({
+  cartItems, sellerDeliveries, preview, hasIncompleteDelivery, hasUnknownDeliveryCost,
+  isReadyToSubmit, submitBlockerMessage, isSubmitting, onSubmit, showStockValidationRetry, onRetryStockValidation,
+}: CheckoutSummaryProps) {
+  const totals = calculateCheckoutTotals(preview.quote?.items ?? [], sellerDeliveries);
+  const items = cartItems.reduce((sum, item) => sum + item.count, 0);
+  const deliveryNeedsEstimate = sellerDeliveries.some(({ sellerId, transfer }) => {
+    const selected = cartItems.filter(item => item.product.sellerId === sellerId);
+    return selected.length > 1 || selected.some(item =>
+      (preview.quote?.items.find(line => line.productId === item.product.id)?.currency ?? item.product.currency) !== transfer.currency);
+  });
+  const unknownPrice = sellerDeliveries.some(({ transfer }) => deliveryMinorUnits(transfer.price) === null);
+  const unknownDelivery = hasUnknownDeliveryCost || unknownPrice || hasIncompleteDelivery;
+  const delivery = unknownDelivery
+    ? hasIncompleteDelivery ? "Не рассчитана" : "Стоимость доставки уточнит продавец"
+    : sellerDeliveries.length && [...totals.delivery.values()].every(value => value === BigInt(0))
+      ? "Бесплатно" : formatCheckoutTotals(totals.delivery);
 
   return (
-    <Paper
-      elevation={0}
-      sx={{
-        p: { xs: 2, sm: 3 },
-        borderRadius: 2,
-        border: `1px solid ${alpha(theme.palette.divider, 0.8)}`,
-        backgroundColor: theme.palette.background.paper,
-        position: "sticky",
-        top: "calc(var(--shell-sticky-top) + 24px)",
-      }}
-    >
-      <Typography variant="h6" fontWeight={600} gutterBottom>
-        Ваш заказ
-      </Typography>
-
-      <Box sx={{ mt: 2 }}>
-        {/* Количество товаров */}
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            mb: 1,
-          }}
-        >
-          <Typography variant="body1" color="text.secondary">
-            {itemsCount} {getItemsWord(itemsCount)}
-          </Typography>
-          <Typography
-            data-testid="checkout-summary-products-total"
-            variant="body1"
-            fontWeight={500}
-          >
-            {formattedProductTotal}
-          </Typography>
-        </Box>
-
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          <Typography variant="body1" color="text.secondary">
-            Доставка
-          </Typography>
-          <Typography data-testid="checkout-summary-delivery-total" variant="body1" fontWeight={500} sx={{ textAlign: "right" }}>
-            {hasUnknownDeliveryCost ? "Стоимость доставки уточнит продавец" : hasIncompleteDelivery ? "Не рассчитана" : formattedDeliveryTotal}
-          </Typography>
-        </Box>
-
-        {hasIncompleteDelivery && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-            Итог уточнится после выбора доставки у каждого продавца.
-          </Typography>
-        )}
-
-        {sellerDeliveries.map((delivery) => (
-          <Box
-            key={delivery.sellerId}
-            data-testid={`checkout-summary-delivery-${delivery.sellerId}`}
-            sx={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 2,
-              mt: 0.5,
-              pl: 1.5,
-            }}
-          >
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {delivery.sellerLogin}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {delivery.transfer.price === 0
-                ? "Бесплатно"
-                : formatPrice(
-                    delivery.transfer.price,
-                    delivery.transfer.currency,
-                  )}
-            </Typography>
-          </Box>
-        ))}
-      </Box>
-
-      <Divider sx={{ my: 2 }} />
-
-      {/* Итого */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          mb: 3,
-        }}
-      >
-        <Typography variant="h6" fontWeight={600}>
-          Итого
-        </Typography>
-        <Typography
-          data-testid="checkout-summary-order-total"
-          variant="h5"
-          fontWeight={700}
-          color="text.primary"
-        >
-          {hasUnknownDeliveryCost ? "Пока неизвестно" : formattedOrderTotal}
-        </Typography>
-      </Box>
-
-      {/* Кнопка оформления */}
-      <Button
-        variant="contained"
-        color="primary"
-        size="large"
-        fullWidth
-        disabled={!isReadyToSubmit || isSubmitting}
-        onClick={onSubmit}
-        startIcon={
-          isSubmitting ? (
-            <CircularProgress size={20} color="inherit" />
-          ) : (
-            <ShoppingCart />
-          )
-        }
-        sx={{
-          py: 1.5,
-          fontSize: "1rem",
-          fontWeight: 600,
-          borderRadius: 2,
-          textTransform: "none",
-        }}
-      >
-        {isSubmitting ? "Оформляем заказы..." : "Оформить заказ"}
-      </Button>
-
-      {/* Подсказка если не готово */}
-      {submitBlockerMessage && !isSubmitting && (
-        <Box sx={{ mt: 1, textAlign: "center" }}>
-          <Typography
-            data-testid="checkout-submit-blocker"
-            variant="caption"
-            color="text.secondary"
-            sx={{ display: "block" }}
-          >
-            {submitBlockerMessage}
-          </Typography>
-          {showStockValidationRetry && (
-            <Button
-              data-testid="checkout-stock-validation-retry"
-              variant="text"
-              size="small"
-              onClick={onRetryStockValidation}
-              sx={{ mt: 0.5, textTransform: "none" }}
-            >
-              Повторить проверку
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, borderRadius: 2, position: "sticky",
+      top: "calc(var(--shell-sticky-top) + 24px)" }}>
+      <Stack spacing={1.5}>
+        <Typography variant="h6" fontWeight={600}>Ваш заказ</Typography>
+        <TextField label="Промокод" value={preview.code} onChange={event => preview.edit(event.target.value)}
+          disabled={isSubmitting} fullWidth onKeyDown={event => {
+            if (event.key === "Enter" && preview.code.trim() && preview.canApply && !preview.isLoading) {
+              event.preventDefault();
+              preview.apply();
+            }
+          }} />
+        <Stack direction="row" flexWrap="wrap" gap={1}>
+          {preview.code.trim() && <Button sx={{ minHeight: 44 }}
+            disabled={isSubmitting || !preview.canApply || preview.isLoading} onClick={preview.apply}>Применить</Button>}
+          {preview.code && <Button sx={{ minHeight: 44 }} disabled={isSubmitting} onClick={preview.remove}>Убрать</Button>}
+          {!preview.code.trim() && preview.error && !preview.isLoading && !preview.quote && (
+            <Button sx={{ minHeight: 44 }} disabled={isSubmitting || !preview.canApply} onClick={preview.apply}>
+              Повторить расчёт
             </Button>
           )}
-        </Box>
-      )}
+        </Stack>
+        {preview.isLoading && <Stack direction="row" spacing={1} alignItems="center" role="status">
+          <CircularProgress size={18} /><Typography>Проверяем стоимость…</Typography>
+        </Stack>}
+        {preview.quote?.code && <Typography role="status">Промокод {preview.quote.code} применён</Typography>}
+        {preview.needsApply && <Typography color="text.secondary">Примените промокод или уберите его.</Typography>}
+        {preview.error && <Alert severity={preview.needsConfirmation ? "warning" : "error"}>{preview.error}</Alert>}
+        {preview.needsConfirmation && preview.quote && (
+          <Alert severity="warning">
+            Проверьте и подтвердите новые условия покупки.
+            {preview.previous && (
+              <Box>Товары раньше {formatCheckoutTotals(calculateCheckoutTotals(preview.previous.items, []).goods)},
+                теперь {formatCheckoutTotals(totals.goods)}.</Box>
+            )}
+          </Alert>
+        )}
+        <SummaryRow label={"Товары (" + items + ")"} testId="checkout-summary-products-total" value={formatCheckoutTotals(totals.original)} />
+        {totals.discounts.size > 0 && <>
+          <SummaryRow label="Скидка" testId="checkout-summary-discount" value={formatCheckoutTotals(totals.discounts)} />
+          <SummaryRow label="Товары со скидкой" value={formatCheckoutTotals(totals.goods)} />
+        </>}
+        <SummaryRow label="Доставка" testId="checkout-summary-delivery-total" value={delivery} />
+        {sellerDeliveries.map(({ sellerId, sellerLogin, transfer }) => {
+          const price = deliveryMinorUnits(transfer.price);
+          return <SummaryRow key={sellerId} label={sellerLogin} testId={`checkout-summary-delivery-${sellerId}`}
+            value={price === null ? "Уточняется" : price === BigInt(0) ? "Бесплатно" : formatCheckoutMoney(price, transfer.currency)} />;
+        })}
+        {hasIncompleteDelivery && <Typography variant="caption">Итог уточнится после выбора доставки у каждого продавца.</Typography>}
+        {deliveryNeedsEstimate && !unknownDelivery && <Typography variant="caption">
+          Доставка рассчитана по выбранным способам продавцов. Итоговая стоимость доставки будет указана в заказах.
+        </Typography>}
+        <Divider />
+        <SummaryRow label={unknownDelivery ? "Итого с доставкой" : deliveryNeedsEstimate ? "Предварительный итог" : "Итого"}
+          testId="checkout-summary-order-total"
+          value={unknownDelivery ? "Пока неизвестно" : preview.quote ? formatCheckoutTotals(totals.total) : "—"} />
+        <Button fullWidth variant="contained" sx={{ minHeight: 48 }} onClick={onSubmit} disabled={isSubmitting || !isReadyToSubmit}
+          startIcon={isSubmitting ? <CircularProgress size={18} /> : undefined}>
+          {isSubmitting ? "Оформляем заказы…" : preview.needsConfirmation ? "Подтвердить и оформить" : "Оформить заказ"}
+        </Button>
+        {submitBlockerMessage && !isSubmitting && (
+          <Stack alignItems="center">
+            <Typography data-testid="checkout-submit-blocker" variant="caption" color="text.secondary" textAlign="center">
+              {submitBlockerMessage}
+            </Typography>
+            {showStockValidationRetry && <Button data-testid="checkout-stock-validation-retry" sx={{ minHeight: 44 }}
+              onClick={onRetryStockValidation}>Повторить проверку</Button>}
+          </Stack>
+        )}
+      </Stack>
     </Paper>
   );
-};
+}
 
-function formatCurrencyTotals(
-  totals: ReadonlyMap<Currency, number>,
-  emptyValue: string,
-): string {
-  if (totals.size === 0) {
-    return emptyValue;
-  }
-
-  return [...totals.entries()]
-    .map(([currency, total]) => formatPrice(total, currency))
-    .join(" + ");
+function SummaryRow({ label, value, testId }: { label: string; value: string; testId?: string }) {
+  return <Stack direction="row" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={1}>
+    <Typography color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{label}</Typography>
+    <Typography data-testid={testId} fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{value}</Typography>
+  </Stack>;
 }

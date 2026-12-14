@@ -1,3 +1,4 @@
+import { checkoutFixtureToken, expectCheckoutHeaders, setupCheckoutPreview } from "./helpers/checkout";
 import {
   expect,
   type BrowserContext,
@@ -9,7 +10,7 @@ import { expectNoOverflow, orderFixture } from "./helpers/mobileAccount";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type",
+  "Access-Control-Allow-Headers": "authorization, content-type, x-checkout-quote, idempotency-key, x-promo-code",
   "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
 };
 
@@ -24,7 +25,7 @@ const authenticate = async (
   await context.addCookies([
     {
       name: "access_token",
-      value: "checkout-stock-test-access-token",
+      value: checkoutFixtureToken(999),
       url: baseURL,
     },
   ]);
@@ -192,6 +193,7 @@ const setupCheckoutApi = async (
     await route.fulfill({ status: 200, headers: corsHeaders, body: "" });
   });
 
+  await setupCheckoutPreview(page, () => controller.cartItems, fulfillJson);
   await page.route("**/auth/profile", (route) =>
     fulfillJson(route, {
       id: 999,
@@ -258,6 +260,7 @@ const setupCheckoutApi = async (
     }
 
     const payload = route.request().postDataJSON() as CheckoutApiController["orderCreateRequests"][number];
+    expectCheckoutHeaders(route);
     controller.orderCreateRequests.push(payload);
 
     if (controller.orderCreateMode === "product-not-purchasable") {
@@ -285,7 +288,8 @@ const setupCheckoutApi = async (
       return;
     }
 
-    await fulfillJson(route, [101]);
+    controller.cartItems = controller.cartItems.filter(item => !payload.some(line => line.productId === item.product.id));
+    await fulfillJson(route, payload.map(({ productId }) => 100 + productId));
   });
 
   return controller;
@@ -392,22 +396,20 @@ for (const scenario of [
       await expect(list.getByText(`Служба доставки: ${scenario.label}`, { exact: true }).first()).toBeVisible();
       await expect(list.getByText(scenario.address, { exact: true }).first()).toBeVisible();
     } else {
-      const dialog = page.getByRole("dialog");
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByText(scenario.result === "stock" ? /Недостаточно товара на складе/ : /неизвестен/i).first()).toBeVisible();
-      await expect(page.getByTestId("checkout-cart-item-1")).toBeVisible();
-      expect(controller.cartItems).toHaveLength(scenario.multiple ? 2 : 1);
-      if (scenario.result === "batch-stock") {
+      if (scenario.result === "stock" || scenario.result === "batch-stock") {
+        const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(/Недостаточно товара на складе/)).toHaveCount(1);
+        await expect(dialog.getByText(/Не удалось оформить заказы/)).toBeVisible();
         await expect(dialog.getByRole("listitem").filter({ hasText: /Недостаточно/ })).toHaveCount(0);
-        await expect(dialog.getByText("Результат неизвестен (2)")).toBeVisible();
-      }
-      if (scenario.result !== "stock") {
-        await expect(dialog.getByRole("button", { name: "Мои покупки" })).toBeVisible();
         await dialog.getByRole("button", { name: "Вернуться к оформлению" }).click();
-        await expect(page.getByRole("status").filter({ hasText: /Результат оформления неизвестен/ })).toBeVisible();
+        await expect(page.getByTestId("checkout-cart-item-1")).toBeVisible();
+      } else {
+        await expect(page.getByRole("heading", { name: "Результат оформления неизвестен" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toBeEnabled();
+        await expect(page.getByRole("button", { name: "Мои покупки" })).toBeVisible();
         await expect(submit).toHaveCount(0);
       }
+      expect(controller.cartItems).toHaveLength(scenario.multiple ? 2 : 1);
       expect(posts).toHaveLength(1);
     }
   });
@@ -676,238 +678,80 @@ test("removing the last selected item does not select excluded products", async 
   await expect(page.getByRole("button", { name: "Оформить заказ" })).toBeDisabled();
 });
 
-for (const outcome of ["lost", "server-error", "mixed"] as const) {
-  test(`unknown checkout ${outcome} stays blocked after closing and returning`, async ({ context, page, baseURL }) => {
+for (const outcome of ["lost", "server-error", "invalid-receipt"] as const) {
+  test(`unknown batch ${outcome} survives navigation and offers only the exact retry`, async ({ context, page, baseURL }) => {
     await authenticate(context, baseURL);
-    const count = outcome === "mixed" ? 3 : 1;
-    const controller = await setupCheckoutApi(page, Array.from({ length: count }, (_, index) => createCartItem({ id: index + 1, name: `Товар ${index + 1}`, count: 1, availableCount: 10, enoughStock: true })));
-    const accepted: number[] = [];
-    let posts = 0;
+    await setupCheckoutApi(page, [
+      createCartItem({ id: 1, name: "Товар 1", count: 1, availableCount: 10, enoughStock: true }),
+      createCartItem({ id: 2, name: "Товар 2", count: 1, availableCount: 10, enoughStock: true }),
+    ]);
+    const writes: { body: string | null; key: string; quote: string }[] = [];
     await page.route("**/order/BOOKED", async route => {
       if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-      posts++;
-      const id = route.request().postDataJSON()[0].productId;
-      if (outcome === "mixed" && id === 1) return fulfillJson(route, [101]);
-      if (outcome === "mixed" && id === 3) return route.fulfill({ status: 400, headers: corsHeaders, contentType: "application/json", body: JSON.stringify({ code: "COUNT_INVALID", message: "Отказ" }) });
-      accepted.push(id);
+      const headers = expectCheckoutHeaders(route);
+      writes.push({ body: route.request().postData(), key: headers["idempotency-key"], quote: headers["x-checkout-quote"] });
+      if (writes.length > 1) return fulfillJson(route, [101, 102]);
       if (outcome === "server-error") return fulfillError(route);
+      if (outcome === "invalid-receipt") return fulfillJson(route, [101]);
       await route.abort("failed");
     });
     await openReadyCheckout(page);
     await page.getByRole("button", { name: "Оформить заказ" }).click();
-    const dialog = page.getByTestId("checkout-result-dialog");
-    await expect(dialog).toContainText("Результат неизвестен (1)");
-    await expect(dialog.getByRole("button", { name: "Повторить для неудачных" })).toHaveCount(0);
-    await expect(dialog).not.toContainText("Заказы не были оформлены");
-    if (outcome === "mixed") {
-      await expect(dialog).toContainText("Успешно оформлено (1)");
-      await expect(dialog).toContainText("Не удалось оформить (1)");
-    }
-    await dialog.getByRole("button", { name: "Вернуться к оформлению" }).click();
-    await expect(page.getByRole("status")).toContainText("Результат оформления неизвестен");
-    const reads = controller.basketFindRequests;
-    await page.getByRole("button", { name: "Обновить корзину" }).click();
-    await expect.poll(() => controller.basketFindRequests).toBeGreaterThan(reads);
+    await expect(page.getByRole("heading", { name: "Результат оформления неизвестен" })).toBeVisible();
     await page.getByRole("button", { name: "Мои покупки", exact: true }).click();
     await expect(page).toHaveURL(/dashboard\/purchase/);
     await page.goBack();
-    await expect(page.getByRole("status")).toContainText("Результат оформления неизвестен");
+    await expect(page.getByRole("heading", { name: "Результат оформления неизвестен" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Оформить заказ" })).toHaveCount(0);
-    expect(accepted).toHaveLength(1);
-    expect(posts).toBe(count);
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(writes[0].body!).map((order: { productId: number }) => order.productId)).toEqual([1, 2]);
+    await page.getByRole("button", { name: "Повторить исходную попытку" }).click();
+    await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
+    expect(writes).toEqual([writes[0], writes[0]]);
   });
 }
 
-for (const outcome of ["confirmed", "mixed-unknown"] as const) {
-  test(`confirmed checkout ${outcome} survives failed reads and remount before an explicit new intent`, async ({
-    context, page, baseURL,
-  }, testInfo) => {
-    // P08 / FTA-037: подтверждённая запись отличается от failed read.
-    // Уточнение пользователя 2026-10-14: remount/read retry не создают заказ;
-    // явный submit после свежей корзины — новый intent только при известном успехе.
-    await authenticate(context, baseURL);
-    const items = Array.from({ length: outcome === "confirmed" ? 1 : 2 }, (_, index) => createCartItem({
-      id: index + 1, name: `Подтверждение заказа ${index + 1}`, count: 1,
-      availableCount: 10, enoughStock: true,
-    }));
-    const controller = await setupCheckoutApi(page, items);
-    let initialOrdersReads = 0;
-    await page.route("**/order/customer", route => {
-      if (route.request().method() !== "OPTIONS") initialOrdersReads++;
-      return fulfillJson(route, []);
-    });
-    await openReadyCheckout(page);
-    await expect.poll(() => initialOrdersReads).toBe(1);
-    const initialReads = controller.basketFindRequests;
-    const cartReadsBeforeNavigation = outcome === "mixed-unknown" ? 4 : 2;
-    const cartGates = Array.from({ length: cartReadsBeforeNavigation + 2 }, createResponseGate);
-    const ordersGates = Array.from({ length: 4 }, createResponseGate);
-    const recoveryGate = createResponseGate();
-    const reads: Array<{ kind: "cart" | "orders"; status: number; phase: "held" | "fulfilled" }> = [];
-    let cartFailures = 0;
-    let ordersFailures = 0;
-    let recovering = false;
-    let recoveryReads = 0;
-    const confirmedOrders: ReturnType<typeof orderFixture>[] = [];
-    const expectedPayloads = items.map(item => [{ productId: item.product.id, count: 1,
-      addressId: 50, transferId: 101, comment: "" }]);
-    await page.route("**/order/BOOKED", async route => {
-      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-      const payload = route.request().postDataJSON() as CheckoutApiController["orderCreateRequests"][number];
-      controller.orderCreateRequests.push(payload);
-      if (outcome === "mixed-unknown" && payload[0].productId === 2) return route.abort("failed");
-      const item = items.find(item => item.product.id === payload[0].productId)!;
-      const order = orderFixture(100 + confirmedOrders.length + 1, "BOOKED", 1);
-      confirmedOrders.push({ ...order, product: { ...order.product, id: item.product.id,
-        name: item.product.name, price: item.product.price, count: payload[0].count },
-        transfer: { ...order.transfer, transferId: payload[0].transferId, addressId: payload[0].addressId, price: 0 },
-        totalPrice: item.product.price * payload[0].count });
-      await fulfillJson(route, [confirmedOrders.at(-1)!.orderId]);
-    });
-    await page.route("**/basket/find", async route => {
-      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-      controller.basketFindRequests++;
-      const entry: (typeof reads)[number] = { kind: "cart", status: recovering ? 200 : 500, phase: "held" };
-      reads.push(entry);
-      if (recovering) {
-        if (recoveryReads++ === 0) await recoveryGate.promise;
-        await fulfillJson(route, items);
-      } else {
-        const gate = cartGates[cartFailures++];
-        if (gate) await gate.promise;
-        await fulfillError(route);
-      }
-      entry.phase = "fulfilled";
-    });
-    await page.route("**/order/customer", async route => {
-      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-      const entry: (typeof reads)[number] = { kind: "orders", status: recovering ? 200 : 500, phase: "held" };
-      reads.push(entry);
-      if (recovering) await fulfillJson(route, confirmedOrders);
-      else {
-        const gate = ordersGates[ordersFailures++];
-        if (gate) await gate.promise;
-        await fulfillError(route);
-      }
-      entry.phase = "fulfilled";
-    });
-    const expectOriginalWrites = () => expect([...controller.orderCreateRequests]
-      .sort((a, b) => a[0].productId - b[0].productId)).toEqual(expectedPayloads);
-    const submit = page.getByRole("button", { name: "Оформить заказ", exact: true });
-    try {
-      await expect(submit).toBeEnabled();
-      await submit.click();
-      await expect.poll(() => cartFailures).toBe(1);
-      expectOriginalWrites();
-      expect(confirmedOrders).toHaveLength(1);
-      expect(reads[0]).toEqual({ kind: "cart", status: 500, phase: "held" });
-      cartGates[0].release();
-      await expect.poll(() => cartFailures).toBe(2);
-      expectOriginalWrites();
-      cartGates[1].release();
-      // Desktop header уже наблюдает orders: confirming read выполняется
-      // до callback результата, а не только при открытии «Моих покупок».
-      await expect.poll(() => ordersFailures).toBe(1);
-      ordersGates[0].release();
-      await expect.poll(() => ordersFailures).toBe(2);
-      expectOriginalWrites();
-      ordersGates[1].release();
-      if (outcome === "confirmed") {
-        await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
-        await expect(page.getByText("Результат оформления неизвестен", { exact: false })).toHaveCount(0);
-      } else {
-        const dialog = page.getByTestId("checkout-result-dialog");
-        await expect(dialog).toContainText("Успешно оформлено (1)");
-        await expect(dialog).toContainText("Результат неизвестен (1)");
-        await expect(dialog.getByRole("button", { name: "Повторить для неудачных" })).toHaveCount(0);
-        await expect(dialog).not.toContainText("Заказы не были оформлены");
-        // Unknown сначала скрывает CheckoutContent, а открытие результата
-        // снова монтирует quantity consumer: stale cart query даёт отдельный refetch + retry.
-        await expect.poll(() => cartFailures).toBe(3);
-        expectOriginalWrites();
-        cartGates[2].release();
-        await expect.poll(() => cartFailures).toBe(4);
-        cartGates[3].release();
-      }
-      await expect.poll(() => reads.filter(read => read.kind === "cart" && read.phase === "fulfilled").length)
-        .toBe(cartReadsBeforeNavigation);
-      expect(controller.basketFindRequests).toBe(initialReads + cartReadsBeforeNavigation);
-      expectOriginalWrites();
-
-      await page.getByRole("button", { name: "Мои покупки", exact: true }).click();
-      await expect(page).toHaveURL(/\/dashboard\/purchase$/);
-      await expect.poll(() => ordersFailures).toBe(3);
-      ordersGates[2].release();
-      await expect.poll(() => ordersFailures).toBe(4);
-      expectOriginalWrites();
-      ordersGates[3].release();
-      await expect(page.getByText("Не удалось обновить заказы. Действия недоступны до успешной загрузки.", { exact: true })).toBeVisible();
-      expectOriginalWrites();
-
-      await page.goBack();
-      await expect(page).toHaveURL(/\/checkout$/);
-      await expect.poll(() => cartFailures).toBe(cartReadsBeforeNavigation + 1);
-      if (outcome === "confirmed") await expect(submit).toBeDisabled();
-      else await expect(submit).toHaveCount(0);
-      expectOriginalWrites();
-      cartGates[cartReadsBeforeNavigation].release();
-      await expect.poll(() => cartFailures).toBe(cartReadsBeforeNavigation + 2);
-      cartGates[cartReadsBeforeNavigation + 1].release();
-      const retry = outcome === "confirmed"
-        ? page.getByTestId("checkout-stock-validation-retry")
-        : page.getByRole("button", { name: "Обновить корзину", exact: true });
-      if (outcome === "confirmed") {
-        await expect(page.getByTestId("checkout-submit-blocker")).toHaveText("Не удалось проверить актуальные остатки");
-        await expect(retry).toBeEnabled();
-        await expect(submit).toBeDisabled();
-      } else {
-        await expect(page.getByRole("status")).toContainText("Результат оформления неизвестен");
-        await expect(retry).toBeEnabled();
-      }
-      recovering = true;
-      await retry.click();
-      await expect.poll(() => recoveryReads).toBe(1);
-      expectOriginalWrites();
-      expect(controller.basketFindRequests).toBe(initialReads + cartReadsBeforeNavigation + 3);
-      if (outcome === "confirmed") await expect(submit).toBeDisabled();
-      else await expect(submit).toHaveCount(0);
-      recoveryGate.release();
-      await expect.poll(() => reads.filter(read => read.phase === "fulfilled").length).toBe(cartReadsBeforeNavigation + 7);
-      expectOriginalWrites();
-      expect(cartFailures).toBe(cartReadsBeforeNavigation + 2);
-      expect(ordersFailures).toBe(4);
-
-      if (outcome === "confirmed") {
-        await expect(getQuantityCounter(page, 1).getByText("1", { exact: true })).toBeVisible();
-        await expect(page.getByTestId("checkout-stock-availability-1")).toHaveText("Доступно: 10 шт.");
-        await expect(page.getByTestId("checkout-submit-blocker")).toHaveText("Выберите адрес доставки");
-        await expect(submit).toBeDisabled(); // после remount адрес нужно выбрать заново
-        await page.getByText("Тестовая 1", { exact: true }).click();
-        await expect(submit).toBeEnabled();
-        await expect(page.getByTestId("checkout-submit-blocker")).toHaveCount(0);
-        expectOriginalWrites();
-        await submit.click();
-        await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
-        expect(controller.orderCreateRequests).toEqual([...expectedPayloads, ...expectedPayloads]);
-        expect(confirmedOrders.map(order => order.orderId)).toEqual([101, 102]);
-      } else {
-        // Свежее чтение не превращает продолжение неизвестной попытки в новый заказ.
-        await expect(page.getByRole("status")).toContainText("Результат оформления неизвестен");
-        await expect(submit).toHaveCount(0);
-        expectOriginalWrites();
-      }
-    } finally {
-      cartGates.forEach(gate => gate.release());
-      ordersGates.forEach(gate => gate.release());
-      recoveryGate.release();
-      await testInfo.attach("confirmed-write-remount", {
-        body: JSON.stringify({ outcome, writes: controller.orderCreateRequests,
-          confirmedOrderIds: confirmedOrders.map(order => order.orderId), reads,
-          cartFailures, ordersFailures, recoveryReads }, null, 2), contentType: "application/json",
-      });
-    }
+test("a confirmed write remains successful through failed control reads and remount", async ({ context, page, baseURL }) => {
+  await authenticate(context, baseURL);
+  const items = [createCartItem({ id: 1, name: "Товар", count: 1, availableCount: 10, enoughStock: true })];
+  const controller = await setupCheckoutApi(page, items);
+  let broken = false;
+  let cartFailures = 0;
+  let orderFailures = 0;
+  const confirmedOrders: ReturnType<typeof orderFixture>[] = [];
+  await page.route("**/basket/find", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    if (!broken) return fulfillJson(route, confirmedOrders.length ? [] : items);
+    cartFailures++;
+    return fulfillError(route);
   });
-}
+  await page.route("**/order/customer", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    if (!broken) return fulfillJson(route, confirmedOrders);
+    orderFailures++;
+    return fulfillError(route);
+  });
+  await page.route("**/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    expectCheckoutHeaders(route);
+    controller.orderCreateRequests.push(route.request().postDataJSON());
+    confirmedOrders.push(orderFixture(101, "BOOKED", 1));
+    broken = true;
+    return fulfillJson(route, [101]);
+  });
+  await openReadyCheckout(page);
+  await page.getByRole("button", { name: "Оформить заказ" }).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  expect(cartFailures).toBeGreaterThan(0);
+  expect(orderFailures).toBeGreaterThan(0);
+  expect(controller.orderCreateRequests).toEqual([[{ productId: 1, count: 1, addressId: 50, transferId: 101, comment: "" }]]);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
+  broken = false;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Корзина пуста" })).toBeVisible();
+  expect(controller.orderCreateRequests).toHaveLength(1);
+});
 
 test("shows numeric and unlimited stock and ignores an unselected shortage", async ({
   context,
@@ -1233,7 +1077,7 @@ test("orders an external product with unlimited stock alongside a regular produc
   await expect(submitButton).toBeEnabled();
   await submitButton.click();
 
-  await expect.poll(() => controller.orderCreateRequests.length).toBe(2);
+  await expect.poll(() => controller.orderCreateRequests.length).toBe(1);
   expect(controller.orderCreateRequests.flat().sort((a, b) => a.productId - b.productId)).toEqual([
     {
       productId: 1,

@@ -17,6 +17,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { deliveryCarrierLabels, type DeliveryCarrier } from "@/entities/order";
+import type { CheckoutPreview } from "@/features/order-create";
 import { CheckoutState } from "../model/useCheckoutState";
 import { CheckoutCartSection } from "./CheckoutCartSection";
 import { CheckoutSummary } from "./CheckoutSummary";
@@ -24,6 +25,8 @@ import { AddressCheckoutSelector } from "./AddressCheckoutSelector";
 
 interface CheckoutContentProps {
   checkoutState: CheckoutState;
+  preview: CheckoutPreview;
+  canBook: boolean;
   isSubmitting: boolean;
   onSubmit: () => void;
   onRetryStockValidation: () => void;
@@ -31,6 +34,8 @@ interface CheckoutContentProps {
 
 export const CheckoutContent: React.FC<CheckoutContentProps> = ({
   checkoutState,
+  preview,
+  canBook,
   isSubmitting,
   onSubmit,
   onRetryStockValidation,
@@ -108,6 +113,7 @@ export const CheckoutContent: React.FC<CheckoutContentProps> = ({
 
           {/* Товары сгруппированы по продавцам вместе с их доставкой */}
           <CheckoutCartSection
+            quoteLines={preview.quote?.items}
             showSellerDelivery={!usesCarrier}
             sellerGroups={checkoutState.sellerGroups}
             selectedProductIds={checkoutState.selectedProductIds}
@@ -160,13 +166,14 @@ export const CheckoutContent: React.FC<CheckoutContentProps> = ({
       {/* Правая колонка - итоги */}
       <Grid item xs={12} lg={4}>
         <CheckoutSummary
+          preview={preview}
           cartItems={checkoutState.orderableSelectedItems}
           sellerDeliveries={usesCarrier ? [] : checkoutState.selectedSellerDeliveries}
           hasUnknownDeliveryCost={usesCarrier}
           hasIncompleteDelivery={!usesCarrier && checkoutState.sellerGroups.some(
             (group) => group.isActive && (group.isLoading || group.isError || !group.selectedTransfer),
           )}
-          isReadyToSubmit={checkoutState.isReadyToSubmit}
+          isReadyToSubmit={checkoutState.isReadyToSubmit && canBook}
           submitBlockerMessage={checkoutState.submitBlockerMessage}
           isSubmitting={isSubmitting}
           onSubmit={onSubmit}

@@ -35,7 +35,6 @@ export {
 
 // Mutations
 export {
-  useCreateOrder,
   useConfirmOrderBySeller,
   useConfirmReceiptByCustomer,
   useSendOrderBySeller,
@@ -99,3 +98,5 @@ export type { AdminOrderAction, AdminOrderDto, AdminOrderFilter } from "./model/
 export { customerCancellation, cancellationSnapshot, type CustomerCancellation } from "./lib/customerCancellation";
 export { orderCaseWriteBlocked, cancellationReserved, competingOrderWrite } from "./model/cancellationReserve";
 export { postCustomerCancellation } from "./api/customerCancellationApi";
+export { checkoutMinorUnits, formatCheckoutMoney, isCheckoutQuoteHeader, parseCheckoutQuote, positiveId } from "./model/checkoutQuote";
+export type { CheckoutActor, CheckoutQuote, CheckoutQuoteItem, CheckoutQuoteLine } from "./model/checkoutQuote";
