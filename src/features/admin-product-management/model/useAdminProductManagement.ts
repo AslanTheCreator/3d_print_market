@@ -3,10 +3,11 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentApi, agentKeys } from "@/entities/agent";
 import { userApi, useSessionProfile } from "@/entities/user";
 import { imageApi } from "@/entities/image";
+import { categoryKeys } from "@/entities/category";
 import {
   adminGiveawayKeys, adminProductApi, adminProductKeys, adminProductBaseline, adminProductInputFingerprint, adminProductMatchesInput,
   adminProductOperationKeys, hasAdminGiveawayAccess, hasOtherAdminProductWrite, mapAdminProductToInput,
-  mergeAdminProduct, mapGiveawaySettings, synchronizeGiveaway, validateGiveawaySettings,
+  mergeAdminProduct, mapGiveawaySettings, productKeys, synchronizeGiveaway, validateGiveawaySettings,
   type AdminProductInput, type AdminProductEditorData,
 } from "@/entities/product";
 import { usePrivateMutation, usePrivateScope } from "@/shared/lib/query";
@@ -43,7 +44,10 @@ export function useAdminProductManagement(session: number | null, id: number, in
     if (!state.values) client.setQueryData<AdminProductDraft>(key, old => ({ ...(old ?? empty()), values: mapAdminProductToInput(initial), baseline, revision: (old?.revision ?? 0) + 1 }));
     else if (state.baseline !== baseline && !state.conflict) client.setQueryData<AdminProductDraft>(key, old => ({ ...old!, conflict: true, message: "Товар или настройки изменились на сервере. Ввод сохранён. Перечитайте форму перед сохранением." }));
   }, [client, key, scope, session, initial, ready, state.values, state.baseline, state.busy, state.attempt, state.conflict]);
-  const mutation = usePrivateMutation({ mutationFn: ({ owner, input }: { owner: number; input: AdminProductInput }) => adminProductApi.update(owner, id, input), retry: false, networkMode: "always" });
+  const mutation = usePrivateMutation({ mutationFn: async ({ owner, input, converted }: { owner: number; input: AdminProductInput; converted: boolean }) => {
+    await adminProductApi.update(owner, id, input);
+    if (input.availability === "EXTERNAL_PRODUCT" || converted) await invalidateStorefront();
+  }, retry: false, networkMode: "always" });
   async function read() {
     if (!access()) throw new Error("Доступ ADMIN не подтверждён");
     await client.fetchQuery({ queryKey: ["admin", session, "access"], staleTime: 0, retry: false, networkMode: "always", queryFn: ({ signal }) => userApi.getProfileUser(signal) });
@@ -96,7 +100,10 @@ export function useAdminProductManagement(session: number | null, id: number, in
     if (attempt.status === "unknown" && !matches) {
       update({ readFailed: false, message: "Результат PUT неизвестен. Отличающиеся данные не доказывают отказ записи; повторная отправка запрещена." }); return;
     }
-    if (attempt.status === "unknown") update({ attempt: { ...attempt, status: "accepted" } });
+    if (attempt.status === "unknown") {
+      update({ attempt: { ...attempt, status: "accepted" } });
+      if (attempt.input.availability === "EXTERNAL_PRODUCT" || attempt.converted) await invalidateStorefront();
+    }
     if (attempt.status !== "rejected") await sync(fresh, attempt.converted);
     const final = attempt.status === "rejected" ? fresh : await read();
     if (!access()) return;
@@ -105,6 +112,13 @@ export function useAdminProductManagement(session: number | null, id: number, in
       update({ values, baseline, revision: get().revision + 1, attempt: null, readFailed: false, conflict: false, overlap: false, message: "Изменения сохранены" });
     else update({ attempt: null, readFailed: false, conflict: baseline !== get().baseline,
       message: attempt.status === "rejected" ? get().message : "PUT принят, но товар уже изменён. Ввод сохранён. Перечитайте форму явно." });
+  }
+  async function invalidateStorefront() {
+    const detailKeys = [productKeys.detail(id), productKeys.detail(String(id)), scope.key(productKeys.detail(id))];
+    await Promise.all(detailKeys.map(queryKey => client.cancelQueries({ queryKey, exact: true })));
+    detailKeys.forEach(queryKey => client.removeQueries({ queryKey, exact: true }));
+    await Promise.all([productKeys.lists(), productKeys.nameSuggestions(), categoryKeys.all].map(queryKey =>
+      client.invalidateQueries({ queryKey })));
   }
   async function check() {
     if (!caller() || get().busy) return;
@@ -138,7 +152,7 @@ export function useAdminProductManagement(session: number | null, id: number, in
       if (validation().length) { update({ message: validation().join(". ") }); return; }
       const attempt: Attempt = { input, status: "unknown", converted: fresh.product.availability === "EXTERNAL_PRODUCT" && input.availability === "GIVEAWAY" };
       update({ attempt }); sent = true;
-      await mutation.mutateAsync({ owner: fresh.product.participantId, input });
+      await mutation.mutateAsync({ owner: fresh.product.participantId, input, converted: attempt.converted });
       update({ attempt: { ...attempt, status: "accepted" }, restorePending: activate && input.availability === "EXTERNAL_PRODUCT" });
     } catch (error) {
       if (!current()) return;

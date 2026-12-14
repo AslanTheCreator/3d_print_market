@@ -12,6 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useRouter } from "next/navigation";
+import { AdminProductEditLink } from "./AdminProductEditLink";
 import { buildCategoryPath } from "@/entities/category";
 import { useFavoritesChecks } from "@/entities/favorite";
 import type { ProductDetail } from "@/entities/product";
@@ -347,18 +348,22 @@ export function ProductDetailsContent({
             />
           </Box>
 
+          <Stack spacing={1} alignItems="flex-start" sx={{ gridArea: "title", minWidth: 0 }}>
           <ProductTitle
             component="h1"
             title={productCard.name}
             variant="h3"
             fontWeight={700}
             sx={{
-              gridArea: "title",
               m: 0,
               fontSize: { xs: "1.125rem", sm: "1.5rem" },
               lineHeight: { xs: 1.3, sm: 1.15 },
             }}
           />
+          {productCard.availability === "EXTERNAL_PRODUCT" && (
+            <AdminProductEditLink id={productCard.id} owner={productCard.participantId} availability="EXTERNAL_PRODUCT" />
+          )}
+          </Stack>
 
           <Box
             data-testid="product-gallery"

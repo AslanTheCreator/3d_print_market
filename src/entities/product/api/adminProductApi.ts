@@ -1,4 +1,4 @@
-import { authClient, publicClient } from "@/shared/api";
+import { authClient } from "@/shared/api";
 import { giveawayProductRelations, toAdminProductRequest, type AdminProductDto, type AdminProductInput, type AdminProductRelations } from "../model/admin";
 import { adminGiveawayApi } from "./adminGiveawayApi";
 
@@ -11,7 +11,7 @@ export const adminProductApi = {
   },
   async relations(id: number, signal?: AbortSignal, giveaway = false): Promise<AdminProductRelations> {
     if (giveaway) return giveawayProductRelations(await adminGiveawayApi.detail(id, signal));
-    return (await publicClient.get<AdminProductRelations>(`/product/${id}`, { signal })).data;
+    return (await authClient.get<AdminProductRelations>(`/product/${id}`, { signal })).data;
   },
   async update(agentId: number, id: number, input: AdminProductInput) {
     if (!Number.isFinite(input.price) || input.availability === "EXTERNAL_PRODUCT" && (!Number.isFinite(input.prepaymentAmount) ||

@@ -6,12 +6,13 @@ export const agentKeys = {
   profile: (session: number | null, id: number) =>
     ["admin", session, "agent", id, "profile"] as const,
 };
-export const useAgents = (session: number | null) =>
+export const useAgents = (session: number | null, verify = false) =>
   useQuery({
     queryKey: agentKeys.list(session),
     queryFn: ({ signal }) => agentApi.list(signal),
     enabled: session !== null,
     retry: false,
+    ...(verify ? { staleTime: 0, refetchOnWindowFocus: true } : {}),
   });
 export const useAgentProfile = (session: number | null, id: number) =>
   useQuery({

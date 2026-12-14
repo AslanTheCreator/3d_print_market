@@ -8,6 +8,7 @@ import { formatDateTime, getImageUrl, getSafeTelegramUrl } from "@/shared/lib";
 import { ImageGallery } from "@/shared/ui/image-gallery";
 import { ImageFallback } from "@/shared/ui/image-fallback";
 import { GiveawayDetailsSkeleton } from "./GiveawayDetailsSkeleton";
+import { AdminProductEditLink } from "./AdminProductEditLink";
 
 export function GiveawayDetailsWidget({ productId }: { productId: number }) {
   const query = usePublicGiveaway(productId);
@@ -40,6 +41,7 @@ export function GiveawayDetailsWidget({ productId }: { productId: number }) {
   return <Container sx={{ py: 3 }}>
     <Stack spacing={3} sx={{ overflowWrap: "anywhere", minWidth: 0 }}>
       <Typography component="h1" variant="h3" sx={{ fontSize: { xs: "1.75rem", md: "2.5rem" } }}>{title}</Typography>
+      {query.isSuccess && !query.isFetching && <Box><AdminProductEditLink id={productId} availability="GIVEAWAY" /></Box>}
       {query.isError && <Alert severity="error" action={retry}>Не удалось обновить розыгрыш. Участие недоступно до успешного чтения.</Alert>}
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) minmax(0, 1fr)" }, gap: 3 }}>
         <Box sx={{ minWidth: 0 }}>

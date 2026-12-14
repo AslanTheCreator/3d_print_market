@@ -110,6 +110,7 @@ const sendJson = (response, status, body) => {
 
 const requestCounts = {};
 let productWasReclassified = false;
+let adminProductCategory = 46;
 let recoveryStatus = 503;
 let recoveryDelay = 0;
 let recoveryHeld = false;
@@ -132,6 +133,21 @@ const server = createServer((request, response) => {
   }
 
   const url = new URL(request.url, `http://127.0.0.1:${port}`);
+
+  if (request.method === "POST" && url.pathname === "/__test/admin-product-category") {
+    adminProductCategory = url.searchParams.get("adult") === "true" ? 131 : 46;
+    sendJson(response, 200, null);
+    return;
+  }
+  if (request.method === "GET" && url.pathname === "/product/9403") {
+    if (adminProductCategory === 131) {
+      sendJson(response, 403, { code: "ADULT_CONTENT_RESTRICTED", message: "Age verification required" });
+    } else {
+      sendJson(response, 200, { ...product, id: 9403, participantId: 2, availability: "EXTERNAL_PRODUCT",
+        imageIds: [], categories: [{ id: 46, name: "Scale Figure", childs: [] }] });
+    }
+    return;
+  }
 
   if (request.method === "POST" && url.pathname === "/__test/product-age") {
     productWasReclassified = url.searchParams.get("restricted") === "true";

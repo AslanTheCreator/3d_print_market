@@ -7,8 +7,9 @@ export const productKeys = {
     filters
       ? ([...productKeys.lists(), { filters }] as const)
       : productKeys.lists(),
-  nameSuggestions: (name: string) =>
-    [...productKeys.all, "name-suggestions", name] as const,
+  nameSuggestions: (name?: string) =>
+    name === undefined ? [...productKeys.all, "name-suggestions"] as const
+      : [...productKeys.all, "name-suggestions", name] as const,
   details: () => [...productKeys.all, "detail"] as const,
   detail: (id: string | number) => [...productKeys.details(), id] as const,
   userAll: () => [...productKeys.all, "user"] as const,
