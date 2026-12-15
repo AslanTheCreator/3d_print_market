@@ -39,7 +39,7 @@ export const productApi = {
   ): Promise<Product[]> => {
     const data = await getProductDtos(params, authenticated, signal);
 
-    return attachImages<ProductDto, Product>(data, (p) => p.imageId, signal);
+    return attachImages<ProductDto, Product>(data, (p) => p.imageId, signal, authenticated);
   },
 
   getProductSitemapItems: async (
@@ -64,12 +64,14 @@ export const productApi = {
     return data;
   },
 
-  findProductNames: async (name: string): Promise<string[]> => {
-    const { data } = await publicClient.post<string[]>(
+  findProductNames: async (name: string, authenticated = false, signal?: AbortSignal): Promise<string[]> => {
+    const client = authenticated ? authClient : publicClient;
+    const { data } = await client.post<string[]>(
       `${API_URL}/names/find`,
       undefined,
       {
         params: { name },
+        signal,
       },
     );
 
@@ -88,7 +90,7 @@ export const productApi = {
       if (error instanceof ApiError && error.statusCode === 404) throw new ProductNotFoundError();
       throw error;
     });
-    const images = await imageApi.getImageMetadata(data.imageIds, signal);
+    const images = await imageApi.getImageMetadata(data.imageIds, signal, authenticated);
 
     return { ...data, image: images };
   },

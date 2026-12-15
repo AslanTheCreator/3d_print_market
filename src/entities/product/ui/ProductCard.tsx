@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -46,7 +47,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   const isPreorder = availability === "PREORDER";
   const productImage = image?.[0] ?? null;
-  const productImageSrc = getImageUrl(productImage, "medium");
+  const { src: productImageSrc, unoptimized } = useImageSource(getImageUrl(productImage, "medium"));
   const imageSrc = productImageSrc && !hasImageError ? productImageSrc : null;
 
   useEffect(() => {
@@ -118,7 +119,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               )}
               <Image
                 alt={name}
-                src={imageSrc}
+                src={imageSrc} unoptimized={unoptimized}
                 fill
                 sizes={PRODUCT_CARD_IMAGE_SIZES}
                 loading="lazy"

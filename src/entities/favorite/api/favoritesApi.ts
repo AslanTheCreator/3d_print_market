@@ -18,7 +18,7 @@ export const favoritesApi = {
       { signal },
     );
 
-    return attachImages<ProductDto, Product>(data, (p) => p.imageId, signal);
+    return attachImages<ProductDto, Product>(data, (p) => p.imageId, signal, true);
   },
 
   addToFavorites: async (productId: number) => {

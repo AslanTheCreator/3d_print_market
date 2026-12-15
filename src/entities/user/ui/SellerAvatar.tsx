@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import React from "react";
 import { Avatar, Skeleton } from "@mui/material";
 import { useImageMetadataQuery } from "@/entities/image/@x/user";
@@ -27,6 +28,7 @@ export const SellerAvatar: React.FC<SellerAvatarProps> = ({
   const { data: images, isLoading: isImageLoading } =
     useImageMetadataQuery(imageId);
 
+  const { src: imageSrc } = useImageSource(getImageUrl(images?.[0], "thumbnail"));
   const isLoading = isSellerLoading || (!!imageId && isImageLoading);
   const responsiveSize = { xs: compactSize, sm: size };
 
@@ -39,8 +41,6 @@ export const SellerAvatar: React.FC<SellerAvatarProps> = ({
     );
   }
 
-  const image = images?.[0];
-  const imageSrc = getImageUrl(image, "thumbnail");
 
   const fallback = sellerLogin?.charAt(0)?.toUpperCase() || "S";
 

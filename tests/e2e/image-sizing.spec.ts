@@ -4,6 +4,16 @@ import sharp from "sharp";
 import { mockGuestAuth } from "./helpers/guestAuth";
 import { fulfillJson, orderFixture } from "./helpers/mobileAccount";
 
+test("Next Image rejects legacy product bucket paths before optimization", async ({ request }) => {
+  for (const pathname of ["/product-bucket/medium/fixture.png", "/%70roduct-bucket/medium/fixture.png"]) {
+    const search = new URLSearchParams({ url: `http://localhost:9000${pathname}`, w: "384", q: "75" });
+    const response = await request.get(`/_next/image?${search}`);
+    expect(response.status()).toBe(400);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    expect(await response.text()).toContain("Legacy product images");
+  }
+});
+
 test("Next Image encodes the local PNG as WebP at both configured qualities", async ({ request }) => {
   for (const quality of [75, 100]) {
     const search = new URLSearchParams({

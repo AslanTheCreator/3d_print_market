@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -73,7 +74,7 @@ export const UserProductCard: React.FC<UserProductCardProps> = ({
   const expiredPublication = availability !== "GIVEAWAY" && expirationStatus.isExpired;
   const isExternallyManaged = !isEditableAvailability(availability);
   const productImage = image?.[0] ?? null;
-  const productImageSrc = getImageUrl(productImage, "medium");
+  const { src: productImageSrc, unoptimized } = useImageSource(getImageUrl(productImage, "medium"));
   const imageSrc = productImageSrc && !hasImageError ? productImageSrc : null;
 
   useEffect(() => {
@@ -179,7 +180,7 @@ export const UserProductCard: React.FC<UserProductCardProps> = ({
               )}
               <Image
                 alt={name}
-                src={imageSrc}
+                src={imageSrc} unoptimized={unoptimized}
                 fill
                 sizes="(max-width: 600px) 50vw, 33vw"
                 loading="lazy"

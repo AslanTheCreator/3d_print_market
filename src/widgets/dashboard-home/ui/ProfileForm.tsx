@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import { useForm, Controller } from "react-hook-form";
 import {
   Paper,
@@ -67,7 +68,7 @@ export const ProfileForm: React.FC<ProfileFormProps> = ({
 
   const avatarQuery = useImageMetadataQuery(initialData?.imageId);
   const existingImage = avatarQuery.data?.find(image => image.id === initialData?.imageId);
-  const existingImagePreview = getImageUrl(existingImage, "medium") ?? null;
+  const { src: existingImagePreview } = useImageSource(getImageUrl(existingImage, "medium"));
 
   const {
     control,
@@ -96,7 +97,7 @@ export const ProfileForm: React.FC<ProfileFormProps> = ({
   const { confirmLeave, markSaved } = useUnsavedChanges(!isSaved && isFormChanged, isLoading || imageCleanup.isCleaning);
   const handleBack = () => { if (confirmLeave()) onBack(); };
   const displayImagePreview = imageState.selection.kind === "unchanged"
-    ? existingImagePreview
+    ? existingImagePreview ?? null
     : imagePreview;
 
   const onSubmit = async (data: ProfileFormValues) => {

@@ -74,6 +74,8 @@ const nextConfig = {
   images: {
     qualities: [75, 100],
     minimumCacheTTL: 60,
+    // Storage/CDN patterns must not follow redirects into the age-gated API.
+    maximumRedirects: 0,
     dangerouslyAllowLocalIP: allowPrivateImageIp,
     remotePatterns: [
       {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import { useEffect, useState } from "react";
 import { Box } from "@mui/material";
 import Image from "next/image";
@@ -17,16 +18,18 @@ export function MainImage({
   src,
   alt,
   priority = false,
-  unoptimized,
+  unoptimized: overrideOptimization,
   sizes = "(max-width: 600px) 100vw, (max-width: 900px) 50vw, 33vw",
 }: MainImageProps) {
+  const { src: resolvedSrc, unoptimized: apiImage } = useImageSource(src);
+  const unoptimized = overrideOptimization || apiImage;
   const [hasImageError, setHasImageError] = useState(false);
 
   useEffect(() => {
     setHasImageError(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
-  const imageSrc = src && !hasImageError ? src : null;
+  const imageSrc = resolvedSrc && !hasImageError ? resolvedSrc : null;
 
   return (
     <Box

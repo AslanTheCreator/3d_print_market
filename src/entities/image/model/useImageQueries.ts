@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { usePrivateScope } from "@/shared/lib/query";
+import { accessQueryKey, readWithAccess, useAccessScope, usePrivateScope } from "@/shared/lib/query";
 import { imageApi } from "../api/imageApi";
 import type { ImageMetadata, ImageResponse } from "./types";
 
@@ -38,30 +38,38 @@ const normalizeImageIds = (
 export const useImagesQuery = (
   imageIds: number | number[] | null | undefined,
 ) => {
+  const scope = useAccessScope();
   const normalizedIds = useMemo(() => normalizeImageIds(imageIds), [imageIds]);
 
-  return useQuery<ImageResponse[]>({
-    queryKey: [IMAGE_QUERY_KEY, ...normalizedIds],
-    queryFn: () => imageApi.getImages(normalizedIds),
-    enabled: normalizedIds.length > 0,
-    staleTime: 1000 * 60 * 10,
-    gcTime: 1000 * 60 * 30,
+  const query = useQuery<ImageResponse[]>({
+    queryKey: accessQueryKey(scope, [IMAGE_QUERY_KEY, ...normalizedIds]),
+    queryFn: ({ signal }) => readWithAccess(scope, signal, (authenticated, requestSignal) =>
+      imageApi.getImages(normalizedIds, authenticated, requestSignal)),
+    enabled: scope.ready && normalizedIds.length > 0,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
   });
+  return { ...query, data: query.isSuccess && scope.ready ? query.data : undefined };
 };
 
 export const useImageMetadataQuery = (
   imageIds: number | (number | null)[] | null | undefined,
 ) => {
+  const scope = useAccessScope();
   const normalizedIds = useMemo(
     () => [...new Set(normalizeImageIds(imageIds))].sort((a, b) => a - b),
     [imageIds],
   );
 
-  return useQuery<ImageMetadata[]>({
-    queryKey: [IMAGE_METADATA_QUERY_KEY, ...normalizedIds],
-    queryFn: ({ signal }) => imageApi.getImageMetadata(normalizedIds, signal),
-    enabled: normalizedIds.length > 0,
-    staleTime: 1000 * 60 * 10,
-    gcTime: 1000 * 60 * 30,
+  const query = useQuery<ImageMetadata[]>({
+    queryKey: accessQueryKey(scope, [IMAGE_METADATA_QUERY_KEY, ...normalizedIds]),
+    queryFn: ({ signal }) => readWithAccess(scope, signal, (authenticated, requestSignal) =>
+      imageApi.getImageMetadata(normalizedIds, requestSignal, authenticated)),
+    enabled: scope.ready && normalizedIds.length > 0,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
   });
+  return { ...query, data: query.isSuccess && scope.ready ? query.data : undefined };
 };

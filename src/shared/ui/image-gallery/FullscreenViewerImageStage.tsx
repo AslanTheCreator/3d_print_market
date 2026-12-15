@@ -1,3 +1,4 @@
+import { useImageSource } from "@/shared/lib/image";
 import type React from "react";
 import { Box, Zoom } from "@mui/material";
 import Image from "next/image";
@@ -27,7 +28,7 @@ export const FullscreenViewerImageStage = ({
   alt,
   currentImageSrc,
   currentIndex,
-  unoptimized,
+  unoptimized: overrideOptimization,
   isDragging,
   open,
   position,
@@ -42,6 +43,8 @@ export const FullscreenViewerImageStage = ({
   onTouchMove,
   onTouchStart,
 }: FullscreenViewerImageStageProps): React.ReactElement => {
+  const { src: resolvedSrc, unoptimized: apiImage } = useImageSource(open && shouldShowCurrentImage ? currentImageSrc : undefined);
+  const unoptimized = overrideOptimization || apiImage;
   return (
     <Box
       data-testid="fullscreen-image-stage"
@@ -87,10 +90,10 @@ export const FullscreenViewerImageStage = ({
               transition: isDragging ? "none" : "transform 0.3s ease-out",
             }}
           >
-            {shouldShowCurrentImage && currentImageSrc ? (
+            {shouldShowCurrentImage && resolvedSrc ? (
               <Image
                 unoptimized={unoptimized}
-                src={currentImageSrc}
+                src={resolvedSrc}
                 alt={`${alt} ${currentIndex + 1}`}
                 fill
                 sizes="100vw"

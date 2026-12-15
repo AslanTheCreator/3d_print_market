@@ -1,12 +1,13 @@
-import { publicClient } from "@/shared/api";
+import { authClient, publicClient } from "@/shared/api";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { parsePositiveSafeInteger } from "@/shared/lib";
 import type { GiveawayResponse } from "../model/giveaway";
 
-async function read(path: string, signal?: AbortSignal, productId?: number): Promise<GiveawayResponse | null> {
+async function read(path: string, signal?: AbortSignal, authenticated = false, productId?: number): Promise<GiveawayResponse | null> {
   let data: GiveawayResponse;
   try {
-    ({ data } = await publicClient.get<GiveawayResponse>(path, { signal }));
+    const client = authenticated ? authClient : publicClient;
+    ({ data } = await client.get<GiveawayResponse>(path, { signal }));
   } catch (error) {
     if (error instanceof ApiError && error.statusCode === 404) return null;
     throw error;
@@ -22,9 +23,9 @@ async function read(path: string, signal?: AbortSignal, productId?: number): Pro
 }
 
 export const giveawayApi = {
-  active: (signal?: AbortSignal) => read("/giveaways/active", signal),
-  detail: (productId: number, signal?: AbortSignal) => {
+  active: (signal?: AbortSignal, authenticated = false) => read("/giveaways/active", signal, authenticated),
+  detail: (productId: number, signal?: AbortSignal, authenticated = false) => {
     if (!Number.isSafeInteger(productId) || productId <= 0) throw new Error("Некорректный ID розыгрыша");
-    return read(`/giveaways/products/${productId}`, signal, productId);
+    return read(`/giveaways/products/${productId}`, signal, authenticated, productId);
   },
 };

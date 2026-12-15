@@ -1,5 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { fulfillJson, image, orderFixture } from "./helpers/mobileAccount";
+import { fulfillJson, image, orderFixture, png } from "./helpers/mobileAccount";
+import { giveawayFixture } from "./helpers/giveaway";
+import { checkoutFixtureToken, checkoutPreviewResponse } from "./helpers/checkout";
+import { apiImageRequestPath } from "@/shared/lib/image/apiImage";
 
 const api = "http://127.0.0.1:9";
 const fixture = process.env.PLAYWRIGHT_FIXTURE_API_URL ??
@@ -138,6 +141,162 @@ test("protected gallery uses direct URLs in the preview, thumbnails and fullscre
   await expect(fullscreen.getByRole("img", { name: `${protectedName} 1` })).toHaveAttribute("src", first.originalUrl);
 });
 
+test("v1.43 gallery reads each variant with JWT and releases object URLs on logout", async ({ page, baseURL }) => {
+  const variants = ["original", "medium", "thumbnail"];
+  const reads: string[] = [];
+  const metadata = [77, 78].map(id => ({
+    ...image,
+    id,
+    originalUrl: `${api}/images/${id}/original`,
+    mediumUrl: `${api}/images/${id}/medium`,
+    thumbnailUrl: `${api}/images/${id}/thumbnail`,
+  }));
+  await page.addInitScript(() => {
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = url => {
+      document.documentElement.dataset.revokedImage = url;
+      revoke(url);
+    };
+  });
+  await mockSession(page, baseURL!, "adult");
+  await mockProduct(page, (route, bearer) => bearer === "Bearer adult"
+    ? fulfillJson(route, { ...product, imageIds: [77, 78] })
+    : fulfillJson(route, restricted, 403));
+  await page.route(api + "/images/metadata?*", route => fulfillJson(route,
+    route.request().headers().authorization === "Bearer adult" ? metadata : []));
+  await page.route(/\/images\/\d+\/(original|medium|thumbnail)$/, route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    if (route.request().headers().authorization !== "Bearer adult") return fulfillJson(route, null, 404);
+    reads.push(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    return route.fulfill({ body: Buffer.from(png, "base64"), contentType: "image/png",
+      headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+  });
+  await page.goto(protectedPath);
+  const gallery = page.getByTestId("product-gallery");
+  const preview = gallery.getByRole("img", { name: `${protectedName} 1`, exact: true });
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  await expect(gallery.getByRole("img", { name: `${protectedName} миниатюра 1` })).toHaveAttribute("src", /^blob:/);
+  expect(reads).not.toContain("original");
+  await gallery.getByRole("button", { name: "Открыть полноэкранную галерею" }).click();
+  const fullscreen = page.getByRole("dialog", { name: "Полноэкранная галерея изображений товара" });
+  await expect(fullscreen.getByRole("img", { name: `${protectedName} 1` })).toHaveAttribute("src", /^blob:/);
+  expect(new Set(reads)).toEqual(new Set(variants));
+  await expect(gallery.locator("img[srcset]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await logout(page);
+  await expect(page.locator("html")).toHaveAttribute("data-revoked-image", /^blob:/);
+  await page.goto(protectedPath);
+  await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
+  await expect(page.locator("main img[src^='blob:']")).toHaveCount(0);
+});
+
+test("v1.43 giveaway drops stale fields after access is denied and on history traversal", async ({ page, baseURL }) => {
+  const secret = "Защищённый приз из v1.43";
+  const url = "/giveaways/8101";
+  let allowed = true;
+  await mockSession(page, baseURL!, "adult");
+  await page.route(api + "/giveaways/products/8101", route => {
+    if (route.request().headers().authorization !== "Bearer adult" || !allowed) return fulfillJson(route, restricted, 403);
+    return fulfillJson(route, giveawayFixture({ name: secret, imageIds: [], startAt: new Date(Date.now() - 60_000).toISOString(),
+      endAt: new Date(Date.now() + 600_000).toISOString(), status: "ACTIVE" }));
+  });
+  await page.goto(url);
+  await expect(page.getByRole("heading", { name: secret })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Участвовать в Telegram" })).toBeVisible();
+  allowed = false;
+  await page.getByRole("button", { name: "Обновить розыгрыш" }).click();
+  await expect(page.getByRole("heading", { name: "Розыгрыш недоступен" })).toBeVisible();
+  await expect(page.getByText(secret)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Участвовать в Telegram" })).toHaveCount(0);
+  await page.getByRole("link", { name: "На главную" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${url}$`));
+  await expect(page.getByRole("heading", { name: "Розыгрыш недоступен" })).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText(secret)).toHaveCount(0);
+});
+
+test("v1.43 cached and late adult suggestions cannot appear to a minor", async ({ page, baseURL }) => {
+  const secret = "Закрытая подсказка v1.43";
+  const started = deferred();
+  const pending = deferred();
+  const finished = deferred();
+  const reads: (string | undefined)[] = [];
+  await mockSession(page, baseURL!, "adult");
+  await page.route(api + "/products/names/find?*", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    const bearer = route.request().headers().authorization;
+    reads.push(bearer);
+    if (bearer !== "Bearer adult") return fulfillJson(route, ["Обычная подсказка"]);
+    if (new URL(route.request().url()).searchParams.get("name") === "поздняя") {
+      started.release();
+      await pending.promise;
+      try { await fulfillJson(route, [secret]); }
+      finally { finished.release(); }
+    } else {
+      await fulfillJson(route, [secret]);
+    }
+  });
+  await page.goto(ordinaryPath);
+  await expect(page.getByRole("heading", { name: "Тестовая коллекционная фигурка", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Профиль", exact: true })).toHaveAttribute("href", "/dashboard");
+  const search = page.getByRole("combobox", { name: "поиск по сайту" });
+  await search.click();
+  await search.fill("подсказка");
+  await expect(page.getByRole("option", { name: secret, exact: true })).toBeVisible();
+  await search.fill("поздняя");
+  await started.promise;
+  try {
+    await logout(page);
+    await search.click();
+    await search.fill("подсказка");
+    await expect(page.getByRole("option", { name: "Обычная подсказка", exact: true })).toBeVisible();
+    expect(reads).toContain(undefined);
+    await search.press("Escape");
+    await login(page, "minor");
+    await expect(page).not.toHaveURL(/\/auth\/login/);
+    await search.click();
+    await search.fill("подсказка");
+    await expect(page.getByRole("option", { name: "Обычная подсказка", exact: true })).toBeVisible();
+    await search.fill("поздняя");
+    await expect.poll(() => reads.filter(bearer => bearer === "Bearer minor")).toHaveLength(2);
+  } finally {
+    pending.release();
+  }
+  await finished.promise;
+  await expect(page.getByText(secret, { exact: true })).toHaveCount(0);
+});
+
+test("v1.43 another tab's logout drops age content without replacing the current document", async ({ context, page, baseURL }) => {
+  await mockSession(page, baseURL!, "adult");
+  await mockProduct(page, route => fulfillJson(route, product));
+  await page.goto(protectedPath);
+  await expect(page.getByRole("heading", { name: protectedName })).toBeVisible();
+  const documentStartedAt = await page.evaluate(() => performance.timeOrigin);
+
+  const neighbor = await context.newPage();
+  await mockSession(neighbor, baseURL!, "adult");
+  await neighbor.goto("/dashboard");
+  await neighbor.getByRole("button", { name: "Выход", exact: true }).click();
+  await expect(neighbor).toHaveURL(/\/auth\/login/);
+  await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: protectedName })).toHaveCount(0);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStartedAt);
+});
+
+test("image variants can only be read from the configured API and exact path", () => {
+  const base = "https://backend.example/api";
+  expect(apiImageRequestPath("https://backend.example/api/images/5/original", base)).toBe("/images/5/original");
+  for (const url of [
+    "https://other.example/api/images/5/original", "https://backend.example/images/5/original",
+    "https://user@backend.example/api/images/5/original", "https://backend.example/api/images/5/original?secret=x",
+    "https://backend.example/api/images/5/wrong", "https://backend.example/api/images/5/original/extra",
+  ]) expect(apiImageRequestPath(url, base)).toBeUndefined();
+});
+
 test("sign-in, reload, and navigation from the catalog recheck the adult card", async ({ page, baseURL }) => {
   const reads: Array<string | undefined> = [];
   await mockSession(page, baseURL!);
@@ -222,9 +381,8 @@ test("logout and a minor login discard an in-flight adult response", async ({ pa
   await started.promise;
   try {
     await logout(page);
+    await page.goto(`/auth/login?redirect=${encodeURIComponent(protectedPath)}`);
     await login(page, "minor");
-    await expect(page).not.toHaveURL(/\/auth\/login/);
-    await page.goBack();
     await expect(page).toHaveURL(new RegExp(`${protectedPath}$`));
     await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
   } finally { gate.release(); }
@@ -288,11 +446,14 @@ test("client navigation between product cards preserves the document and isolate
 });
 
 test("card to checkout and browser back keep the authenticated cart and document", async ({ page, baseURL }) => {
-  await mockSession(page, baseURL!, "adult");
+  await mockSession(page, baseURL!, checkoutFixtureToken(11));
   await mockProduct(page, route => fulfillJson(route, product));
-  await page.route(api + "/basket/find", route => fulfillJson(route, [{
+  const cart = [{
     product, count: 1, availableCount: product.count, enoughStock: true,
-  }]));
+  }];
+  await page.route(api + "/basket/find", route => fulfillJson(route, cart));
+  await page.route(api + "/order/promo/preview", route => fulfillJson(route,
+    route.request().method() === "OPTIONS" ? null : checkoutPreviewResponse(route, cart)));
   await page.goto(protectedPath);
   await expect(page.getByRole("heading", { name: protectedName })).toBeVisible();
   const documentStartedAt = await page.evaluate(() => performance.timeOrigin);

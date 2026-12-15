@@ -215,7 +215,7 @@ const loadProductFormDraftImagesFromContent = async (
 ): Promise<InitialImageUploadState[]> => {
   const images = await Promise.all(
     imageIds.map(async (imageId) => {
-      const [image] = await imageApi.getImages(imageId);
+      const [image] = await imageApi.getImages(imageId, true);
       const preview = getImageResponsePreview(image);
 
       if (!preview) {
@@ -268,7 +268,7 @@ export const loadProductFormDraftImages = async (
   let images: ImageMetadata[];
 
   try {
-    images = await imageApi.getImageMetadata(imageIds);
+    images = await imageApi.getImageMetadata(imageIds, undefined, true);
   } catch {
     return loadProductFormDraftImagesFromContent(imageIds);
   }

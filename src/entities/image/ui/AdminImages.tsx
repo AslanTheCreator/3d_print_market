@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Box, ButtonBase, Stack, Typography } from "@mui/material";
 import { FullscreenImageViewer } from "@/shared/ui/image-gallery";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
+import { readWithAccess, useAccessScope } from "@/shared/lib/query";
 import { adminImageApi } from "../api/adminImageApi";
 
 const previewSx = { maxWidth: "100%", maxHeight: 360, objectFit: "contain", bgcolor: "grey.100", borderRadius: 2 } as const;
@@ -51,9 +52,19 @@ function AdminImagePreview({ src, alt, label, index }: { src: string; alt: strin
 }
 
 export function AdminImages({ ids, session, viewerLabel }: { ids: number[]; session: number | null; viewerLabel?: string }) {
-  const query = useQuery({ queryKey: ["admin", session, "images", ids], queryFn: ({ signal }) => adminImageApi.read(ids, signal), enabled: ids.length > 0 && session !== null, retry: false });
-  if (!ids.length) return null;
-  const images = viewerLabel && !query.isSuccess ? undefined : query.data;
+  const scope = useAccessScope();
+  const allowed = session !== null && scope.id === session && scope.isCurrent();
+  const query = useQuery({
+    queryKey: ["admin", session, "images", ids],
+    queryFn: ({ signal }) => readWithAccess(scope, signal, (authenticated, requestSignal) => {
+      if (!authenticated || !allowed) throw new Error("Сессия администратора завершена");
+      return adminImageApi.read(ids, requestSignal);
+    }),
+    enabled: ids.length > 0 && allowed,
+    retry: false,
+  });
+  if (!ids.length || !allowed) return null;
+  const images = query.isSuccess ? query.data : undefined;
   return <Stack spacing={1}>
     <RequestFeedback pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
     {images?.map((image, index) => {

@@ -15,7 +15,7 @@ export const cartApi = {
       { signal },
     );
 
-    const withImages = await attachImages(data, (item) => item.product.imageId, signal);
+    const withImages = await attachImages(data, (item) => item.product.imageId, signal, true);
     return withImages.map(({ image, ...item }) => ({
       ...item,
       product: { ...item.product, image },

@@ -3,6 +3,7 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentApi, agentKeys } from "@/entities/agent";
 import { userApi, useSessionProfile } from "@/entities/user";
 import { imageApi } from "@/entities/image";
+import { resetApiImages } from "@/shared/lib/image";
 import { categoryKeys } from "@/entities/category";
 import {
   adminGiveawayKeys, adminProductApi, adminProductKeys, adminProductBaseline, adminProductInputFingerprint, adminProductMatchesInput,
@@ -117,8 +118,11 @@ export function useAdminProductManagement(session: number | null, id: number, in
     const detailKeys = [productKeys.detail(id), productKeys.detail(String(id)), scope.key(productKeys.detail(id))];
     await Promise.all(detailKeys.map(queryKey => client.cancelQueries({ queryKey, exact: true })));
     detailKeys.forEach(queryKey => client.removeQueries({ queryKey, exact: true }));
-    await Promise.all([productKeys.lists(), productKeys.nameSuggestions(), categoryKeys.all].map(queryKey =>
-      client.invalidateQueries({ queryKey })));
+    await Promise.all([
+      ...[productKeys.lists(), productKeys.nameSuggestions(), scope.key(productKeys.nameSuggestions()), categoryKeys.all]
+        .map(queryKey => client.invalidateQueries({ queryKey })),
+      resetApiImages(client),
+    ]);
   }
   async function check() {
     if (!caller() || get().busy) return;

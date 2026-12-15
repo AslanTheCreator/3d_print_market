@@ -1,4 +1,4 @@
-import { usePrivateScope } from "@/shared/lib/query";
+import { accessQueryKey, readWithAccess, useAccessScope, usePrivateScope } from "@/shared/lib/query";
 import { parsePositiveSafeInteger } from "@/shared/lib";
 import { getProductDetailFailure } from "../lib/productDetailFailure";
 import { hashKey, useQuery } from "@tanstack/react-query";
@@ -55,14 +55,19 @@ export const useProductNameSuggestions = (
   options?: ProductNameSuggestionsOptions,
 ) => {
   const normalizedName = name.trim();
+  const scope = useAccessScope();
 
-  return useQuery<string[]>({
-    queryKey: productKeys.nameSuggestions(normalizedName),
-    queryFn: () => productApi.findProductNames(normalizedName),
-    enabled: (options?.enabled ?? true) && normalizedName.length >= 2,
-    staleTime: options?.staleTime ?? 5 * 60 * 1000,
-    retry: 1,
+  const query = useQuery<string[]>({
+    queryKey: accessQueryKey(scope, productKeys.nameSuggestions(normalizedName)),
+    queryFn: ({ signal }) => readWithAccess(scope, signal, (authenticated, requestSignal) =>
+      productApi.findProductNames(normalizedName, authenticated, requestSignal)),
+    enabled: scope.ready && (options?.enabled ?? true) && normalizedName.length >= 2,
+    staleTime: scope.id === null ? options?.staleTime ?? 5 * 60 * 1000 : 0,
+    gcTime: scope.id === null ? undefined : 0,
+    refetchOnWindowFocus: scope.id !== null,
+    retry: false,
   });
+  return { ...query, data: query.isSuccess && !query.isFetching && scope.ready ? query.data : undefined };
 };
 
 export const useProductsInfinite = (
@@ -71,7 +76,8 @@ export const useProductsInfinite = (
   sortBy?: SortBy,
   options?: ProductsInfiniteOptions,
 ) => {
-  const sessionKey = options?.sessionKey ?? null;
+  const scope = useAccessScope();
+  const sessionKey = scope.id === null ? null : options?.sessionKey ?? scope.id;
   const catalogId = useId();
   const criteria = options?.restartOnCriteriaChange
     ? hashKey([size, filters, sortBy ?? "DATE_DESC"])
@@ -91,7 +97,12 @@ export const useProductsInfinite = (
     size,
     filters,
     sortBy,
-    fetchFunction: (params, signal) => productApi.getProducts(params, sessionKey !== null, signal),
+    fetchFunction: (params, signal) => sessionKey === null
+      ? productApi.getProducts(params, false, signal)
+      : readWithAccess(scope, signal, (authenticated, requestSignal) => {
+        if (!authenticated) throw new Error("Контекст каталога изменился");
+        return productApi.getProducts(params, authenticated, requestSignal);
+      }),
     queryKey,
     initialData:
       revision === 0 && sessionKey === null && options?.initialProducts !== undefined
@@ -102,7 +113,7 @@ export const useProductsInfinite = (
         : undefined,
     initialDataUpdatedAt: options?.initialDataUpdatedAt,
     staleTime: options?.staleTime,
-    enabled: options?.enabled,
+    enabled: (options?.enabled ?? true) && (sessionKey === null || scope.isCurrent()),
   });
 };
 

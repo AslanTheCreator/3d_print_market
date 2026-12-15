@@ -20,8 +20,8 @@ export function GiveawayDetailsWidget({ productId }: { productId: number }) {
   if (query.isPending) return <GiveawayDetailsSkeleton />;
   if (!data) return <Container sx={{ py: 3 }}>
     <Stack spacing={2} alignItems="flex-start">
-      <Typography component="h1" variant="h4">{query.ended ? "Розыгрыш завершён" : query.isError ? "Не удалось загрузить розыгрыш" : "Розыгрыш недоступен"}</Typography>
-      {query.isError && <Alert severity="error">Не удалось получить актуальные данные. Попробуйте ещё раз.</Alert>}
+      <Typography component="h1" variant="h4">{query.ended ? "Розыгрыш завершён" : query.isError && !query.denied ? "Не удалось загрузить розыгрыш" : "Розыгрыш недоступен"}</Typography>
+      {query.isError && !query.denied && <Alert severity="error">Не удалось получить актуальные данные. Попробуйте ещё раз.</Alert>}
       <Stack direction="row" spacing={1}>{retry}{home}</Stack>
     </Stack>
   </Container>;

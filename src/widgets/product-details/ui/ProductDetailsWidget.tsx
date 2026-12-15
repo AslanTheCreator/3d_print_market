@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import { useProductDetails, type ProductDetail, type ProductDetailFailure } from "@/entities/product";
 import { getAuthSwitchPath, useAuth } from "@/entities/session";
+import { useAccessScope } from "@/shared/lib/query";
 import { ErrorState } from "@/shared/ui/states";
 import { enterProductDetail, needsProductDetailRefresh, recheckRestoredProductDetail } from "../model/productDetailHistory";
 import { ProductDetailsContent } from "./ProductDetailsContent";
@@ -71,16 +72,8 @@ export function ProductDetailsWidget({ productId, serverReadId, ...details }: Pr
     const onPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) flushSync(() => setFrozen(true));
     };
-    const onPageShow = (event: PageTransitionEvent) => {
-      // A frozen document can hold a different account's in-memory session.
-      if (event.persisted) window.location.reload();
-    };
     window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("pageshow", onPageShow);
-    };
+    return () => window.removeEventListener("pagehide", onPageHide);
   }, []);
 
   return isWaitingForFreshRead ? <ProductDetailsSkeleton /> : <ProductDetails productId={productId} {...details} />;
@@ -93,7 +86,8 @@ function ProductDetails({
   initialFailure,
 }: Omit<ProductDetailsWidgetProps, "serverReadId">) {
   const router = useRouter();
-  const { isAuthenticated, isInitialized, logout } = useAuth();
+  const { isInitialized, logout } = useAuth();
+  const isAuthenticated = useAccessScope().id !== null;
   const [isRefreshing, startRefresh] = useTransition();
   const { productCard, allImages, failure, isLoading, refetch, isFetching, retryOnServer } = useProductDetails({
     productId,

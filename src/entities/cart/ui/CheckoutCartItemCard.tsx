@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import {
   Alert, Box, Button, Checkbox, Chip, FormControlLabel, IconButton,
   Stack, Typography, useTheme, alpha, Skeleton,
@@ -44,7 +45,7 @@ export const CheckoutCartItemCard = ({
   const hasPrepayment = product.prepaymentAmount > 0;
   const isStockInsufficient = item.enoughStock === false;
   const productImage = image?.[0] ?? null;
-  const productImageSrc = getImageUrl(productImage, "thumbnail");
+  const { src: productImageSrc, unoptimized } = useImageSource(getImageUrl(productImage, "thumbnail"));
   const imageSrc = productImageSrc && !hasImageError ? productImageSrc : null;
   const availableCount = item.availableCount;
 
@@ -151,7 +152,7 @@ export const CheckoutCartItemCard = ({
                 />
               )}
               <Image
-                src={imageSrc}
+                src={imageSrc} unoptimized={unoptimized}
                 alt={name}
                 fill
                 sizes="(max-width: 599px) 80px, 100px"

@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
+import { useImageSource } from "@/shared/lib/image";
 import { serializeApiError } from "@/shared/lib/errorHandler";
 import { useRef, useState } from "react";
 import {
@@ -24,6 +25,13 @@ interface MultiImageUploadProps {
   maxImages: number;
   compactMobile?: boolean;
   disabled?: boolean;
+}
+
+function StoredImagePreview({ source, index }: { source: string; index: number }) {
+  const { src, isError } = useImageSource(source);
+  if (isError) return <Typography variant="caption">Предпросмотр недоступен</Typography>;
+  if (!src) return <CircularProgress size={32} aria-label="Загрузка предпросмотра" />;
+  return <img src={src} alt={`Изображение ${index + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />;
 }
 
 export const MultiImageUpload = ({
@@ -194,15 +202,7 @@ export const MultiImageUpload = ({
                       Фото #{image.id}: предпросмотр недоступен. Фото сохранено.
                     </Typography>
                   ) : (
-                    <img
-                      src={image.preview}
-                      alt={`Изображение ${index + 1}`}
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                      }}
-                    />
+                    <StoredImagePreview source={image.preview} index={index} />
                   )}
                 </Box>
 

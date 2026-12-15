@@ -20,3 +20,10 @@ export const productKeys = {
       : productKeys.userLists(),
   renewalCheck: () => [...productKeys.userAll(), "renewal-check"] as const,
 } as const;
+
+export function isSessionCatalogKey(key: readonly unknown[]): boolean {
+  const input = key[2];
+  return key[0] === "products" && key[1] === "list" &&
+    typeof input === "object" && input !== null && "sessionKey" in input &&
+    typeof input.sessionKey === "number";
+}

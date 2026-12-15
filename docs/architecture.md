@@ -176,7 +176,10 @@ query keys и модель временного окна. `product-catalog` по
 от каталога и передаёт карточку через `leadingContent`, включая error/empty каталога.
 Тонкий `/giveaways/[productId]` собирает отдельный `GiveawayDetailsWidget` внутри
 существующего `widgets/product-details`; новый widget-слайс не создаётся.
-Изображения читаются через public API `entities/image`. Проверка Telegram URL
+Розыгрыши и метаданные изображений читаются через гостевой или private-контекст.
+`entities/image` владеет метаданными. Общий хук источника изображения в
+`shared/lib/image` отвечает за авторизованную загрузку вариантов и освобождение
+Blob URL. Проверка Telegram URL
 общая в `shared/lib`; прежний public API проверки ссылок обращений сохранён.
 
 - route, layout, metadata, error page — `app/`;

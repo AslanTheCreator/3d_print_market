@@ -5,13 +5,14 @@ export const attachImages = async <T, R extends T & { image: ImageMetadata[] }>(
   items: T[],
   getImageId: (item: T) => number | undefined | null,
   signal?: AbortSignal,
+  authenticated = false,
 ): Promise<R[]> => {
   const imageIds = items
     .map(getImageId)
     .filter((imageId): imageId is number => !!imageId && imageId > 0);
 
   const uniqueImageIds = [...new Set(imageIds)];
-  const images = await imageApi.getImageMetadata(uniqueImageIds, signal);
+  const images = await imageApi.getImageMetadata(uniqueImageIds, signal, authenticated);
   return mapImageMetadata(items, getImageId, images) as R[];
 };
 

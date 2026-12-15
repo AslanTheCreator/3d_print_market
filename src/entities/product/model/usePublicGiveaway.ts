@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parsePositiveSafeInteger } from "@/shared/lib";
+import { accessQueryKey, readWithAccess, useAccessScope } from "@/shared/lib/query";
+import { ApiError } from "@/shared/lib/errorHandler";
 import { giveawayApi } from "../api/giveawayApi";
 import { getGiveawayTiming, getGiveawayWindow } from "../lib/giveawayTiming";
 import { readGiveawayAfterBoundary } from "./readGiveawayAfterBoundary";
@@ -15,28 +17,32 @@ export const giveawayKeys = {
 
 export function usePublicGiveaway(productId?: number) {
   const client = useQueryClient();
+  const scope = useAccessScope();
   const valid = productId === undefined || parsePositiveSafeInteger(productId) !== null;
-  const queryKey = productId === undefined ? giveawayKeys.active() : giveawayKeys.detail(productId);
+  const queryKey = accessQueryKey(scope, productId === undefined ? giveawayKeys.active() : giveawayKeys.detail(productId));
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => readGiveawayAfterBoundary(
-      () => productId === undefined ? giveawayApi.active(signal) : giveawayApi.detail(productId, signal),
-      signal, client.getQueryData<GiveawayResponse | null>(queryKey),
-    ),
-    enabled: valid,
+    queryFn: ({ signal }) => readWithAccess(scope, signal, (authenticated, requestSignal) => readGiveawayAfterBoundary(
+      () => productId === undefined ? giveawayApi.active(requestSignal, authenticated) : giveawayApi.detail(productId, requestSignal, authenticated),
+      requestSignal, client.getQueryData<GiveawayResponse | null>(queryKey),
+    )),
+    enabled: valid && scope.ready,
     staleTime: 0,
+    gcTime: scope.id === null ? undefined : 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     retry: false,
   });
+  const denied = query.error instanceof ApiError && [401, 403].includes(query.error.statusCode ?? 0);
+  const data = !scope.ready || denied || (scope.id !== null && !query.isFetchedAfterMount) ? undefined : query.data;
   const [, setNow] = useState(Date.now);
   const [completion, setCompletion] = useState<{ id: number | undefined; ended: boolean }>();
   const { refetch } = query;
-  const timeWindow = getGiveawayWindow(query.data);
+  const timeWindow = getGiveawayWindow(data);
   const start = timeWindow?.start, end = timeWindow?.end;
 
   useEffect(() => {
-    if (!valid) return;
+    if (!valid || !scope.ready) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let previous = Date.now();
     if (end !== undefined) setCompletion({ id: productId, ended: previous >= end });
@@ -66,9 +72,9 @@ export function usePublicGiveaway(productId?: number) {
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [start, end, productId, refetch, valid]);
+  }, [start, end, productId, refetch, scope.ready, valid]);
 
-  const timing = getGiveawayTiming(query.data, Date.now());
-  const ended = timing.phase === "ended" || (!query.data && completion?.id === productId && completion?.ended === true);
-  return { ...query, timing, ended };
+  const timing = getGiveawayTiming(data, Date.now());
+  const ended = !denied && (timing.phase === "ended" || (!data && completion?.id === productId && completion?.ended === true));
+  return { ...query, data, timing, ended, denied };
 }

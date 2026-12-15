@@ -10,7 +10,27 @@ const hasAuthCookie = (request: NextRequest): boolean =>
       request.cookies.get(REFRESH_TOKEN_COOKIE)?.value,
   );
 
+function isLegacyProductImage(source: string | null): boolean {
+  if (!source) return false;
+  try {
+    const pathname = decodeURIComponent(new URL(source, "https://image.invalid").pathname);
+    return pathname.split("/").includes("product-bucket");
+  } catch {
+    return false;
+  }
+}
+
 export function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === "/_next/image") {
+    // Older deployments could cache product bytes before the server changed access.
+    if (isLegacyProductImage(request.nextUrl.searchParams.get("url"))) {
+      return new NextResponse("Legacy product images are unavailable through the optimizer", {
+        status: 400,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+    return NextResponse.next();
+  }
   if (hasAuthCookie(request)) {
     return NextResponse.next();
   }
@@ -26,5 +46,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard", "/dashboard/:path*", "/admin", "/admin/:path*"],
+  matcher: ["/_next/image", "/dashboard", "/dashboard/:path*", "/admin", "/admin/:path*"],
 };

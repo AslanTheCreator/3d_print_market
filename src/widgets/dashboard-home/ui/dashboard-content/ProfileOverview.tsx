@@ -1,3 +1,4 @@
+import { useImageSource } from "@/shared/lib/image";
 import type React from "react";
 import {
   Avatar,
@@ -32,7 +33,7 @@ export const ProfileOverview = ({
   const userName = user.login || user.fullName;
   const avatarQuery = useImageMetadataQuery(user.imageId);
   const userImage = avatarQuery.data?.find(image => image.id === user.imageId);
-  const userImageSrc = getImageUrl(userImage, "medium");
+  const { src: userImageSrc } = useImageSource(getImageUrl(userImage, "medium"));
   const tasks = getProfileTasks(user);
   const completion = getProfileCompletion(tasks);
   const rating = Number.isFinite(user.averageRating)

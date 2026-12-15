@@ -41,10 +41,12 @@ const normalizeImageIds = (imageIds: number | number[] | null) => {
   return ids.filter((id) => id > 0);
 };
 
-const getImagesBatch = async (imageIds: number[]): Promise<ImageResponse[]> => {
+const getImagesBatch = async (imageIds: number[], authenticated: boolean, signal?: AbortSignal): Promise<ImageResponse[]> => {
   const queryString = imageIds.map((id) => `ids=${id}`).join("&");
-  const { data } = await publicClient.get<ImageResponse[]>(
+  const client = authenticated ? authClient : publicClient;
+  const { data } = await client.get<ImageResponse[]>(
     `${API_URL}?${queryString}`,
+    { signal },
   );
 
   return data || [];
@@ -52,10 +54,12 @@ const getImagesBatch = async (imageIds: number[]): Promise<ImageResponse[]> => {
 
 const getImagesInRequestedOrder = async (
   imageIds: number[],
+  authenticated: boolean,
+  signal?: AbortSignal,
 ): Promise<ImageResponse[]> => {
   const images = await Promise.all(
     imageIds.map(async (imageId) => {
-      const [image] = await getImagesBatch([imageId]);
+      const [image] = await getImagesBatch([imageId], authenticated, signal);
       return image ?? null;
     }),
   );
@@ -66,8 +70,10 @@ const getImagesInRequestedOrder = async (
 const getMetadataBatch = async (
   imageIds: number[],
   signal?: AbortSignal,
+  authenticated = false,
 ): Promise<ImageMetadata[]> => {
-  const { data } = await publicClient.get<ImageMetadata[]>(
+  const client = authenticated ? authClient : publicClient;
+  const { data } = await client.get<ImageMetadata[]>(
     `${API_URL}/metadata?ids=${imageIds.join(",")}`,
     { signal },
   );
@@ -94,6 +100,8 @@ export const imageApi = {
   },
   async getImages(
     imageIds: number | number[] | null,
+    authenticated = false,
+    signal?: AbortSignal,
   ): Promise<ImageResponse[]> {
     const validIds = normalizeImageIds(imageIds);
 
@@ -102,14 +110,15 @@ export const imageApi = {
     }
 
     if (validIds.length === 1) {
-      return getImagesBatch(validIds);
+      return getImagesBatch(validIds, authenticated, signal);
     }
 
-    return getImagesInRequestedOrder(validIds);
+    return getImagesInRequestedOrder(validIds, authenticated, signal);
   },
   async getImageMetadata(
     imageIds: number | number[] | null,
     signal?: AbortSignal,
+    authenticated = false,
   ): Promise<ImageMetadata[]> {
     const validIds = normalizeImageIds(imageIds);
 
@@ -117,7 +126,7 @@ export const imageApi = {
       return [];
     }
 
-    return getMetadataBatch(validIds, signal);
+    return getMetadataBatch(validIds, signal, authenticated);
   },
   async saveImage(file: File, tag: NonOrderImageTag): Promise<number[]> {
     requireNonOrderTag(tag);

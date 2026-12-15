@@ -53,7 +53,6 @@ export const useAuthStore = create<AuthState>()(
 
       login: async (mail: string, password: string) => {
         const generation = advanceSessionGeneration();
-        changeBrowserSession();
         tokenRefreshManager.stop();
         try {
           const success = await authApi.loginUser({ mail, password });
@@ -61,6 +60,7 @@ export const useAuthStore = create<AuthState>()(
 
           if (success) {
             sessionOwner = currentBrowserActor();
+            changeBrowserSession();
             log("Login successful");
             set((state) => ({
               isAuthenticated: true,
@@ -86,7 +86,6 @@ export const useAuthStore = create<AuthState>()(
 
       logout: async () => {
         const owner = sessionOwner ?? currentBrowserActor();
-        changeBrowserSession();
         const cleanup = cleanAfterLogout(owner);
         get().expireSession();
         await cleanup;
@@ -98,6 +97,7 @@ export const useAuthStore = create<AuthState>()(
         log("Logging out");
         tokenRefreshManager.stop();
         authApi.logout();
+        changeBrowserSession();
         set((state) => ({
           isAuthenticated: false,
           user: null,

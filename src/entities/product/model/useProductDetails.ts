@@ -5,7 +5,7 @@ import { productKeys } from "./queryKeys";
 import { productApi } from "../api/productApi";
 import { getProductDetailFailure, type ProductDetailFailure } from "../lib/productDetailFailure";
 import { getImageUrl, parsePositiveSafeInteger } from "@/shared/lib";
-import { usePrivateScope } from "@/shared/lib/query";
+import { useAccessScope } from "@/shared/lib/query";
 import type { ProductDetail } from "./types";
 import type { ImageGalleryImage } from "@/shared/ui/image-gallery";
 
@@ -26,7 +26,7 @@ export const useProductDetails = ({
 }: UseProductDetailsOptions) => {
   const id = parsePositiveSafeInteger(productId);
   const queryClient = useQueryClient();
-  const scope = usePrivateScope();
+  const scope = useAccessScope();
 
   useEffect(() => {
     if (id !== null && initialProduct && initialDataUpdatedAt !== undefined &&

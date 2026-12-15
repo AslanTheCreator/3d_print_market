@@ -1,9 +1,9 @@
 "use client";
+import { useImageSource } from "@/shared/lib/image";
 import { useAccountSessionKey } from "@/entities/session";
 import { useAgents } from "@/entities/agent";
 import { useAdminProductLists, useAdminProductRelations, type AdminProductDto } from "@/entities/product";
-import { imageApi } from "@/entities/image";
-import { useQuery } from "@tanstack/react-query";
+import { useImageMetadataQuery } from "@/entities/image";
 import Link from "next/link";
 import { ProductStatusActions } from "@/features/admin-product-management";
 import { Alert, Box, Button, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
@@ -17,8 +17,8 @@ function ProductPreview({ product, session }: { product: AdminProductDto; sessio
   const relations = useAdminProductRelations(session, product.id, true, product.availability === "GIVEAWAY");
   const matches = relations.data?.id === product.id && relations.data.participantId === product.participantId;
   const imageId = matches ? relations.data?.imageIds?.[0] ?? null : null;
-  const metadata = useQuery({ queryKey: ["admin", session, "preview", imageId], queryFn: ({ signal }) => imageApi.getImageMetadata(imageId, signal), enabled: !!imageId, retry: false });
-  const url = metadata.data?.[0]?.thumbnailUrl;
+  const metadata = useImageMetadataQuery(imageId);
+  const { src: url } = useImageSource(metadata.data?.[0]?.thumbnailUrl);
   return url ? <Box component="img" src={url} alt="" sx={{ width: 64, height: 64, borderRadius: 2, objectFit: "cover" }} /> : <Box aria-label="Превью недоступно" sx={{ width: 64, height: 64, bgcolor: "grey.100", borderRadius: 2, flexShrink: 0 }} />;
 }
 export function AdminProducts({ agentId }: { agentId?: number }) {

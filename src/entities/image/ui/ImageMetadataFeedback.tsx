@@ -5,7 +5,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ImageMetadata } from "../model/types";
 
 export function ImageMetadataFeedback({ query }: {
-  query: UseQueryResult<ImageMetadata[]>;
+  query: Pick<UseQueryResult<ImageMetadata[]>, "isLoading" | "isError" | "isFetching" | "refetch">;
 }) {
   if (query.isLoading) return <LinearProgress aria-label="Загрузка изображений" />;
   if (!query.isError) return null;

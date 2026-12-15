@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import type { ComponentType } from "react";
 import {
   alpha,
@@ -169,7 +170,7 @@ export const SellerProfileHeader = ({ seller }: SellerProfileHeaderProps) => {
   const { data: images, isLoading: isImageLoading } = useImageMetadataQuery(
     seller.imageId,
   );
-  const imageSrc = getImageUrl(images?.[0], "thumbnail");
+  const { src: imageSrc } = useImageSource(getImageUrl(images?.[0], "thumbnail"));
   const displayName = seller.login || `Продавец #${seller.id}`;
   const statusMeta = SELLER_STATUS_META[seller.sellerStatus];
   const location = formatLocation(seller);

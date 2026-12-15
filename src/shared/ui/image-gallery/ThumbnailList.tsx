@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import { Box, Paper, useTheme } from "@mui/material";
 import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
@@ -83,19 +84,21 @@ interface ThumbnailItemProps {
 
 function ThumbnailItem({
   src,
-  unoptimized,
+  unoptimized: overrideOptimization,
   alt,
   isActive,
   onClick,
 }: ThumbnailItemProps) {
   const theme = useTheme();
+  const { src: resolvedSrc, unoptimized: apiImage } = useImageSource(src);
+  const unoptimized = overrideOptimization || apiImage;
   const [hasImageError, setHasImageError] = useState(false);
 
   useEffect(() => {
     setHasImageError(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
-  const imageSrc = hasImageError ? null : src;
+  const imageSrc = hasImageError ? null : resolvedSrc;
 
   return (
     <Box

@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import React, { useId } from "react";
 import {
   Dialog,
@@ -130,7 +131,7 @@ const ProductHeader: React.FC<{ product: Product }> = ({ product }) => {
 
   // Получаем base64 изображение товара
   const productImage = product.image?.[0];
-  const imageSrc = getImageUrl(productImage, "thumbnail") ?? null;
+  const { src: imageSrc } = useImageSource(getImageUrl(productImage, "thumbnail"));
 
   return (
     <Stack direction="row" spacing={2} alignItems="center">

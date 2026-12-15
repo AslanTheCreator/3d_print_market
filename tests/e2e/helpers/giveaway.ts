@@ -34,7 +34,7 @@ export async function setupGiveaway(page: Page, options: { baseURL?: string; aut
     const path = new URL(route.request().url()).pathname;
     state.reads.push(path);
     expect(route.request().method()).toBe("GET");
-    expect(route.request().headers().authorization).toBeUndefined();
+    expect(route.request().headers().authorization).toBe(options.authenticated ? "Bearer mobile-account-test" : undefined);
     if (state.networkFailure) return route.abort("connectionfailed");
     const active = path === "/giveaways/active";
     const data = active ? state.active : state.details.get(Number(path.split("/").at(-1)));
@@ -48,7 +48,7 @@ export async function setupGiveaway(page: Page, options: { baseURL?: string; aut
   await page.route("**/images/metadata?*", route => {
     if (route.request().method() !== "OPTIONS") {
       state.metadataReads.push(new URL(route.request().url()).search);
-      expect(route.request().headers().authorization).toBeUndefined();
+      expect(route.request().headers().authorization).toBe(options.authenticated ? "Bearer mobile-account-test" : undefined);
     }
     return fulfillJson(route, state.metadataStatus === 200 ? [image] : { message: "Metadata unavailable" }, state.metadataStatus);
   });

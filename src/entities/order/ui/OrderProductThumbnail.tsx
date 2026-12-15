@@ -1,5 +1,6 @@
 "use client";
 
+import { useImageSource } from "@/shared/lib/image";
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { Box, ButtonBase } from "@mui/material";
@@ -24,7 +25,8 @@ export function OrderProductThumbnail(props: OrderProductThumbnailProps) {
   return <Thumbnail key={src} src={src} {...props} />;
 }
 
-function Thumbnail({ image, name, size, zoomable, src }: OrderProductThumbnailProps & { src?: string }) {
+function Thumbnail({ image, name, size, zoomable, src: source }: OrderProductThumbnailProps & { src?: string }) {
+  const { src } = useImageSource(source);
   const [hasImageError, setHasImageError] = useState(false);
   const [open, setOpen] = useState(false);
 

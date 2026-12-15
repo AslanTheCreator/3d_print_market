@@ -1,3 +1,4 @@
+import { useImageSource } from "@/shared/lib/image";
 import Image from "next/image";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -21,7 +22,7 @@ export const GiveawayCard = ({ giveaway, timing }: { giveaway: GiveawayResponse;
   const title = giveaway.name?.trim() || "Розыгрыш";
   const productId = parsePositiveSafeInteger(giveaway.productId);
   const metadata = useImageMetadataQuery(giveaway.imageIds?.slice(0, 1));
-  const imageSrc = getImageUrl(metadata.data?.[0], "medium");
+  const { src: imageSrc, unoptimized } = useImageSource(getImageUrl(metadata.data?.[0], "medium"));
   const [imageError, setImageError] = useState(false);
   useEffect(() => setImageError(false), [imageSrc]);
   return (
@@ -80,7 +81,7 @@ export const GiveawayCard = ({ giveaway, timing }: { giveaway: GiveawayResponse;
         />
 
         {imageSrc && !imageError ? <Image
-          src={imageSrc}
+          src={imageSrc} unoptimized={unoptimized}
           alt={title}
           width={360}
           height={360}

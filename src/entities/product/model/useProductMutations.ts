@@ -1,5 +1,6 @@
 import { usePrivateScope, usePrivateMutation } from "@/shared/lib/query";
 import { serializeApiError } from "@/shared/lib/errorHandler";
+import { resetApiImages } from "@/shared/lib/image";
 import { useQueryClient } from "@tanstack/react-query";
 import { productApi } from "../api/productApi";
 import { productKeys } from "./queryKeys";
@@ -12,6 +13,8 @@ export const useCreateProduct = () => {
     mutationFn: productApi.createProduct,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: productKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: productKeys.nameSuggestions() });
+      queryClient.invalidateQueries({ queryKey: scope.key(productKeys.nameSuggestions()) });
       queryClient.invalidateQueries({ queryKey: scope.key(productKeys.userLists()) });
     },
   });
@@ -37,6 +40,12 @@ export const useUpdateProduct = () => {
       await queryClient.invalidateQueries({
         queryKey: productKeys.detail(productId),
       });
+      await queryClient.invalidateQueries({ queryKey: scope.key(productKeys.detail(productId)) });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: productKeys.nameSuggestions() }),
+        queryClient.invalidateQueries({ queryKey: scope.key(productKeys.nameSuggestions()) }),
+        resetApiImages(queryClient),
+      ]);
     },
   });
 };
@@ -69,6 +78,11 @@ export const useDeleteProduct = () => {
       await queryClient.invalidateQueries({ queryKey: productKeys.lists() });
       await queryClient.invalidateQueries({ queryKey: scope.key(productKeys.userAll()) });
       await queryClient.invalidateQueries({ queryKey: productKeys.detail(productId) });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: productKeys.nameSuggestions() }),
+        queryClient.invalidateQueries({ queryKey: scope.key(productKeys.nameSuggestions()) }),
+        resetApiImages(queryClient),
+      ]);
     },
     onError: (error) => {
       console.error("Failed to delete product:", serializeApiError(error));
