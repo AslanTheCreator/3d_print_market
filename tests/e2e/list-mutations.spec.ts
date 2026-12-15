@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { checkoutFixtureToken, setupCheckoutPreview } from "./helpers/checkout";
 import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 
 const product = { ...orderFixture(1, "BOOKED", 1).product, id: 801, name: "Stage 18 фигурка", imageId: 0 };
@@ -114,6 +115,10 @@ for (const consumer of ["checkout", "catalogue"] as const) {
       cart = [];
       return fulfillJson(route, null);
     });
+    if (consumer === "checkout") {
+      await page.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(1), url: baseURL! }]);
+      await setupCheckoutPreview(page, () => cart, fulfillJson);
+    }
     await page.goto(consumer === "checkout" ? "/checkout" : "/catalog/search?query=stage18");
     const remove = page.getByRole("button", { name: consumer === "checkout"
       ? `Удалить товар ${product.name} из корзины` : `Уменьшить количество ${product.name}`, exact: true });

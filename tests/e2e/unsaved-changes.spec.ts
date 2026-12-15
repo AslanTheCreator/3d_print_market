@@ -190,22 +190,25 @@ for (const imagesOnly of [false, true]) test(`product edit: ${imagesOnly ? "imag
   const name = page.getByRole("textbox", { name: "Название товара" });
   await expect(name).toHaveValue(detail.name, { timeout: 15_000 });
   const dialogs = watchDialogs(page);
-  if (imagesOnly) await page.getByRole("button", { name: "Удалить изображение 1", exact: true }).click();
+  const removeImage = page.getByRole("button", { name: "Удалить изображение 1", exact: true });
+  if (imagesOnly) await removeImage.click();
   else await name.fill("Правка товара");
   const url = page.url();
   await page.getByTestId("site-header").getByRole("button", { name: /Назад/ }).click();
   await expect.poll(() => dialogs.calls.length).toBe(1);
   await expect(page).toHaveURL(url);
   await expect(name).toHaveValue(imagesOnly ? detail.name : "Правка товара");
-  await page.reload({ timeout: 2000 }).catch(() => undefined);
+  await page.evaluate(() => { window.setTimeout(() => window.location.reload(), 0); });
+  await expect.poll(() => dialogs.calls.map(call => call.type)).toEqual(["confirm", "beforeunload"]);
   await expect(name).toHaveValue(imagesOnly ? detail.name : "Правка товара");
   await expect(page).toHaveURL(url);
-  expect(dialogs.calls.at(-1)?.type).toBe("beforeunload");
   if (imagesOnly) {
+    await expect(removeImage).toHaveCount(0);
     dialogs.accept = true;
     await page.evaluate(() => history.back());
+    await expect.poll(() => dialogs.calls.map(call => call.type)).toEqual(["confirm", "beforeunload", "confirm"]);
     await expect(page).toHaveURL(/\/dashboard\/products$/);
-    expect(dialogs.calls).toHaveLength(3);
+    expect(writes).toBe(0);
   } else {
     await page.getByRole("button", { name: "Сохранить изменения", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/products$/);

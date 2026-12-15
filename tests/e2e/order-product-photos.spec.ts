@@ -25,7 +25,7 @@ async function mockPhotos(page: Page) {
     const ids = new URL(route.request().url()).searchParams.get("ids") ?? "";
     state.batches.push(ids);
     return fulfillJson(route, state.status === 200
-      ? [504, 502, 501].filter(id => ids.split(",").includes(String(id))).map(id => ({
+      ? [505, 504, 502, 501].filter(id => ids.split(",").includes(String(id))).map(id => ({
         ...image, id, thumbnailUrl: thumbnail(id),
       }))
       : { message: "Metadata unavailable" }, state.status);
@@ -98,7 +98,11 @@ for (const [path, ordersEndpoint] of [
       const url = new URL(route.request().url());
       reads.push(url.search);
       return fulfillJson(route, url.searchParams.get("page") === "1"
-        ? pageOne.slice(0, rows.length).map(item => ({ ...item, orderId: item.orderId + 100 }))
+        ? pageOne.slice(0, rows.length).map(item => ({
+          ...item,
+          orderId: item.orderId + 100,
+          product: { ...item.product, imageId: item.product.imageId === 501 ? 505 : item.product.imageId },
+        }))
         : pageOne);
     });
     await page.goto(path);
@@ -137,15 +141,16 @@ for (const [path, ordersEndpoint] of [
     await expect(detail.getByRole("button", { name: "Подтвердить заказ", exact: true })).toBeEnabled();
     await expectNoOverflow(page);
     await detail.getByRole("button", { name: "Закрыть", exact: true }).click();
+    expect(photos.batches).toEqual(["501,502,503,504"]);
 
     await page.getByRole("button", { name: "Далее", exact: true }).click();
     await expect(page.getByRole("button", { name: "Открыть заказ #301", exact: true })).toBeVisible();
-    await expectPhoto(page, "Снимок товара A", 501);
+    await expectPhoto(page, "Снимок товара A", 505);
     await page.getByRole("button", { name: "Назад", exact: true }).click();
     await expect(page.getByRole("button", { name: "Открыть заказ #201", exact: true })).toBeVisible();
     await expectPhoto(page, "Снимок товара A", 501);
     expect(reads).toContain("?page=1&size=50&status=BOOKED");
-    expect(photos.batches).toEqual(["501,502,503,504"]);
+    expect(photos.batches).toEqual(["501,502,503,504", "502,503,504,505", "501,502,503,504"]);
     expect(photos.protectedReads).toEqual([{ ids: "901", authorization: expect.stringMatching(/^Bearer /) }]);
     expect(photos.productReads).toEqual([]);
   });

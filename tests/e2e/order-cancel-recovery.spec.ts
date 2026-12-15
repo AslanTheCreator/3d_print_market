@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { fulfillJson, recordCancellation, buyerOrderFixture, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, openPurchasesAfterLogin, recordCancellation, buyerOrderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 
 const expectRecovery = async (dialog: Locator) => {
   await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
@@ -159,9 +159,7 @@ for (const response of ["lost", "late success", "late loss"] as const) test(`log
   await page.getByLabel(/^Email/).fill("b@example.test");
   await page.getByLabel(/^Пароль/).fill("password");
   await page.getByRole("button", { name: "Войти", exact: true }).click();
-  await expect(page).not.toHaveURL(/\/auth\/login/);
-  // Next-навигация сохраняет QueryClient приложения между аккаунтами.
-  await page.locator('a[href="/dashboard/purchase"]').first().click();
+  await openPurchasesAfterLogin(page);
   await page.getByRole("button", { name: "Отменить", exact: true }).first().click();
   release();
   await expect.poll(() => completed).toBe(true);

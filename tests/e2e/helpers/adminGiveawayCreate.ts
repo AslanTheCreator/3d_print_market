@@ -44,9 +44,10 @@ export async function setupGiveawayCreation(page: Page, baseURL?: string, role =
     id: 1, login: "administrator", mail: "admin@example.com", fullName: "Администратор", phoneNumber: "", status: "ACTIVE", sellerStatus: "DEFAULT",
     imageId: null, addresses: [], accounts: [], transfers: [], socialNetworks: [],
   }));
-  await page.route("http://127.0.0.1:9/giveaways/**", route => {
+  await page.route("http://127.0.0.1:9/giveaways/products/*", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-    expect(route.request().headers().authorization).toBeUndefined(); state.publicReads++;
+    expect(route.request().headers().authorization).toMatch(/^Bearer .+$/);
+    state.publicReads++;
     return fulfillJson(route, state.public ?? { code: "NOT_FOUND", message: "Недоступен" }, state.public ? 200 : 404);
   });
   return state;

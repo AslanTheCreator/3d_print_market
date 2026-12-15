@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail } from "@/entities/order";
-import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, openPurchasesAfterLogin, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 
 const details = (page: Page) => page.getByRole("dialog").filter({ has: page.getByText(/Детали заказа №/) });
 const open = (page: Page, id: number) => page.getByRole("button", { name: `Подробнее о заказе №${id}`, exact: true }).first().click();
@@ -124,7 +124,8 @@ test("late reconciliation from account A cannot block the same orderId after log
     await page.getByRole("button", { name: "Выход", exact: true, includeHidden: true }).evaluate(button => (button as HTMLButtonElement).click());
     await expect(page).toHaveURL(/\/auth\/login/);
     await page.getByLabel(/^Email/).fill("b@example.test"); await page.getByLabel(/^Пароль/).fill("password"); await page.getByRole("button", { name: "Войти", exact: true }).click();
-    await expect(page).not.toHaveURL(/\/auth\/login/); await page.locator('a[href="/dashboard/purchase"]').first().click(); await open(page, 1);
+    await openPurchasesAfterLogin(page);
+    await open(page, 1);
     await expect(page.getByTestId("order-case-create").getByRole("button", { name: "Открыть спор", exact: true })).toBeEnabled();
   } finally { await delayed.release(); }
   await expect.poll(() => delayed.completed).toBe(true);

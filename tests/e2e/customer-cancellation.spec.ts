@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail } from "@/entities/order";
-import { fulfillJson, orderFixture, png, recordCancellation, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, openPurchasesAfterLogin, orderFixture, png, recordCancellation, setupMobileAccount } from "./helpers/mobileAccount";
 import { orderCalculation } from "./helpers/orderCalculation";
 
 const reason = "Причина & ? + = / №1";
@@ -360,8 +360,7 @@ for (const phase of ["order", "cases", "post", "control"] as const) {
       await page.getByLabel(/^Email/).fill("second@example.test");
       await page.getByLabel(/^Пароль/).fill("password");
       await page.getByRole("button", { name: "Войти", exact: true }).click();
-      await expect(page).not.toHaveURL(/\/auth\/login/);
-      await page.locator('a[href="/dashboard/purchase"]').first().click();
+      await openPurchasesAfterLogin(page);
       await page.getByRole("button", { name: openLabel.request, exact: true }).first().click();
     } finally { release(); }
     await expect.poll(() => settled).toBe(true);

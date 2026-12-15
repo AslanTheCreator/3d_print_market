@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail, OrderStatus } from "@/entities/order";
-import { fulfillJson, buyerOrderFixture, orderFixture, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
+import { fulfillJson, buyerOrderFixture, openPurchasesAfterLogin, orderFixture, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
 import { orderCaseDetailFixture } from "./helpers/backendContracts";
 
 const detail = (orderId = 1, orderStatus: OrderStatus = "AWAITING_PAYMENT", comment = "Прошу отменить заказ"): OrderCaseDetail => orderCaseDetailFixture({
@@ -222,8 +222,9 @@ test("logout/login while cases are pending cannot disclose the previous account 
   await page.getByRole("button", { name: "Выход", exact: true, includeHidden: true }).evaluate(button => (button as HTMLButtonElement).click());
   await expect(page).toHaveURL(/\/auth\/login/);
   await page.getByLabel(/^Email/).fill("b@example.test"); await page.getByLabel(/^Пароль/).fill("password");
-  await page.getByRole("button", { name: "Войти", exact: true }).click(); await expect(page).not.toHaveURL(/\/auth\/login/);
-  await page.locator('a[href="/dashboard/purchase"]').first().click(); await open(page);
+  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  await openPurchasesAfterLogin(page);
+  await open(page);
   await expect(dialog(page).getByText("Причина: История аккаунта B", { exact: true })).toBeVisible();
   release(); await expect.poll(() => completed).toBe(true);
   await expect(dialog(page).getByText(/Секрет аккаунта A/)).toHaveCount(0);
