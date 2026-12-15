@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { checkoutFixtureToken, setupCheckoutPreview } from "./helpers/checkout";
 import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 import { formatPrice } from "@/shared/lib/utils/formatPrice";
 import { formatMoney } from "@/widgets/product-details/ui/productDetailsFormatters";
@@ -19,6 +20,7 @@ for (const [index, currency] of currencies.entries()) {
     test(`currency and decimals across cards, details, checkout and payment: ${currency} ${preorder ? "preorder" : "regular"}`, async ({ page, baseURL }) => {
       test.skip(!!process.env.TEST_BASE_URL && !process.env.PLAYWRIGHT_FIXTURE_API_URL, "Requires the local SSR fixture");
       const state = await setupMobileAccount(page, baseURL);
+      await page.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(1), url: baseURL! }]);
       const id = 910 + index * 2 + Number(preorder);
       const order = orderFixture(id, preorder ? "AWAITING_PREPAYMENT" : "AWAITING_PAYMENT", 1);
       const product = {
@@ -33,9 +35,11 @@ for (const [index, currency] of currencies.entries()) {
       state.customerOrders = [order];
       await page.route("**/products/find", route => fulfillJson(route, [product]));
       await page.route("**/products/my", route => fulfillJson(route, [product]));
-      await page.route("**/basket/find", route => fulfillJson(route, [{
+      const cart = [{
         product, count: 1, availableCount: 5, enoughStock: true,
-      }]));
+      }];
+      await page.route("**/basket/find", route => fulfillJson(route, cart));
+      await setupCheckoutPreview(page, () => cart, fulfillJson);
       await page.route("**/order?productId=*", route => fulfillJson(route, {
         addresses: [], sellerTransfers: [{ id: 51, sending: "PRODUCT_PICKUP", price: 0, currency, participantId: 10, status: "ACTIVE" }],
       }));
@@ -65,8 +69,8 @@ for (const [index, currency] of currencies.entries()) {
       await expect(item.getByText(full, { exact: true })).toBeVisible();
       await expect(page.getByTestId("checkout-summary-products-total")).toHaveText(full);
       if (preorder) {
-        await expect(page.getByTestId(`checkout-preorder-prepayment-${id}`)).toContainText(prepayment);
-        await expect(page.getByTestId(`checkout-preorder-remainder-${id}`)).toContainText(remainder);
+        await expect(item.getByTestId(`checkout-preorder-finance-${id}`))
+          .toHaveText("Размер предоплаты и остаток к оплате будут указаны в заказе.");
       }
 
       await page.goto("/dashboard/purchase");

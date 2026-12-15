@@ -90,9 +90,10 @@ test("external product detail shows unlimited stock and a regular purchase actio
   test.skip(Boolean(process.env.TEST_BASE_URL) && !process.env.PLAYWRIGHT_FIXTURE_API_URL, "Requires the SSR fixture");
   await mockCatalog(page);
   await page.goto("/catalog/902/detail");
-  await expect(page.getByTestId("product-details")).toBeVisible();
-  await expect(page.getByText("∞ в наличии", { exact: true }).filter({ visible: true })).toBeVisible();
-  await page.getByTestId("product-purchase-action").getByRole("button", { name: /Добавить в корзину/ }).click();
+  const details = page.getByTestId("product-details").filter({ visible: true });
+  await expect(details).toBeVisible();
+  await expect(details.getByText("∞ в наличии", { exact: true }).filter({ visible: true })).toBeVisible();
+  await details.getByTestId("product-purchase-action").getByRole("button", { name: /Добавить в корзину/ }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("link", { name: /Telegram/ })).toHaveCount(0);
 });

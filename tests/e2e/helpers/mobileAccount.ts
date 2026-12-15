@@ -3,6 +3,20 @@ import type { OrderCalculationDto } from "@/entities/order";
 import { orderCalculation } from "./orderCalculation";
 import { backendContractRejection } from "./backendContracts";
 
+export async function openPurchasesAfterLogin(page: Page) {
+  await expect(page).toHaveURL(url => ["/", "/dashboard", "/dashboard/purchase"].includes(url.pathname));
+  // Use Next links to keep the same document and QueryClient across accounts.
+  if (new URL(page.url()).pathname === "/") {
+    const profile = page.getByTestId("site-header").getByRole("link", { name: "Профиль", exact: true });
+    await expect(profile).toHaveAttribute("href", "/dashboard");
+    await profile.click();
+  }
+  if (new URL(page.url()).pathname !== "/dashboard/purchase") {
+    await page.getByRole("link", { name: "Покупки", exact: true }).first().click();
+  }
+  await expect(page).toHaveURL(url => url.pathname === "/dashboard/purchase");
+}
+
 export const longProductName = "Коллекционная фигурка с очень длинным названием и дополнительным описанием комплектации для проверки мобильной карточки";
 export const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 export const image = { id: 77, originalUrl: `data:image/png;base64,${png}`, mediumUrl: `data:image/png;base64,${png}`, thumbnailUrl: `data:image/png;base64,${png}`, contentType: "image/png", width: 1, height: 1 };

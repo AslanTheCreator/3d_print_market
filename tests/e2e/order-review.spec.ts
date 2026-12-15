@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { adminOrderFixture, setupAdmin } from "./helpers/admin";
-import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, openPurchasesAfterLogin, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 
 async function rate(dialog: Locator) {
   const rating = dialog.locator('input[value="5"]');
@@ -273,9 +273,7 @@ test("a late review check from account A does not change the same order ID in ac
     await page.getByLabel(/^Email/).fill("fixture-b@example.test");
     await page.getByLabel(/^Пароль/).fill("password");
     await login.click();
-    await expect(page).not.toHaveURL(/\/auth\/login/);
-    const purchases = page.locator('a[href="/dashboard/purchase"]:visible').first();
-    if (!page.url().endsWith("/dashboard/purchase")) await purchases.click();
+    await openPurchasesAfterLogin(page);
     await expect(leaveReview).toBeEnabled();
     expect(readsB).toBeGreaterThan(0);
   } finally {

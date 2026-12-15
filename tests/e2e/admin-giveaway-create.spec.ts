@@ -42,6 +42,7 @@ test("ADMIN creates own prize with exact B3 body and no seller prerequisites, th
   expect(state.api.admin.reads.filter(path => /accounts|social-networks|transfers/.test(path))).toEqual([]);
   expect(state.api.admin.writes).toEqual([]);
   await page.goto("/giveaways/9001"); await expect(page.getByRole("heading", { name: "Новый приз", exact: true })).toBeVisible();
+  expect(state.publicReads).toBeGreaterThan(0);
   await expect(page.getByRole("link", { name: "Участвовать в Telegram", exact: true })).toHaveAttribute("href", createGiveawayValues.telegramUrl);
   await page.goto("/dashboard/products"); await expect(page.getByText("Новый приз", { exact: true })).toBeVisible(); expect(state.ownReads).toBeGreaterThan(1);
   await expect(page.getByRole("button", { name: "Купить", exact: true })).toHaveCount(0); expect(state.creates).toHaveLength(1);

@@ -252,7 +252,7 @@ for (const mode of ["development", "production"] as const) {
           "@/shared/lib/query": privateQueryMock,
           "@/shared/lib/errorHandler": errorHandler,
           "@tanstack/react-query": queryMock,
-          "@/entities/image/@x/product": { imageApi: {} },
+          "@/shared/lib/image": { resetApiImages: async () => undefined },
           "../api/productApi": { productApi: {} },
           "./queryKeys": { productKeys: {} },
         });
