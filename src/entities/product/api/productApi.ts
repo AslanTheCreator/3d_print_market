@@ -6,6 +6,7 @@ import { ProductNotFoundError } from "../lib/ProductNotFoundError";
 import { buildProductRequest } from "../lib/buildProductRequest";
 import type { FetchProductsParams } from "../model/productRequest";
 import type { Product, ProductDetail, ProductDto } from "../model/types";
+import { isEditableAvailability } from "../model/form";
 
 const API_URL_PRODUCT = `/product`;
 const API_URL = `/products`;
@@ -80,9 +81,10 @@ export const productApi = {
 
   getProductById: async (
     id: number,
-    { authenticated = false, signal }: { authenticated?: boolean; signal?: AbortSignal } = {},
+    { authenticated = false, signal, editOwnerId }: { authenticated?: boolean; signal?: AbortSignal; editOwnerId?: number } = {},
   ): Promise<ProductDetail> => {
-    const client = authenticated ? authClient : publicClient;
+    const forEdit = editOwnerId !== undefined;
+    const client = authenticated || forEdit ? authClient : publicClient;
     const { data } = await client.get<ProductDetail>(
       `${API_URL_PRODUCT}/${id}`,
       { signal },
@@ -90,7 +92,13 @@ export const productApi = {
       if (error instanceof ApiError && error.statusCode === 404) throw new ProductNotFoundError();
       throw error;
     });
-    const images = await imageApi.getImageMetadata(data.imageIds, signal, authenticated);
+    if (forEdit) {
+      if (data.id !== id) throw new Error("Загруженный товар не соответствует ID страницы");
+      if (data.participantId !== editOwnerId) throw new ApiError("Нет доступа к редактированию товара", undefined, 403);
+      if (!isEditableAvailability(data.availability)) return { ...data, image: [] };
+      signal?.throwIfAborted();
+    }
+    const images = await imageApi.getImageMetadata(data.imageIds, signal, authenticated || forEdit);
 
     return { ...data, image: images };
   },

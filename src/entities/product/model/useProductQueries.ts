@@ -50,6 +50,31 @@ export const useProductById = (id?: string, options?: ProductByIdOptions) => {
   });
 };
 
+export const useProductForEdit = (id?: string, ownerId?: number) => {
+  const productId = parsePositiveSafeInteger(id);
+  const scope = usePrivateScope();
+
+  return useQuery<ProductDetail>({
+    queryKey: scope.key([...productKeys.edit(productId ?? 0), ownerId ?? null]),
+    queryFn: ({ signal }) => {
+      if (productId === null || ownerId === undefined || !scope.isCurrent()) {
+        throw new Error("Контекст редактирования недоступен");
+      }
+      return readWithAccess(scope, signal, (_, requestSignal) =>
+        productApi.getProductById(productId, { editOwnerId: ownerId, signal: requestSignal }));
+    },
+    enabled: scope.ready && scope.id !== null && productId !== null && ownerId !== undefined,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: (count, error) => {
+      const failure = getProductDetailFailure(error);
+      return count < 2 && (failure === "network" || failure === "unavailable");
+    },
+  });
+};
+
 export const useProductNameSuggestions = (
   name: string,
   options?: ProductNameSuggestionsOptions,

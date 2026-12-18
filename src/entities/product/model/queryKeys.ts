@@ -12,6 +12,7 @@ export const productKeys = {
       : [...productKeys.all, "name-suggestions", name] as const,
   details: () => [...productKeys.all, "detail"] as const,
   detail: (id: string | number) => [...productKeys.details(), id] as const,
+  edit: (id: number) => [...productKeys.all, "edit", id] as const,
   userAll: () => [...productKeys.all, "user"] as const,
   userLists: () => [...productKeys.userAll(), "list"] as const,
   userList: (filters?: Record<string, unknown>) =>

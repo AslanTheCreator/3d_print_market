@@ -8,7 +8,7 @@ import {
   isEditableAvailability,
   mapProductDetailToFormData,
   useCreateProduct,
-  useProductById,
+  useProductForEdit,
   useUpdateProduct,
   ProductNotFoundError,
 } from "@/entities/product";
@@ -23,6 +23,7 @@ import { useNotification } from "@/shared/ui/notification";
 import type { ImageMetadata } from "@/entities/image";
 import { getImageUrl, parsePositiveSafeInteger, useGuardedRouter, useUnsavedChanges } from "@/shared/lib";
 import { usePrivateScope } from "@/shared/lib/query";
+import { ApiError } from "@/shared/lib/errorHandler";
 import {
   clearProductFormDraft,
   getProductFormDraftRevision,
@@ -65,6 +66,7 @@ export const useProductForm = ({
   productId,
 }: UseProductFormOptions = {}) => {
   const router = useGuardedRouter();
+  const scope = usePrivateScope();
   const isEditMode = mode === "edit";
   const validProductId = parsePositiveSafeInteger(productId);
   const initializedProductIdRef = useRef<string | null>(null);
@@ -98,12 +100,23 @@ export const useProductForm = ({
     error: currentUserError,
     refetch: refetchCurrentUser,
   } = useCurrentUser();
+  const editOwnerId = !currentUserError && currentUser && Number.isSafeInteger(currentUser.id) && currentUser.id > 0
+    ? currentUser.id : undefined;
   const {
-    data: product,
-    isLoading: isProductLoading,
+    data: loadedProduct,
+    isFetchedAfterMount: isProductFetched,
     error: productError,
-    refetch: retryLoadProduct,
-  } = useProductById(isEditMode ? productId : undefined);
+    refetch: refetchProduct,
+  } = useProductForEdit(isEditMode ? productId : undefined, editOwnerId);
+  const product = isProductFetched && !productError && scope.isCurrent() && loadedProduct?.participantId === editOwnerId
+    ? loadedProduct : undefined;
+  const editError = currentUserError ?? productError;
+  const isProductForbidden = isEditMode && editError instanceof ApiError && editError.isForbidden();
+  const isProductUnauthorized = isEditMode && editError instanceof ApiError && editError.isUnauthorized();
+  const isProductLoading = isEditMode && !editError && (
+    isCurrentUserLoading || (!currentUser && isCurrentUserFetching) || (editOwnerId !== undefined && !isProductFetched)
+  );
+  const retryLoadProduct = () => editOwnerId === undefined ? refetchCurrentUser() : refetchProduct();
   const isProductReadOnly =
     isEditMode &&
     Boolean(product) &&
@@ -155,7 +168,7 @@ export const useProductForm = ({
   }, [isEditMode, refetchCurrentUser]);
 
   useEffect(() => {
-    if (!isEditMode || !productId || !product || product.id !== validProductId) {
+    if (!isEditMode || !productId || !product || product.id !== validProductId || isProductReadOnly) {
       return;
     }
 
@@ -176,7 +189,7 @@ export const useProductForm = ({
     setInitialImages(nextImages);
     reset(nextFormValues);
     setUploadInitialImages(nextImages);
-  }, [isEditMode, product, productId, validProductId, reset, setUploadInitialImages]);
+  }, [isEditMode, product, productId, validProductId, isProductReadOnly, reset, setUploadInitialImages]);
 
   const isEditTargetReady = !isEditMode || (validProductId !== null && product?.id === validProductId && initializedProductIdRef.current === productId);
 
@@ -238,9 +251,9 @@ export const useProductForm = ({
       .filter((imageId) => !currentImageIds.has(imageId));
   }, [imageUploadState.imageIds, initialImages, isEditMode]);
 
-  const scope = usePrivateScope();
+  const canEditImages = isEditTargetReady && !isProductReadOnly && !isSaved;
   const resetForm = () => {
-    if (!scope.isCurrent() || submission.isBlocked() || uploadingRef.current > 0) return;
+    if (!scope.isCurrent() || !canEditImages || submission.isBlocked() || uploadingRef.current > 0) return;
     if (isEditMode) {
       reset(initialFormValues);
       imageUploadState.resetImages(initialImages);
@@ -351,17 +364,17 @@ export const useProductForm = ({
     imageUploadState: {
       ...imageUploadState,
       addImage: async (file: File) => {
-        if (!isDraftReady || draftImageError || submission.isBlocked()) return;
+        if (!scope.isCurrent() || !canEditImages || !isDraftReady || draftImageError || submission.isBlocked()) return;
         uploadingRef.current++;
         try { await imageUploadState.addImage(file); }
         finally { uploadingRef.current--; }
       },
       removeImage: (index: number) => {
-        if (!isDraftReady || draftImageError || submission.isBlocked() || uploadingRef.current > 0) return;
+        if (!scope.isCurrent() || !canEditImages || !isDraftReady || draftImageError || submission.isBlocked() || uploadingRef.current > 0) return;
         imageUploadState.removeImage(index);
       },
     },
-    isImageEditingBlocked: isPending || isSaved || !isDraftReady || draftImageError,
+    isImageEditingBlocked: isPending || !canEditImages || !isDraftReady || draftImageError,
     isEditingBlocked: isPending || isSaved,
     hasChanges,
     isCategoriesError: Boolean(categoriesError),
@@ -369,10 +382,13 @@ export const useProductForm = ({
     isEditMode,
     isFormValid,
     isPending,
+    isEditTargetReady,
     isProductReadOnly,
     isEditTargetInvalid: isEditMode && validProductId === null,
+    isProductForbidden,
+    isProductUnauthorized,
     isProductNotFound: isEditMode && productError instanceof ProductNotFoundError,
-    isProductError: isEditMode && (Boolean(productError) || (!isProductLoading && (!product || product.id !== validProductId))),
+    isProductError: isEditMode && (Boolean(editError) || (!isProductLoading && (!product || product.id !== validProductId))),
     isProductLoading: isEditMode && (isProductLoading || (!!product && product.id === validProductId && !isProductReadOnly && !isEditTargetReady)),
     isSubmitting,
     publishRequirements,

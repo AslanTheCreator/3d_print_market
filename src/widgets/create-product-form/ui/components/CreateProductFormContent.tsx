@@ -38,6 +38,14 @@ export const CreateProductFormContent = ({
     );
   }
 
+  if (formState.isProductForbidden) {
+    return <Alert severity="error">Нет доступа к редактированию товара</Alert>;
+  }
+
+  if (formState.isProductUnauthorized) {
+    return <Alert severity="error">Не удалось подтвердить авторизацию для редактирования товара</Alert>;
+  }
+
   if (formState.isProductError) {
     return (
       <CreateProductFormErrorState

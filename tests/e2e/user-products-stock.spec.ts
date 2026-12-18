@@ -5,6 +5,7 @@ import {
   type Route,
   test,
 } from "@playwright/test";
+import { setupMobileAccount } from "./helpers/mobileAccount";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -174,10 +175,9 @@ test("внешний товар недоступен для управления
 
 test("прямой edit route внешнего товара показывает read-only состояние", async ({
   page,
-  context,
   baseURL,
 }) => {
-  await authenticate(context, baseURL);
+  await setupMobileAccount(page, baseURL);
   let updateRequests = 0;
 
   await page.route("**/basket/find", (route) => fulfillJson(route, []));

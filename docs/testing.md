@@ -1822,6 +1822,10 @@ regressions, но не является production acceptance.
 
 ## Границы редактора
 
+`product-edit-access.spec.ts` проверяет принадлежность товара, авторизованные
+detail/metadata, повторное редактирование после смены категории, отказы API,
+отсутствие чужих операций записи и смену аккаунта в соседней вкладке.
+
 Stage 11 проверяется `product-form-mapping`, `product-contract-v129`,
 `editor-boundaries-model`, `editor-boundaries` и `route-boundaries` specs.
 Они покрывают edit count 0/null/положительный, nullable admin prepayment → 0,

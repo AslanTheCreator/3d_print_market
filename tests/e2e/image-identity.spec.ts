@@ -28,7 +28,7 @@ for (const removed of [1, 3]) {
         writes.push(route.request().postDataJSON());
         return fulfillJson(route, null);
       }
-      return fulfillJson(route, { ...values, id: 42, sellerId: 1, price: 1250, count: 2, prepaymentAmount: 0, categories: [{ id: 2, name: "Аниме" }], imageIds: [11, 22, 33] });
+      return fulfillJson(route, { ...values, id: 42, participantId: 1, price: 1250, count: 2, prepaymentAmount: 0, categories: [{ id: 2, name: "Аниме" }], imageIds: [11, 22, 33] });
     });
     await page.route("**/images/metadata?*", route => fulfillJson(route, [{ ...image, id: 33 }]));
     await page.route("**/images?*", route => {
@@ -136,7 +136,7 @@ test("edit unmount releases successful blobs without deleting server images", as
   await trackBlobs(page);
   const deletes: string[] = [];
   page.on("request", request => { if (request.method() === "DELETE") deletes.push(request.url()); });
-  await page.route("**/product/42", route => fulfillJson(route, { ...values, id: 42, sellerId: 1, price: 1250, count: 2, prepaymentAmount: 0, categories: [{ id: 2, name: "Аниме" }], imageIds: [] }));
+  await page.route("**/product/42", route => fulfillJson(route, { ...values, id: 42, participantId: 1, price: 1250, count: 2, prepaymentAmount: 0, categories: [{ id: 2, name: "Аниме" }], imageIds: [] }));
   await page.goto("/dashboard/products/42/edit");
   await page.locator('input[type="file"]').setInputFiles(file);
   await expect(page.getByRole("button", { name: "Удалить изображение 1", exact: true })).toBeEnabled();

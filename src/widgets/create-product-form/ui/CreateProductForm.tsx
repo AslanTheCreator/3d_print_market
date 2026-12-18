@@ -38,13 +38,13 @@ const ProductForm = ({ mode, productId }: Required<Pick<CreateProductFormProps, 
         backLabel="К товарам"
         hideBackBelowMd
         onBack={formState.isEditMode ? formState.handleBack : undefined}
-        actions={
+        actions={(!formState.isEditMode || formState.isEditTargetReady || formState.isProductReadOnly) && (
           <CreateProductFormHeaderActions
             availability={formState.availability}
             imageCount={formState.imageUploadState.images.length}
             isProductReadOnly={formState.isProductReadOnly}
           />
-        }
+        )}
       />
       </Box>
 

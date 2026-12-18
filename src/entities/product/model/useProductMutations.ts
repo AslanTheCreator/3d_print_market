@@ -41,6 +41,7 @@ export const useUpdateProduct = () => {
         queryKey: productKeys.detail(productId),
       });
       await queryClient.invalidateQueries({ queryKey: scope.key(productKeys.detail(productId)) });
+      await queryClient.invalidateQueries({ queryKey: scope.key(productKeys.edit(productId)), refetchType: "none" });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: productKeys.nameSuggestions() }),
         queryClient.invalidateQueries({ queryKey: scope.key(productKeys.nameSuggestions()) }),
@@ -78,6 +79,7 @@ export const useDeleteProduct = () => {
       await queryClient.invalidateQueries({ queryKey: productKeys.lists() });
       await queryClient.invalidateQueries({ queryKey: scope.key(productKeys.userAll()) });
       await queryClient.invalidateQueries({ queryKey: productKeys.detail(productId) });
+      await queryClient.invalidateQueries({ queryKey: scope.key(productKeys.edit(productId)) });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: productKeys.nameSuggestions() }),
         queryClient.invalidateQueries({ queryKey: scope.key(productKeys.nameSuggestions()) }),
