@@ -93,11 +93,14 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
   const [message, setMessage] = useState("");
   const lockPanel = useCallback((value: boolean) => setLocked(value), []);
   const changed = async (preserveDraft = false) => {
+    if (!scope.isCurrent()) return;
     await client.invalidateQueries({
       queryKey: adminOrderKeys.all(sessionKey),
       refetchType: "none",
     });
+    if (!scope.isCurrent()) return;
     const result = await query.refetch();
+    if (!scope.isCurrent()) return;
     if (result.error) throw result.error;
     const current = result.data?.rows.find(
       (order) => order.orderId === selected?.orderId && order.sellerId === selected?.sellerId,

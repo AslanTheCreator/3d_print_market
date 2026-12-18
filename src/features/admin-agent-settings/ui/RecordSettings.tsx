@@ -24,6 +24,7 @@ import {
 import { RequestFeedback } from "@/shared/ui/request-feedback";
 import { useUnsavedChanges } from "@/shared/lib";
 import { ApiError } from "@/shared/lib/errorHandler";
+import { usePrivateScope } from "@/shared/lib/query";
 
 export interface SettingsField<T> {
   name: Path<T>;
@@ -63,6 +64,7 @@ export function RecordSettings<
   describe: (record: R) => string;
   emptyWarning?: string;
 }) {
+  const scope = usePrivateScope();
   const query = useQuery({
     queryKey: ["admin", session, "agent", agent, resource],
     queryFn: ({ signal }) => api.list(agent, signal),
@@ -87,22 +89,26 @@ export function RecordSettings<
     setSaved(true); setEditing(null); setDeleting(null); setUnconfirmed(null); reset(initial);
   };
   async function checkWrite(confirm: (records: R[]) => boolean) {
+    if (!scope.isCurrent()) return;
     const result = await query.refetch();
+    if (!scope.isCurrent()) return;
     if (result.error) { setError(result.error); return; }
     if (result.data && confirm(active(result.data))) { finish(); setError(undefined); }
     else setError(new Error("Результат записи пока не подтверждён. Повторная отправка заблокирована."));
   }
   async function write(task: () => Promise<unknown>, confirm: (records: R[]) => boolean) {
-    if (lock.current || unconfirmed) return;
+    if (lock.current || unconfirmed || !scope.isCurrent()) return;
     lock.current = true;
     setBusy(true);
     setError(undefined);
     setSaved(false);
     try {
       await task();
+      if (!scope.isCurrent()) return;
       finish();
       await query.refetch();
     } catch (cause) {
+      if (!scope.isCurrent()) return;
       setError(cause);
       if (cause instanceof ApiError && (!cause.statusCode || cause.statusCode === 408)) {
         setUnconfirmed(() => confirm); setDeleting(null); await checkWrite(confirm);

@@ -246,7 +246,8 @@ Server state хранится в TanStack Query. Zustand используетс�
 `PrivateDataBoundary` в app providers задаёт владельца приватных данных через
 `PrivateScopeContext` из `shared/lib/query`. Entities используют `scope.key`
 и `usePrivateMutation`, не импортируя session из соседнего слайса. Граница
-также вызывает public API `clearProductFormDraft` widget создания товара.
+также вызывает public API очистки черновика widget создания товара, включая
+`clearProductFormDraftMemory` для локального сброса при смене аккаунта в другой вкладке.
 Правила ключей, teardown и восстановления черновика описаны в
 [api-and-auth.md](./api-and-auth.md#server-и-client-state).
 

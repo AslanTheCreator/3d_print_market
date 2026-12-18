@@ -1,12 +1,12 @@
 "use client";
 
-import { Container } from "@mui/material";
+import { Alert, Container } from "@mui/material";
 import { useAuth } from "@/entities/session";
 import { UnauthorizedState } from "@/shared/ui/states";
 import Checkout, { CheckoutSkeleton } from "@/widgets/checkout";
 
 export default function CheckoutPageClient() {
-  const { isAuthenticated, isInitialized } = useAuth();
+  const { isAuthenticated, isInitialized, externalSessionChange } = useAuth();
 
   if (!isInitialized) {
     return (
@@ -17,7 +17,12 @@ export default function CheckoutPageClient() {
   }
 
   if (!isAuthenticated) {
-    return <UnauthorizedState type="checkout" />;
+    return <>
+      {externalSessionChange && <Container maxWidth="lg" sx={{ pt: 2 }}>
+        <Alert severity="warning">Сессия изменилась в другой вкладке. Войдите в аккаунт для продолжения.</Alert>
+      </Container>}
+      <UnauthorizedState type="checkout" />
+    </>;
   }
 
   return (

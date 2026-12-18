@@ -1,8 +1,9 @@
 "use client";
 
 import { ReactNode, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Box, CircularProgress, Container } from "@mui/material";
+import { Box, Button, CircularProgress, Container, Typography } from "@mui/material";
 import { useAuth } from "@/entities/session";
 
 const LOGIN_PATH = "/auth/login";
@@ -23,13 +24,20 @@ const getLoginRedirectPath = (): string => {
 
 export function RequireAuth({ children }: RequireAuthProps) {
   const router = useRouter();
-  const { isAuthenticated, isInitialized } = useAuth();
+  const { isAuthenticated, isInitialized, externalSessionChange } = useAuth();
 
   useEffect(() => {
-    if (isInitialized && !isAuthenticated) {
+    if (isInitialized && !isAuthenticated && !externalSessionChange) {
       router.replace(getLoginRedirectPath());
     }
-  }, [isAuthenticated, isInitialized, router]);
+  }, [isAuthenticated, isInitialized, externalSessionChange, router]);
+
+  if (isInitialized && !isAuthenticated && externalSessionChange) {
+    return <Container maxWidth="lg" sx={{ py: 4 }}>
+      <Typography sx={{ mb: 2 }}>Войдите в аккаунт, чтобы продолжить.</Typography>
+      <Button component={Link} href={getLoginRedirectPath()} variant="contained">Войти</Button>
+    </Container>;
+  }
 
   if (!isInitialized || !isAuthenticated) {
     return (

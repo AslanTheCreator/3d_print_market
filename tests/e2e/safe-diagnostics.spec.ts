@@ -184,6 +184,7 @@ for (const mode of ["development", "production"] as const) {
       const captured = captureConsole();
       try {
         const configError = makeError(500);
+        const signal = new AbortController().signal;
         const mocks = {
           axios,
           "@/shared/lib/errorHandler": errorHandler,
@@ -195,7 +196,7 @@ for (const mode of ["development", "production"] as const) {
           "@/shared/config/env": { getServerApiBaseUrl: () => "https://fixture.invalid", parseRuntimeApiUrl },
           "./authSessionAdapter": {
             getAuthSessionAdapter: () => ({
-              getSessionSignal: () => new AbortController().signal,
+              getSessionSignal: () => signal,
               refreshAccessToken: async () => { throw makeError(503); },
               onSessionExpired: () => {},
             }),

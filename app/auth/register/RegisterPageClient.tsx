@@ -111,10 +111,9 @@ export default function RegisterPageClient() {
 
     try {
       setIsVerifying(true);
-      const isVerificationSuccessful = await authApi.verifyCode(userId, code);
+      const isVerificationSuccessful = await authApi.verifyCode(userId, code, setAuthenticated);
 
       if (isVerificationSuccessful) {
-        setAuthenticated();
         setIsVerificationOpen(false);
         router.replace(redirectPath);
       }

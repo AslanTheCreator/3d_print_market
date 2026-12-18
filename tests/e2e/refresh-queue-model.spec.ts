@@ -27,7 +27,7 @@ const deferred = <T,>() => {
 };
 
 // Реальные store, API, manager и Axios interceptors; подменены только окружение и транспорт.
-const fixture = () => {
+const fixture = (lockGate?: { entered: () => void; wait: Promise<void> }) => {
   const timers = new Map<number, { callback: () => unknown; delay: number }>();
   const browserStorage = new Map<string, string>();
   let timerId = 0;
@@ -36,8 +36,13 @@ const fixture = () => {
     vm.runInNewContext(ts.transpileModule(readFileSync(file, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     }).outputText, {
-      module, exports: module.exports, process, console, AbortController, FormData, URLSearchParams,
+      module, exports: module.exports, process, console, AbortController, AbortSignal, FormData, URLSearchParams,
       window: {}, crypto,
+      navigator: lockGate ? { locks: { request: async (_name: string, commit: () => unknown) => {
+        lockGate.entered();
+        await lockGate.wait;
+        return commit();
+      } } } : undefined,
       localStorage: {
         getItem: (key: string) => browserStorage.get(key) ?? null,
         setItem: (key: string, value: string) => browserStorage.set(key, value),
@@ -94,6 +99,7 @@ const fixture = () => {
       axios, "@/shared/api": clients, "@/shared/lib": { tokenStorage },
       "@/shared/lib/errorHandler": errorHandler,
       "../model/types": authTypes, "../model/sessionGeneration": generation,
+      "../model/browserSession": browserSession,
     },
   );
   const { useAuthStore: store } = load<{ useAuthStore: typeof AuthStore }>(
@@ -146,10 +152,81 @@ const fixture = () => {
     expect(matches.length).toBeGreaterThan(0);
     return matches.map(([id, timer]) => { timers.delete(id); return timer.callback(); });
   };
-  return { ...clients, store, manager, tokens, refreshes, sent, timers, fire, load,
+  return { ...clients, api, store, manager, tokens, tokenStorage, browserStorage, refreshes, sent, timers, fire, load,
     expired: () => expired,
   };
 };
+
+test("switch between reading the refresh token and session snapshot cannot restore A", async () => {
+  const f = fixture();
+  await f.store.getState().initializeAuth();
+  let reads = 0;
+  const original = f.tokenStorage.getRefreshToken;
+  f.tokenStorage.getRefreshToken = () => {
+    const token = original();
+    if (++reads === 2) {
+      f.tokens.accessToken = "access-B";
+      f.tokens.refreshToken = "refresh-B";
+      f.browserStorage.set("figurzilla:auth-generation", "B");
+    }
+    return token;
+  };
+  const result = f.store.getState().refreshToken();
+  await Promise.race([result, expect.poll(() => f.refreshes.length).toBeGreaterThan(0)]);
+  f.refreshes[0]?.resolve("late-A");
+  expect(await result).toBe(false);
+  expect(f.tokens).toEqual({ accessToken: "access-B", refreshToken: "refresh-B" });
+});
+
+test("verification started from an obsolete document cannot adopt B as its baseline", async () => {
+  const f = fixture();
+  await f.store.getState().initializeAuth();
+  f.tokens.accessToken = "access-B";
+  f.tokens.refreshToken = "refresh-B";
+  f.browserStorage.set("figurzilla:auth-generation", "B");
+  f.publicClient.defaults.adapter = async config => ({
+    config, status: 200, statusText: "OK", headers: {},
+    data: { access_token: "late-A", refresh_token: "refresh-A" },
+  });
+  expect(await f.api.authApi.verifyCode(101, "12345")).toBe(false);
+  expect(f.tokens).toEqual({ accessToken: "access-B", refreshToken: "refresh-B" });
+});
+
+test("the request uses only the bearer validated for its generation", async () => {
+  const f = fixture();
+  await f.store.getState().initializeAuth();
+  const signal = f.store.getState().getSessionSignal();
+  expect(f.store.getState().getSessionSignal({ accessToken: "access-B" }).aborted).toBe(true);
+  expect(signal.aborted).toBe(false);
+  let reads = 0;
+  const original = f.tokenStorage.getAccessToken;
+  f.tokenStorage.getAccessToken = () => ++reads === 3 ? "access-B" : original();
+  f.authClient.defaults.adapter = async config => {
+    f.sent.push(config);
+    return { config, status: 200, statusText: "OK", headers: {}, data: null };
+  };
+  await f.authClient.post("/private", {}).catch(() => undefined);
+  expect(f.sent.every(config => config.headers.Authorization === "Bearer access-A")).toBe(true);
+});
+
+for (const operation of ["refresh", "logout"] as const) test(`${operation} rechecks ownership after waiting for the credentials lock`, async () => {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const f = fixture({ entered: () => entered.resolve(), wait: release.promise });
+  await f.store.getState().initializeAuth();
+  const result = operation === "refresh" ? f.store.getState().refreshToken() : f.store.getState().expireSession();
+  if (operation === "refresh") {
+    await expect.poll(() => f.refreshes.length).toBe(1);
+    f.refreshes[0].resolve("late-A");
+  }
+  await entered.promise;
+  f.tokens.accessToken = "access-B";
+  f.tokens.refreshToken = "refresh-B";
+  f.browserStorage.set("figurzilla:auth-generation", "B");
+  release.resolve();
+  expect(await result).toBe(false);
+  expect(f.tokens).toEqual({ accessToken: "access-B", refreshToken: "refresh-B" });
+});
 
 test("денежные POST F05 завершаются исходным 401 после refresh без повторной отправки", async () => {
   const f = fixture();

@@ -19,7 +19,7 @@ export function bindPrivateDataLifecycle(
   client: QueryClient,
   scope: ReturnType<typeof createPrivateScope>,
   clearProjection: () => void,
-  clearDraft: () => void,
+  clearDraft: (remoteChange: boolean) => void,
 ) {
   clearProjection();
   return useAuthStore.subscribe((state, previous) => {
@@ -29,8 +29,9 @@ export function bindPrivateDataLifecycle(
       query.queryKey[0] === "private" || query.queryKey[0] === "admin" || isSessionCatalogKey(query.queryKey) };
     void client.cancelQueries(filters);
     client.removeQueries(filters);
+    client.getMutationCache().clear();
     clearProjection();
     // Initial cookie restoration is not a logout: disk drafts are checked by profile ID.
-    if (previous.isInitialized || !state.isAuthenticated) clearDraft();
+    if (previous.isInitialized || !state.isAuthenticated) clearDraft(state.externalSessionChange);
   });
 }

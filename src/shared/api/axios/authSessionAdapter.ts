@@ -1,5 +1,5 @@
 export interface AuthSessionAdapter {
-  getSessionSignal(): AbortSignal;
+  getSessionSignal(credentials?: { accessToken: string | undefined }): AbortSignal;
   refreshAccessToken(): Promise<boolean>;
   onSessionExpired(): void;
 }

@@ -1,14 +1,17 @@
 "use client";
 
 import { ReactNode, useEffect } from "react";
-import { registerLogoutCleanup, useAuthStore, useTokenRefresh } from "@/entities/session";
+import { flushSync } from "react-dom";
+import { registerLogoutCleanup, subscribeBrowserSession, useAuthStore, useTokenRefresh } from "@/entities/session";
 import { registerAuthSessionAdapter } from "@/shared/api";
 import { purgeCheckoutOnLogout } from "@/features/order-create";
 
 registerLogoutCleanup(purgeCheckoutOnLogout);
 
-const expireSession = () => {
-  useAuthStore.getState().expireSession();
+const expireSession = async () => {
+  if (!await useAuthStore.getState().expireSession()) return;
+  const state = useAuthStore.getState();
+  if (state.isAuthenticated || !state.isBrowserSessionCurrent()) return;
 
   if (typeof window !== "undefined") {
     window.location.assign(new URL("/auth/login", window.location.origin));
@@ -16,15 +19,16 @@ const expireSession = () => {
 };
 
 registerAuthSessionAdapter({
-  getSessionSignal: () => useAuthStore.getState().getSessionSignal(),
+  getSessionSignal: credentials => useAuthStore.getState().getSessionSignal(credentials),
   refreshAccessToken: async () => {
     const signal = useAuthStore.getState().getSessionSignal();
+    if (signal.aborted) return false;
     const success = await useAuthStore.getState().refreshToken();
     // Teardown cancels query waiters; expiry must not depend on a surviving request.
-    if (!success && !signal.aborted) expireSession();
+    if (!success && !signal.aborted) await expireSession();
     return success;
   },
-  onSessionExpired: expireSession,
+  onSessionExpired: () => { void expireSession(); },
 });
 
 interface AuthProviderProps {
@@ -38,7 +42,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   // Проверяем авторизацию при монтировании
   useEffect(() => {
+    const unsubscribe = subscribeBrowserSession(force => {
+      flushSync(() => useAuthStore.getState().synchronizeSession(force));
+    });
     void initializeAuth();
+    return unsubscribe;
   }, [initializeAuth]);
 
   return <>{children}</>;

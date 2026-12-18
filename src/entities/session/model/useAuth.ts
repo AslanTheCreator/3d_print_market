@@ -4,6 +4,7 @@ export const useAuth = () => {
   const {
     isAuthenticated,
     isInitialized,
+    externalSessionChange,
     sessionRevision,
     user,
     login,
@@ -14,6 +15,7 @@ export const useAuth = () => {
   return {
     isAuthenticated,
     isInitialized,
+    externalSessionChange,
     sessionKey: isInitialized && isAuthenticated ? sessionRevision : null,
     user,
     login,

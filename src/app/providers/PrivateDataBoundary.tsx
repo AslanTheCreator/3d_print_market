@@ -3,9 +3,9 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { browserSessionKey, useAuthStore } from "@/entities/session";
+import { useAuthStore } from "@/entities/session";
 import { bindCartQuantityProjection, useCartQuantityStore } from "@/entities/cart";
-import { clearProductFormDraft } from "@/widgets/create-product-form";
+import { clearProductFormDraft, clearProductFormDraftMemory } from "@/widgets/create-product-form";
 import { AccessScopeContext, createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
 import { bindPrivateDataLifecycle, dropAgeAccessQueries } from "./privateDataLifecycle";
 
@@ -17,8 +17,8 @@ export function PrivateDataBoundary({ children }: { children: ReactNode }) {
   const id = initialized && authenticated ? revision : null;
   const scope = useMemo(() => createPrivateScope(id, () => {
     const state = useAuthStore.getState();
-    return id !== null && state.isAuthenticated && state.accountRevision === id;
-  }, initialized), [id, initialized]);
+    return id !== null && state.isAuthenticated && state.accountRevision === revision && state.isBrowserSessionCurrent();
+  }, initialized), [id, initialized, revision]);
   const access = useMemo(() => {
     const verified = createPrivateScope(id, scope.isCurrent, initialized);
     const guest = createPrivateScope(null, () => false);
@@ -35,20 +35,15 @@ export function PrivateDataBoundary({ children }: { children: ReactNode }) {
       flushSync(() => setExternalSession(access));
       dropAgeAccessQueries(client, id);
     };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === browserSessionKey) releaseAgeAccess();
-    };
     const onPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) releaseAgeAccess();
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
     };
-    window.addEventListener("storage", onStorage);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     return () => {
-      window.removeEventListener("storage", onStorage);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
     };
@@ -57,7 +52,11 @@ export function PrivateDataBoundary({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     // Persisted quantities have no confirmed owner; rebuild them from this account's GET.
     const unbindLifecycle = bindPrivateDataLifecycle(client, scope,
-      () => useCartQuantityStore.getState().clearQuantities(), clearProductFormDraft);
+      () => useCartQuantityStore.getState().clearQuantities(), remoteChange => {
+        // The new account may already have saved a draft in the initiating tab.
+        if (remoteChange) clearProductFormDraftMemory();
+        else clearProductFormDraft();
+      });
     const unbindProjection = bindCartQuantityProjection(client, scope);
     return () => {
       unbindProjection();
@@ -65,7 +64,7 @@ export function PrivateDataBoundary({ children }: { children: ReactNode }) {
     };
   }, [client, scope]);
 
-  return <PrivateScopeContext.Provider key={id ?? "guest"} value={scope}>
+  return <PrivateScopeContext.Provider key={revision} value={scope}>
     <AccessScopeContext.Provider value={externalSession === access ? access.guest : access.verified}>
       {children}
     </AccessScopeContext.Provider>

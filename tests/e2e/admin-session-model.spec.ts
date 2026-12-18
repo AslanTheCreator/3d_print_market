@@ -6,7 +6,7 @@ test("admin identity survives token refresh but changes on new account", async (
   const refresh = authApi.refreshAccessToken;
   const login = authApi.loginUser;
   authApi.refreshAccessToken = async () => "fixture-access";
-  authApi.loginUser = async () => true;
+  authApi.loginUser = async (_form, authenticated) => { authenticated?.(); return true; };
   try {
     useAuthStore.setState({ isAuthenticated: true, isInitialized: true, accountRevision: 10, sessionRevision: 20 });
     await useAuthStore.getState().refreshToken();

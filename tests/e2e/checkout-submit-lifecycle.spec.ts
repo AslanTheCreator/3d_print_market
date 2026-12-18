@@ -371,7 +371,8 @@ test("a pending promo preview cannot become ready after the buyer changes", asyn
     await (await response).finished();
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page.getByText("Промокод FIGURE500 применён")).toHaveCount(0);
-    await expect(submit(page)).toBeDisabled();
+    await expect(page.getByText(/Сессия изменилась в другой вкладке/)).toBeVisible();
+    await expect(submit(page)).toHaveCount(0);
     expect(posts).toBe(0);
   } finally {
     release();

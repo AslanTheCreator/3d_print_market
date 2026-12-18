@@ -15,7 +15,7 @@ import { useCartQuantityStore } from "@/entities/cart/model/cartQuantityStore";
 import { useDeleteAccount } from "@/entities/account/model/useAccountsMutations";
 import { accountsApi } from "@/entities/account/api/accountsApi";
 import { accountsKeys } from "@/entities/account/model/queryKeys";
-import { readProductFormDraft, writeProductFormDraft, clearProductFormDraft } from "@/widgets/create-product-form/model/productFormDraft";
+import { readProductFormDraft, writeProductFormDraft, clearProductFormDraft, clearProductFormDraftMemory } from "@/widgets/create-product-form/model/productFormDraft";
 import { defaultProductFormValues } from "@/entities/product/model/form";
 
 function deferred<T>() {
@@ -228,6 +228,36 @@ test("draft owner isolates memory and disk even when removal fails; clear releas
     removeFails = false;
     clearProductFormDraft();
     URL.revokeObjectURL = revoke;
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("remote logout does not erase the next account's already persisted draft", () => {
+  const initial = useAuthStore.getState();
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const disk = new Map<string, string>();
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: {
+    getItem: (key: string) => disk.get(key) ?? null,
+    setItem: (key: string, value: string) => disk.set(key, value),
+    removeItem: (key: string) => disk.delete(key),
+  } } });
+  const client = new QueryClient();
+  useAuthStore.setState({ isInitialized: true, isAuthenticated: true, accountRevision: 1 });
+  const scope = createPrivateScope(1, () => true);
+  const unbind = bindPrivateDataLifecycle(client, scope, () => {}, remote => {
+    if (remote) clearProductFormDraftMemory();
+    else clearProductFormDraft();
+  });
+  try {
+    // B has persisted a new draft in the initiating tab while A processes the logout notification.
+    const draft = { values: { ...defaultProductFormValues, name: "B" }, imageIds: [], images: [] };
+    expect(writeProductFormDraft(draft, 2)).toBe("saved");
+    useAuthStore.setState({ externalSessionChange: true, isAuthenticated: false, accountRevision: 2 });
+    expect(readProductFormDraft(2)?.values.name).toBe("B");
+  } finally {
+    unbind(); client.clear(); clearProductFormDraft();
+    useAuthStore.setState(initial, true);
     if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
     else Reflect.deleteProperty(globalThis, "window");
   }

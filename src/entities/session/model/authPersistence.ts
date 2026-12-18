@@ -2,6 +2,7 @@ import type { StateStorage } from "zustand/middleware";
 
 export const createAuthStorage = (
   getStorage: () => Storage = () => localStorage,
+  canWrite: () => boolean = () => true,
 ): StateStorage => {
   const memory = new Map<string, string>();
   let memoryOnly = false;
@@ -22,7 +23,7 @@ export const createAuthStorage = (
     },
     setItem(name, value) {
       memory.set(name, value);
-      if (!memoryOnly) {
+      if (!memoryOnly && canWrite()) {
         try {
           getStorage().setItem(name, value);
         } catch {

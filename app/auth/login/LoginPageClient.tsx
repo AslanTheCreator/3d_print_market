@@ -104,10 +104,9 @@ export default function LoginPageClient() {
 
     try {
       setIsVerifying(true);
-      const isVerificationSuccessful = await authApi.verifyCode(userId, code);
+      const isVerificationSuccessful = await authApi.verifyCode(userId, code, setAuthenticated);
 
       if (isVerificationSuccessful) {
-        setAuthenticated();
         setIsVerificationOpen(false);
         showNotification("Email успешно подтвержден!", "success");
         router.replace(redirectPath);

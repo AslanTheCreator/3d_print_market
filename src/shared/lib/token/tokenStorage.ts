@@ -65,6 +65,8 @@ export const tokenStorage = {
         tokens.refreshToken,
         getCookieOptions(REFRESH_TOKEN_EXPIRES_DAYS),
       );
+    } else {
+      Cookies.remove(REFRESH_TOKEN_KEY);
     }
 
     // Сохраняем время создания токена

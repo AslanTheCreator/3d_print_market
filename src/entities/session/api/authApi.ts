@@ -3,6 +3,7 @@ import { publicClient } from "@/shared/api";
 import { tokenStorage } from "@/shared/lib";
 import { ApiError, ErrorCodes, transformToApiError } from "@/shared/lib/errorHandler";
 import { getSessionSignal } from "../model/sessionGeneration";
+import { captureBrowserSession, isBrowserSessionCurrent, matchesBrowserSession, withBrowserSessionLock } from "../model/browserSession";
 import {
   AuthFormModel,
   RegisterFormModel,
@@ -56,8 +57,10 @@ export const authApi = {
     }
   },
 
-  async loginUser({ mail, password }: AuthFormModel): Promise<boolean> {
+  async loginUser({ mail, password }: AuthFormModel, authenticated?: () => void): Promise<boolean> {
     const generation = getSessionSignal();
+    const browserSession = captureBrowserSession();
+    if (!isBrowserSessionCurrent(browserSession)) return false;
     try {
       const { data } = await publicClient.post<TokensResponse>(
         `${API_URL_AUTH}/login`,
@@ -68,14 +71,17 @@ export const authApi = {
         skipErrorTransformConfig,
       );
 
-      if (generation.aborted) return false;
-      tokenStorage.saveTokens({
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token,
+      return await withBrowserSessionLock(() => {
+        if (generation.aborted || !matchesBrowserSession(browserSession)) return false;
+        tokenStorage.saveTokens({
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token,
+        });
+        authenticated?.();
+        return true;
       });
-
-      return true;
     } catch (error) {
+      if (generation.aborted || !matchesBrowserSession(browserSession)) return false;
       if (error instanceof AxiosError && error.response?.status === 403) {
         const errorData: unknown = error.response.data;
 
@@ -137,8 +143,10 @@ export const authApi = {
     }
   },
 
-  async verifyCode(userId: number, code: string): Promise<boolean> {
+  async verifyCode(userId: number, code: string, authenticated?: () => void): Promise<boolean> {
     const generation = getSessionSignal();
+    const browserSession = captureBrowserSession();
+    if (!isBrowserSessionCurrent(browserSession)) return false;
     const { data } = await publicClient.post<TokensResponse>(
       `${API_URL_AUTH}/verify-code`,
       {
@@ -147,13 +155,15 @@ export const authApi = {
       },
     );
 
-    if (generation.aborted) return false;
-    tokenStorage.saveTokens({
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token,
+    return await withBrowserSessionLock(() => {
+      if (generation.aborted || !matchesBrowserSession(browserSession)) return false;
+      tokenStorage.saveTokens({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      });
+      authenticated?.();
+      return true;
     });
-
-    return true;
   },
 
   async refreshAccessToken(refreshToken: string | undefined): Promise<string> {

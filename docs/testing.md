@@ -1383,11 +1383,16 @@ status/code и исключают query/hash/credentials из маршрута. 
 
 Регрессия refresh: `npx playwright test session-lifecycle refresh-queue-model admin-session-model safe-diagnostics --project=chromium`.
 `session-lifecycle.spec.ts` проверяет браузерный login/refresh/logout на mock API.
+`session-cross-tab.spec.ts` проверяет две вкладки одного browser context: профиль,
+счётчики, повторный вход, возрастной/ADMIN-доступ, запоздалые login, refresh и чтение,
+сохранение ввода при refresh того же аккаунта, отказ localStorage и смену
+аккаунта во время сохранения настроек.
 `refresh-queue-model.spec.ts` исполняет настоящие session store/API, token manager
 и Axios interceptors с управляемыми promises, таймерами и mock transport:
 общий timer/init/401 refresh, поздний success/error после logout/login,
 timeout/abort первого и ожидающих запросов, продолжение живой очереди,
-поздний 401 и независимость pending refresh разных поколений. Проверяются
+поздний 401 и независимость pending refresh разных поколений, смена credentials
+при чтении снимка и в ожидании блокировки записи. Проверяются
 токены, состояние, таймеры и фактическое число отправок, включая POST.
 Это не проверка реального backend.
 

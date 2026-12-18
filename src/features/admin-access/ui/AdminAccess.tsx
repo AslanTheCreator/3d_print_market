@@ -28,10 +28,14 @@ export function AdminAccess({ children }: { children: ReactNode }) {
     if (unauthorized) logout();
   }, [unauthorized, logout]);
   useEffect(() => {
-    if (auth.isInitialized && !auth.isAuthenticated) {
+    if (auth.isInitialized && !auth.isAuthenticated && !auth.externalSessionChange) {
       window.location.replace(`/auth/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`);
     }
-  }, [auth.isInitialized, auth.isAuthenticated]);
+  }, [auth.isInitialized, auth.isAuthenticated, auth.externalSessionChange]);
+  if (auth.isInitialized && !auth.isAuthenticated && auth.externalSessionChange) return <Box p={3}>
+    <Alert severity="info">Войдите в аккаунт администратора.</Alert>
+    <Button component={Link} href={`/auth/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Войти</Button>
+  </Box>;
   if (!auth.isInitialized || !auth.isAuthenticated || profile.isPending || !profile.isFetchedAfterMount) return <Box p={3}><RequestFeedback pending /></Box>;
   if (profile.error && (!initialized || unauthorized)) return <Box p={3}><RequestFeedback error={profile.error} retry={() => void profile.refetch()} /></Box>;
   if (profile.data?.role !== "ADMIN") return <Box p={3}><Alert severity="error">Доступ разрешён только администратору.</Alert><Button component={Link} prefetch={false} href="/dashboard">В кабинет</Button></Box>;

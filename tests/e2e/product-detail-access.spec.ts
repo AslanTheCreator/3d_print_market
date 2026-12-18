@@ -270,10 +270,27 @@ test("v1.43 cached and late adult suggestions cannot appear to a minor", async (
 });
 
 test("v1.43 another tab's logout drops age content without replacing the current document", async ({ context, page, baseURL }) => {
+  await page.addInitScript(() => {
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = url => { document.documentElement.dataset.revokedImage = url; revoke(url); };
+  });
   await mockSession(page, baseURL!, "adult");
-  await mockProduct(page, route => fulfillJson(route, product));
+  await mockProduct(page, (route, bearer) => bearer === "Bearer adult"
+    ? fulfillJson(route, product) : fulfillJson(route, restricted, 403));
+  await page.route(api + "/images/metadata?*", route => fulfillJson(route,
+    route.request().headers().authorization === "Bearer adult" ? [{ ...image,
+      mediumUrl: `${api}/images/77/medium`, thumbnailUrl: `${api}/images/77/thumbnail`,
+      originalUrl: `${api}/images/77/original`,
+    }] : []));
+  await page.route(/\/images\/77\/(medium|thumbnail|original)$/, route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    if (route.request().headers().authorization !== "Bearer adult") return fulfillJson(route, null, 404);
+    return route.fulfill({ body: Buffer.from(png, "base64"), contentType: "image/png",
+      headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+  });
   await page.goto(protectedPath);
   await expect(page.getByRole("heading", { name: protectedName })).toBeVisible();
+  await expect(page.getByRole("img", { name: `${protectedName} 1` })).toHaveAttribute("src", /^blob:/);
   const documentStartedAt = await page.evaluate(() => performance.timeOrigin);
 
   const neighbor = await context.newPage();
@@ -284,6 +301,11 @@ test("v1.43 another tab's logout drops age content without replacing the current
   await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
   await expect(page.getByRole("main").getByRole("link", { name: "Войти", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: protectedName })).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-revoked-image", /^blob:/);
+  await login(neighbor, "minor");
+  await expect(neighbor).not.toHaveURL(/\/auth\/login/);
+  await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
+  await expect(page.locator("main img[src^='blob:']")).toHaveCount(0);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStartedAt);
 });
 

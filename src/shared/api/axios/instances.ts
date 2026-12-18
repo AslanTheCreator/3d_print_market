@@ -75,6 +75,7 @@ const logError = (message: string, error?: unknown): void => {
 const assertRequestActive = (config: RetryableRequestConfig): void => {
   const binding = config.actorBinding;
   if (config.signal?.aborted || config._sessionSignal?.aborted ||
+    (config._sessionSignal && config._sessionSignal !== getAuthSessionAdapter()?.getSessionSignal()) ||
     (binding && (!binding.isCurrent() || accessTokenOwner(tokenStorage.getAccessToken()) !== binding.id))) {
     throw new CanceledError("Запрос отменён", config);
   }
@@ -298,9 +299,13 @@ const setupAuthInterceptor = (instance: AxiosInstance): void => {
   // REQUEST — добавляем токен
   instance.interceptors.request.use(
     (config: RetryableRequestConfig) => {
-      config._sessionSignal ??= getAuthSessionAdapter()?.getSessionSignal();
-      assertRequestActive(config);
       const token = tokenStorage.getAccessToken();
+      const signal = getAuthSessionAdapter()?.getSessionSignal({ accessToken: token });
+      config._sessionSignal ??= signal;
+      if (config._sessionSignal !== signal || signal?.aborted) {
+        throw new CanceledError("Запрос отменён", config);
+      }
+      assertRequestActive(config);
       if (config.actorBinding && accessTokenOwner(token) !== config.actorBinding.id) {
         throw new CanceledError("Запрос отменён", config);
       }
@@ -314,9 +319,13 @@ const setupAuthInterceptor = (instance: AxiosInstance): void => {
 
   // RESPONSE — обрабатываем 401 и refresh
   instance.interceptors.response.use(
-    (response) => response,
+    (response) => {
+      assertRequestActive(response.config);
+      return response;
+    },
     async (error: AxiosError<BackendErrorResponse>) => {
       const originalRequest = error.config as RetryableRequestConfig;
+      if (originalRequest) assertRequestActive(originalRequest);
 
       // Проверяем, нужно ли пытаться обновить токен
       if (

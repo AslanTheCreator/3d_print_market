@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm, type DefaultValues, type FieldValues } from "react-hook-form";
+import { usePrivateScope } from "@/shared/lib/query";
 
 export interface SettingsOperation {
   key: string;
@@ -18,6 +19,7 @@ export const useSettingsDraft = <TRecord, TForm extends FieldValues & { items: R
   buildValues: (records: TRecord[]) => TForm;
   refresh: () => Promise<TRecord[]>;
 }) => {
+  const scope = usePrivateScope();
   const [baseline, setBaseline] = useState(existing);
   const form = useForm<TForm>({
     mode: "onBlur",
@@ -49,9 +51,10 @@ export const useSettingsDraft = <TRecord, TForm extends FieldValues & { items: R
 
   const reconcile = useCallback(async () => {
     const result = pendingResult.current;
-    if (!result) return;
+    if (!result || !scope.isCurrent()) return;
     try {
       const records = await refresh();
+      if (!scope.isCurrent()) return;
       setBaseline(records);
       const confirmed = buildValues(records);
       reset(confirmed);
@@ -70,14 +73,15 @@ export const useSettingsDraft = <TRecord, TForm extends FieldValues & { items: R
       pendingResult.current = null;
       setNeedsRefresh(false);
     } catch {
+      if (!scope.isCurrent()) return;
       // A successful create has no returned ID. Read it before allowing another write.
       setNeedsRefresh(true);
       setSaveError("Запросы выполнены, но результат не удалось загрузить. Повторите загрузку перед следующим сохранением; введённые данные сохранены в форме.");
     }
-  }, [buildValues, refresh, reset]);
+  }, [buildValues, refresh, reset, scope]);
 
   const runSave = useCallback(async (data: TForm, operations: SettingsOperation[]) => {
-    if (saving.current || pendingResult.current || !operations.length) return;
+    if (saving.current || pendingResult.current || !operations.length || !scope.isCurrent()) return;
     saving.current = true;
     setIsPending(true);
     setSaveError(null);
@@ -85,6 +89,7 @@ export const useSettingsDraft = <TRecord, TForm extends FieldValues & { items: R
     const result = { data, failed: [] as { key: string; label: string }[], succeeded: 0 };
     // Sequential mutations prevent optimistic rollbacks from overwriting other results.
     for (const operation of operations) {
+      if (!scope.isCurrent()) return;
       try {
         await operation.run();
         result.succeeded++;
@@ -92,20 +97,21 @@ export const useSettingsDraft = <TRecord, TForm extends FieldValues & { items: R
         result.failed.push({ key: operation.key, label: operation.label });
       }
     }
+    if (!scope.isCurrent()) return;
     pendingResult.current = result;
     await reconcile();
     saving.current = false;
     setIsPending(false);
-  }, [reconcile]);
+  }, [reconcile, scope]);
 
   const retryRefresh = useCallback(async () => {
-    if (saving.current) return;
+    if (saving.current || !scope.isCurrent()) return;
     saving.current = true;
     setIsPending(true);
     await reconcile();
     saving.current = false;
     setIsPending(false);
-  }, [reconcile]);
+  }, [reconcile, scope]);
 
   return { ...form, baseline, isPending, wasSaved, saveError, needsRefresh, markUnsaved, runSave, retryRefresh };
 };

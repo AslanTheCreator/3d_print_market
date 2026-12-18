@@ -241,6 +241,14 @@ const releaseMemoryPreviews = () => {
 export const ownsProductFormDraftPreview = (preview: string): boolean =>
   memoryProductFormDraft?.images.some((image) => image.preview === preview) ?? false;
 
+export const clearProductFormDraftMemory = () => {
+  draftRevision++;
+  releaseMemoryPreviews();
+  memoryProductFormDraft = null;
+  memoryOwner = null;
+  hasUnsavedMemoryDraft = false;
+};
+
 export const clearProductFormDraft = (expectedRevision?: number): ProductFormDraftStatus => {
   if (expectedRevision !== undefined && expectedRevision !== draftRevision) {
     return hasUnsavedMemoryDraft ? "memory" : "saved";
