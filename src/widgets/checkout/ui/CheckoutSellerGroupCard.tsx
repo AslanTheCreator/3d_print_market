@@ -8,6 +8,7 @@ import {
   CheckoutCartItemCard,
   useCartQuantity,
   type ProductBasket,
+  type CheckoutAmountState,
 } from "@/entities/cart";
 import type { Transfer } from "@/entities/transfer";
 import { checkoutMinorUnits, formatCheckoutMoney, type CheckoutQuoteLine } from "@/entities/order";
@@ -17,6 +18,7 @@ import { SellerDeliverySelector } from "./SellerDeliverySelector";
 
 interface CheckoutSellerGroupCardProps {
   quoteLines?: readonly CheckoutQuoteLine[];
+  amountState: CheckoutAmountState;
   showSellerDelivery: boolean;
   group: SellerCheckoutGroup;
   selectedProductIds: Set<number>;
@@ -30,6 +32,7 @@ interface CheckoutSellerGroupCardProps {
 const CheckoutQuantityCartItem = ({
   item,
   line,
+  amountState,
   isSelected,
   onSelectChange,
   onRemove,
@@ -37,6 +40,7 @@ const CheckoutQuantityCartItem = ({
 }: {
   item: ProductBasket;
   line?: CheckoutQuoteLine;
+  amountState: CheckoutAmountState;
   isSelected: boolean;
   onSelectChange: (id: number, selected: boolean) => void;
   onRemove: (id: number) => void;
@@ -65,6 +69,7 @@ const CheckoutQuantityCartItem = ({
   return (
     <CheckoutCartItemCard
       amounts={amounts}
+      amountState={amountState}
       item={item}
       isSelected={isSelected}
       onSelectChange={onSelectChange}
@@ -81,6 +86,7 @@ const CheckoutQuantityCartItem = ({
 
 export const CheckoutSellerGroupCard = ({
   quoteLines,
+  amountState,
   showSellerDelivery,
   group,
   selectedProductIds,
@@ -135,6 +141,7 @@ export const CheckoutSellerGroupCard = ({
         {group.items.map((item) => (
           <CheckoutQuantityCartItem
             line={quoteLines?.find(line => line.productId === item.product.id)}
+            amountState={amountState}
             key={item.product.id}
             item={item}
             isSelected={selectedProductIds.has(item.product.id)}

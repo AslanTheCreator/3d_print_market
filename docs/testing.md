@@ -1607,6 +1607,11 @@ desktop-композиция, сохранение ввода при resize, в�
 
 ## Серверный checkout F15–F16
 
+QA-06 в `checkout-cart.mobile.spec.ts` задерживает ответы preview и сравнивает
+координаты счётчика и строки суммы в пределах ширины экрана. Проверяются
+изменение количества, ввод, применение и удаление промокода, ошибка, повтор
+расчёта, исключение позиции и длинные серверные суммы разных валют.
+
 F15–F16 используют `checkout-submit-model`, `checkout-submit-lifecycle` и
 регрессии `checkout-delivery-groups`, `checkout-address`, `checkout-stock`,
 `checkout-preorder`, `checkout-cart.mobile` и `payment-lifecycle`. Фикстуры

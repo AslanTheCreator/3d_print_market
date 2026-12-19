@@ -1,5 +1,6 @@
 ﻿export { CartSummary } from "./ui/CartSummary";
 export { CheckoutCartItemCard } from "./ui/CheckoutCartItemCard";
+export type { CheckoutAmountState } from "./ui/CheckoutCartItemCard";
 
 export type { ProductBasket, ProductBasketDto } from "./model/types";
 

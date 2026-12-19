@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { Box, Checkbox, Paper, Stack, Typography, alpha, useTheme } from "@mui/material";
-import { useCartItemRemoval } from "@/entities/cart";
+import { useCartItemRemoval, type CheckoutAmountState } from "@/entities/cart";
 import { useNotification } from "@/shared/ui/notification";
 import type { Transfer } from "@/entities/transfer";
 import type { CheckoutQuoteLine } from "@/entities/order";
@@ -11,6 +11,7 @@ import { CheckoutSellerGroupCard } from "./CheckoutSellerGroupCard";
 
 interface CheckoutCartSectionProps {
   quoteLines?: readonly CheckoutQuoteLine[];
+  amountState: CheckoutAmountState;
   showSellerDelivery: boolean;
   sellerGroups: SellerCheckoutGroup[];
   selectedProductIds: Set<number>;
@@ -24,6 +25,7 @@ interface CheckoutCartSectionProps {
 
 export const CheckoutCartSection = ({
   quoteLines,
+  amountState,
   showSellerDelivery,
   sellerGroups,
   selectedProductIds,
@@ -102,6 +104,7 @@ export const CheckoutCartSection = ({
         {sellerGroups.map((group) => (
           <CheckoutSellerGroupCard
             quoteLines={quoteLines}
+            amountState={amountState}
             showSellerDelivery={showSellerDelivery}
             key={group.sellerId}
             group={group}

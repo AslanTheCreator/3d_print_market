@@ -99,6 +99,136 @@ const expectNoOverflow = async (page: Page) => {
   expect(overflowing).toEqual([]);
 };
 
+for (const width of [393, 1440]) {
+  for (const mode of ["quantity", "promo"] as const) {
+    test(`QA-06 ${mode} keeps the counter and summary positions at ${width}px`, async ({ page, baseURL }) => {
+      const state = await setup(page, baseURL);
+      state.cart[1].availableCount = 10;
+      state.cart[1].enoughStock = true;
+      state.cart[2].product.currency = "USD";
+      state.transfers[10] = state.transfers[10].slice(0, 1);
+      let release!: () => void;
+      let started = 0;
+      let gate = Promise.resolve();
+      const pause = () => { gate = new Promise<void>(resolve => { release = resolve; }); };
+      let error = false;
+      await page.route("**/order/promo/preview", async route => {
+        if (route.request().method() === "OPTIONS") return reply(route, null);
+        const response = checkoutPreviewResponse(route, state.cart);
+        const input = route.request().postDataJSON();
+        if (input.code) {
+          Object.assign(response, { code: "FIGURE500", sellerId: 10, currency: "RUB", eligibleGoodsAmount: "39480.00", discountAmount: "500.00" });
+          Object.assign(response.items[0], { discountAmount: "500.00", goodsAmount: "25480.00" });
+        }
+        started++;
+        await gate;
+        return error ? reply(route, { message: "Preview unavailable" }, 500) : reply(route, response);
+      });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/checkout", { waitUntil: "domcontentloaded" });
+      await page.getByText("Тестовая 1", { exact: true }).click();
+      const card = page.getByTestId("checkout-cart-item-1");
+      const counter = card.getByRole("group", { name: /Количество товара/ });
+      const summaryValue = page.getByTestId("checkout-summary-products-total");
+      const summaryTotal = page.getByTestId("checkout-summary-order-total");
+      const submit = page.getByRole("button", { name: "Оформить заказ", exact: true });
+      await expect(card).toContainText("25 980");
+      await expect(summaryValue).toContainText("39 480");
+      await expect(submit).toBeEnabled();
+      const position = async () => {
+        const [item, quantity, heading, amount, total] = await Promise.all([card.boundingBox(), counter.boundingBox(), page.getByRole("heading", { name: "Ваш заказ" }).boundingBox(), summaryValue.boundingBox(), summaryTotal.boundingBox()]);
+        return { x: quantity!.x - item!.x, y: quantity!.y - item!.y, summaryY: amount!.y - heading!.y, totalY: total!.y - heading!.y };
+      };
+      const before = await position();
+      const stable = async (deliveryChanged = false) => {
+        const current = await position();
+        for (const key of ["x", "y", "summaryY"] as const) expect(Math.abs(current[key] - before[key]), key).toBeLessThanOrEqual(1);
+        if (!deliveryChanged) expect(Math.abs(current.totalY - before.totalY), "totalY").toBeLessThanOrEqual(1);
+        await expectNoOverflow(page);
+      };
+      const code = page.getByRole("textbox", { name: "Промокод" });
+      if (mode === "promo") {
+        await code.fill("figure500");
+        await expect(page.getByText("Примените промокод или уберите его.")).toBeVisible();
+        await expect(card.getByText("25 980 ₽", { exact: true })).toHaveCount(0);
+        await expect(summaryValue).toHaveText("—");
+        await stable();
+        await expect(submit).toBeDisabled();
+        await expect(card.getByLabel("Расчёт стоимости товара")).toHaveCount(0);
+      }
+      const reads = started;
+      pause();
+      try {
+        if (mode === "quantity") await counter.getByRole("button", { name: /^Увеличить/ }).click();
+        else await page.getByRole("button", { name: "Применить", exact: true }).click();
+        await expect.poll(() => started).toBeGreaterThan(reads);
+        await expect(page.getByText("Проверяем стоимость…")).toBeVisible();
+        await expect(card.getByLabel("Расчёт стоимости товара")).toBeVisible();
+        await expect(summaryValue.getByLabel("Расчёт суммы")).toBeVisible();
+        await expect(card.getByText("25 980 ₽", { exact: true })).toHaveCount(0);
+        await expect(submit).toBeDisabled();
+        await stable();
+      } finally { release(); }
+      await expect(card).toContainText(mode === "quantity" ? "38 970" : "25 480");
+      await expect(submit).toBeEnabled();
+      await stable();
+      if (mode === "promo") {
+        await expect(page.getByTestId("checkout-summary-discount")).toHaveText("500 ₽");
+        pause(); error = true;
+        try {
+          await page.getByRole("button", { name: "Убрать", exact: true }).click();
+          await expect(page.getByText("Проверяем стоимость…")).toBeVisible();
+          await stable();
+        } finally { release(); }
+        await expect(page.getByText("Не удалось получить расчёт. Повторите проверку.")).toBeVisible();
+        await expect(page.getByText("Проверяем стоимость…")).toHaveCount(0);
+        await expect(card.getByText("Расчёт недоступен", { exact: true })).toBeVisible();
+        await expect(summaryValue).toHaveText("—");
+        await expect(submit).toBeDisabled();
+        await stable();
+        error = false;
+        await page.getByRole("button", { name: "Повторить расчёт" }).click();
+        await expect(card).toContainText("25 980");
+        await expect(submit).toBeEnabled();
+        await stable();
+        await card.getByRole("checkbox").uncheck();
+        await expect(card.getByText("Исключён из заказа", { exact: true })).toBeVisible();
+        await stable(true);
+      }
+    });
+  }
+}
+
+test("QA-06 initial calculation and very long server amounts fit 320px and desktop", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL);
+  state.cart[1].availableCount = 10;
+  state.cart[1].enoughStock = true;
+  state.cart[2].product.currency = "USD";
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/order/promo/preview", async route => {
+    if (route.request().method() === "OPTIONS") return reply(route, null);
+    const response = checkoutPreviewResponse(route, state.cart);
+    Object.assign(response.items[0], { originalGoodsAmount: "123456789012345678.90", goodsAmount: "123456789012345678.90" });
+    await delay;
+    return reply(route, response);
+  });
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/checkout", { waitUntil: "domcontentloaded" });
+  const card = page.getByTestId("checkout-cart-item-1");
+  try {
+    await expect(card.getByLabel("Расчёт стоимости товара")).toBeVisible();
+    await expect(page.getByTestId("checkout-summary-products-total").getByLabel("Расчёт суммы")).toBeVisible();
+    await expectNoOverflow(page);
+  } finally { release(); }
+  await expect(card).toContainText("123 456 789 012 345 678,90");
+  await expect(page.getByTestId("checkout-summary-products-total")).toContainText("13 500 $");
+  for (const width of [320, 393, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoOverflow(page);
+  }
+});
+
 test("cart layout fits narrow screens, large amounts and touch targets", async ({ page, baseURL }, testInfo) => {
   const state = await setup(page, baseURL);
   state.cart[0].product.sellerLogin = "ОченьДлинноеИмяПродавцаБезПробелов";

@@ -114,6 +114,7 @@ export const CheckoutContent: React.FC<CheckoutContentProps> = ({
           {/* Товары сгруппированы по продавцам вместе с их доставкой */}
           <CheckoutCartSection
             quoteLines={preview.quote?.items}
+            amountState={preview.isLoading ? "loading" : preview.error ? "error" : preview.needsApply ? "needsApply" : "waiting"}
             showSellerDelivery={!usesCarrier}
             sellerGroups={checkoutState.sellerGroups}
             selectedProductIds={checkoutState.selectedProductIds}

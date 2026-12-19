@@ -14,8 +14,11 @@ import { getImageUrl } from "@/shared/lib";
 import { QuantityCounter } from "@/shared/ui/quantity-counter";
 import { ImageFallback } from "@/shared/ui/image-fallback";
 
+export type CheckoutAmountState = "loading" | "needsApply" | "error" | "waiting";
+
 interface CheckoutCartItemCardProps {
   amounts?: { amount: string; original: string; discount?: string };
+  amountState: CheckoutAmountState;
   item: ProductBasket;
   isSelected: boolean;
   onSelectChange: (id: number, selected: boolean) => void;
@@ -30,6 +33,7 @@ interface CheckoutCartItemCardProps {
 
 export const CheckoutCartItemCard = ({
   amounts,
+  amountState,
   item, isSelected, onSelectChange, quantity, onQuantityIncrement,
   onQuantityDecrement, onQuantitySet, onRemove, isRemoving = false,
   maxQuantity,
@@ -201,18 +205,23 @@ export const CheckoutCartItemCard = ({
       </Box>
 
       {/* Price and Quantity */}
-      <Stack
-        direction="row" justifyContent="space-between" alignItems="center"
-        flexWrap="wrap" gap={1} sx={{ gridColumn: "1 / -1" }}
-      >
-        {amounts && <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }} data-testid={hasPrepayment ? `checkout-preorder-total-${id}` : undefined}>
-          <Typography variant="h6" component="p" fontWeight={700} sx={{ fontSize: { xs: "1.125rem", sm: "1.25rem" } }}>
-            {amounts.amount}
-          </Typography>
-          {amounts.discount && <Typography variant="caption" color="text.secondary">
-            <Box component="s">{amounts.original}</Box> · Скидка {amounts.discount}
+      <Box sx={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", alignItems: "start", gap: 1 }}>
+        <Box sx={{ minWidth: 0, minHeight: { xs: 88, sm: 64 }, overflowWrap: "anywhere" }}
+          data-testid={amounts && hasPrepayment ? `checkout-preorder-total-${id}` : undefined}>
+          {isSelected && amounts ? <>
+            <Typography variant="h6" component="p" fontWeight={700} sx={{ fontSize: { xs: "1.125rem", sm: "1.25rem" } }}>
+              {amounts.amount}
+            </Typography>
+            {amounts.discount && <Typography variant="caption" color="text.secondary">
+              <Box component="s">{amounts.original}</Box> · Скидка {amounts.discount}
+            </Typography>}
+          </> : isSelected && amountState === "loading" ? (
+            <Skeleton variant="text" width="85%" height={32} aria-label="Расчёт стоимости товара" />
+          ) : <Typography variant="caption" color="text.secondary">
+            {!isSelected ? "Исключён из заказа" : amountState === "needsApply" ? "Примените или уберите промокод"
+              : amountState === "error" ? "Расчёт недоступен" : "Ожидаем расчёт"}
           </Typography>}
-        </Box>}
+        </Box>
         <QuantityCounter
           value={quantity}
           onIncrement={onQuantityIncrement}
@@ -223,7 +232,7 @@ export const CheckoutCartItemCard = ({
           size="small"
           itemName={name}
         />
-      </Stack>
+      </Box>
 
       {hasPrepayment && (
         <Stack

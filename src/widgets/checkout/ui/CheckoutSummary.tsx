@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Box, Button, CircularProgress, Divider, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Divider, Paper, Skeleton, Stack, TextField, Typography } from "@mui/material";
 import { formatCheckoutMoney } from "@/entities/order";
 import type { ProductBasket } from "@/entities/cart";
 import type { CheckoutPreview } from "@/features/order-create";
@@ -51,7 +51,7 @@ export function CheckoutSummary({
               preview.apply();
             }
           }} />
-        <Stack direction="row" flexWrap="wrap" gap={1}>
+        <Stack direction="row" flexWrap="wrap" gap={1} sx={{ minHeight: 44 }}>
           {preview.code.trim() && <Button sx={{ minHeight: 44 }}
             disabled={isSubmitting || !preview.canApply || preview.isLoading} onClick={preview.apply}>Применить</Button>}
           {preview.code && <Button sx={{ minHeight: 44 }} disabled={isSubmitting} onClick={preview.remove}>Убрать</Button>}
@@ -61,12 +61,14 @@ export function CheckoutSummary({
             </Button>
           )}
         </Stack>
-        {preview.isLoading && <Stack direction="row" spacing={1} alignItems="center" role="status">
-          <CircularProgress size={18} /><Typography>Проверяем стоимость…</Typography>
-        </Stack>}
-        {preview.quote?.code && <Typography role="status">Промокод {preview.quote.code} применён</Typography>}
-        {preview.needsApply && <Typography color="text.secondary">Примените промокод или уберите его.</Typography>}
-        {preview.error && <Alert severity={preview.needsConfirmation ? "warning" : "error"}>{preview.error}</Alert>}
+        <Box sx={{ minHeight: 88 }}>
+          {preview.isLoading && <Stack direction="row" spacing={1} alignItems="center" role="status">
+            <CircularProgress size={18} /><Typography>Проверяем стоимость…</Typography>
+          </Stack>}
+          {preview.quote?.code && <Typography role="status">Промокод {preview.quote.code} применён</Typography>}
+          {preview.needsApply && <Typography color="text.secondary">Примените промокод или уберите его.</Typography>}
+          {preview.error && <Alert severity={preview.needsConfirmation ? "warning" : "error"}>{preview.error}</Alert>}
+        </Box>
         {preview.needsConfirmation && preview.quote && (
           <Alert severity="warning">
             Проверьте и подтвердите новые условия покупки.
@@ -76,11 +78,13 @@ export function CheckoutSummary({
             )}
           </Alert>
         )}
-        <SummaryRow label={"Товары (" + items + ")"} testId="checkout-summary-products-total" value={formatCheckoutTotals(totals.original)} />
-        {totals.discounts.size > 0 && <>
-          <SummaryRow label="Скидка" testId="checkout-summary-discount" value={formatCheckoutTotals(totals.discounts)} />
-          <SummaryRow label="Товары со скидкой" value={formatCheckoutTotals(totals.goods)} />
-        </>}
+        <SummaryRow label={"Товары (" + items + ")"} testId="checkout-summary-products-total" value={formatCheckoutTotals(totals.original)} loading={preview.isLoading && !preview.quote} reserve />
+        <Stack spacing={0.5} sx={{ minHeight: 72 }}>
+          {totals.discounts.size > 0 && <>
+            <SummaryRow label="Скидка" testId="checkout-summary-discount" value={formatCheckoutTotals(totals.discounts)} />
+            <SummaryRow label="Товары со скидкой" value={formatCheckoutTotals(totals.goods)} />
+          </>}
+        </Stack>
         <SummaryRow label="Доставка" testId="checkout-summary-delivery-total" value={delivery} />
         {sellerDeliveries.map(({ sellerId, sellerLogin, transfer }) => {
           const price = deliveryMinorUnits(transfer.price);
@@ -94,7 +98,8 @@ export function CheckoutSummary({
         <Divider />
         <SummaryRow label={unknownDelivery ? "Итого с доставкой" : deliveryNeedsEstimate ? "Предварительный итог" : "Итого"}
           testId="checkout-summary-order-total"
-          value={unknownDelivery ? "Пока неизвестно" : preview.quote ? formatCheckoutTotals(totals.total) : "—"} />
+          value={unknownDelivery ? "Пока неизвестно" : preview.quote ? formatCheckoutTotals(totals.total) : "—"}
+          loading={!unknownDelivery && preview.isLoading && !preview.quote} reserve />
         <Button fullWidth variant="contained" sx={{ minHeight: 48 }} onClick={onSubmit} disabled={isSubmitting || !isReadyToSubmit}
           startIcon={isSubmitting ? <CircularProgress size={18} /> : undefined}>
           {isSubmitting ? "Оформляем заказы…" : preview.needsConfirmation ? "Подтвердить и оформить" : "Оформить заказ"}
@@ -113,9 +118,11 @@ export function CheckoutSummary({
   );
 }
 
-function SummaryRow({ label, value, testId }: { label: string; value: string; testId?: string }) {
-  return <Stack direction="row" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={1}>
+function SummaryRow({ label, value, testId, loading = false, reserve = false }: { label: string; value: string; testId?: string; loading?: boolean; reserve?: boolean }) {
+  return <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", alignItems: "start", gap: 1, minHeight: reserve ? 48 : 24 }}>
     <Typography color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{label}</Typography>
-    <Typography data-testid={testId} fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{value}</Typography>
-  </Stack>;
+    <Typography data-testid={testId} component="div" fontWeight={600} sx={{ overflowWrap: "anywhere", textAlign: "right", minWidth: 0 }}>
+      {loading ? <Skeleton variant="text" width="100%" aria-label="Расчёт суммы" /> : value}
+    </Typography>
+  </Box>;
 }
