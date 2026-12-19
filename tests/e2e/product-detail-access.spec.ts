@@ -3,6 +3,7 @@ import { fulfillJson, image, orderFixture, png } from "./helpers/mobileAccount";
 import { giveawayFixture } from "./helpers/giveaway";
 import { checkoutFixtureToken, checkoutPreviewResponse } from "./helpers/checkout";
 import { apiImageRequestPath } from "@/shared/lib/image/apiImage";
+import sharp from "sharp";
 
 const api = "http://127.0.0.1:9";
 const fixture = process.env.PLAYWRIGHT_FIXTURE_API_URL ??
@@ -317,6 +318,265 @@ test("image variants can only be read from the configured API and exact path", (
     "https://user@backend.example/api/images/5/original", "https://backend.example/api/images/5/original?secret=x",
     "https://backend.example/api/images/5/wrong", "https://backend.example/api/images/5/original/extra",
   ]) expect(apiImageRequestPath(url, base)).toBeUndefined();
+});
+
+const qaImageName = "QA-05 проверка изображений";
+const qaMetadata = [77, 78].map(id => ({
+  ...image, id,
+  mediumUrl: `${api}/images/${id}/medium`,
+  thumbnailUrl: `${api}/images/${id}/thumbnail`,
+  originalUrl: `${api}/images/${id}/original`,
+}));
+
+async function qaImageResponse(route: Route, status = 200) {
+  if (status !== 200 || route.request().method() === "OPTIONS") return fulfillJson(route, null, status);
+  const body = route.request().url().includes("/78/")
+    ? await sharp({ create: { width: 2, height: 1, channels: 3, background: "red" } }).png().toBuffer()
+    : Buffer.from(png, "base64");
+  return route.fulfill({ contentType: "image/png", body,
+    headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+}
+
+async function qaCatalog(page: Page, baseURL: string) {
+  await mockSession(page, baseURL);
+  await page.route(api + "/products/find", route => fulfillJson(route, [{
+    ...orderFixture(1, "BOOKED", 1).product, name: qaImageName, imageId: 77,
+  }]));
+  await page.route(api + "/images/metadata?*", route => fulfillJson(route, qaMetadata.slice(0, 1)));
+}
+
+async function trackImageUrls(page: Page) {
+  await page.addInitScript(() => {
+    const created: string[] = [], revoked: string[] = [];
+    Object.assign(window, { qaImageUrls: { created, revoked } });
+    const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => { const url = create(blob); created.push(url); return url; };
+    URL.revokeObjectURL = url => { revoked.push(url); revoke(url); };
+  });
+}
+
+const imageUrls = (page: Page) => page.evaluate(() => (window as unknown as {
+  qaImageUrls: { created: string[]; revoked: string[] };
+}).qaImageUrls);
+
+for (const width of [1280, 393]) {
+  test(`QA-05 initial and reload image requests show loading at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await qaCatalog(page, baseURL!);
+    let gate = deferred(), started = deferred();
+    await page.route(api + "/images/77/medium", async route => {
+      if (route.request().method() === "OPTIONS") return qaImageResponse(route);
+      started.release(); await gate.promise; return qaImageResponse(route);
+    });
+    for (const reload of [false, true]) {
+      if (reload) { gate = deferred(); started = deferred(); await page.reload({ waitUntil: "domcontentloaded" }); }
+      else await page.goto("/catalog/search?query=qa05", { waitUntil: "domcontentloaded" });
+      try {
+        await started.promise;
+        await expect(page.getByText(qaImageName, { exact: true })).toBeVisible();
+        await expect(page.getByLabel("Загрузка изображения", { exact: true })).toBeVisible({ timeout: 3000 });
+        await expect(page.getByText("Изображение недоступно", { exact: true })).toHaveCount(0);
+      } finally { gate.release(); }
+      await expect(page.getByRole("img", { name: qaImageName, exact: true })).toHaveAttribute("src", /^blob:/);
+    }
+  });
+
+  test(`QA-05 focus rechecks mutable public image access at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await qaCatalog(page, baseURL!);
+    await trackImageUrls(page);
+    let reads = 0, status = 200, gate = deferred();
+    await page.route(api + "/images/77/medium", async route => {
+      if (route.request().method() === "OPTIONS") return qaImageResponse(route);
+      if (++reads > 1) await gate.promise;
+      return qaImageResponse(route, status);
+    });
+    await page.goto("/catalog/search?query=qa05", { waitUntil: "domcontentloaded" });
+    const preview = page.getByRole("img", { name: qaImageName, exact: true });
+    await expect(preview).toHaveAttribute("src", /^blob:/);
+    const first = (await preview.getAttribute("src"))!;
+    const focus = () => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    try {
+      await focus();
+      await expect.poll(() => reads).toBe(2);
+      await expect(preview).toHaveCount(0);
+      await expect(page.getByLabel("Загрузка изображения", { exact: true })).toBeVisible({ timeout: 3000 });
+      await expect(page.getByText("Изображение недоступно", { exact: true })).toHaveCount(0);
+      await expect.poll(async () => (await imageUrls(page)).revoked).toContain(first);
+    } finally { gate.release(); }
+    await expect(preview).toHaveAttribute("src", /^blob:/);
+    const second = (await preview.getAttribute("src"))!;
+    expect(second).not.toBe(first);
+    gate = deferred(); status = 404;
+    try {
+      await focus();
+      await expect.poll(() => reads).toBe(3);
+      await expect(preview).toHaveCount(0);
+    } finally { gate.release(); }
+    await expect(page.getByText("Изображение недоступно", { exact: true })).toBeVisible();
+    await expect.poll(async () => (await imageUrls(page)).revoked).toContain(second);
+    await expect(preview).toHaveCount(0);
+    const urls = await imageUrls(page);
+    expect(new Set(urls.revoked)).toEqual(new Set(urls.created));
+  });
+
+  test(`QA-05 switching fullscreen photos shows loading and releases the previous photo at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockSession(page, baseURL!, "adult");
+    await mockProduct(page, route => fulfillJson(route, { ...product, imageIds: [77, 78] }));
+    await page.route(api + "/images/metadata?*", route => fulfillJson(route, qaMetadata));
+    await trackImageUrls(page);
+    const started = deferred(), gate = deferred();
+    await page.route(/\/images\/\d+\/(original|medium|thumbnail)$/, async route => {
+      if (route.request().method() !== "OPTIONS" && route.request().url().endsWith("/78/original")) {
+        started.release(); await gate.promise;
+      }
+      return qaImageResponse(route);
+    });
+    await page.goto(protectedPath, { waitUntil: "domcontentloaded" });
+    const gallery = page.getByTestId("product-gallery");
+    await expect(gallery.getByRole("img", { name: `${protectedName} 1`, exact: true })).toHaveAttribute("src", /^blob:/);
+    await gallery.getByRole("button", { name: "Открыть полноэкранную галерею" }).click();
+    const fullscreen = page.getByRole("dialog", { name: "Полноэкранная галерея изображений товара" });
+    const first = fullscreen.getByRole("img", { name: `${protectedName} 1`, exact: true });
+    await expect(first).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => first.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+    const firstUrl = (await first.getAttribute("src"))!;
+    try {
+      await page.keyboard.press("ArrowRight");
+      await started.promise;
+      await expect(first).toHaveCount(0);
+      await expect(fullscreen.getByLabel("Загрузка изображения", { exact: true })).toBeVisible({ timeout: 3000 });
+      await expect(fullscreen.getByText("Изображение недоступно", { exact: true })).toHaveCount(0);
+      await expect.poll(async () => (await imageUrls(page)).revoked).toContain(firstUrl);
+    } finally { gate.release(); }
+    const second = fullscreen.getByRole("img", { name: `${protectedName} 2`, exact: true });
+    await expect(second).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => second.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(2);
+    const secondUrl = (await second.getAttribute("src"))!;
+    expect(secondUrl).not.toBe(firstUrl);
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await imageUrls(page)).revoked).toContain(secondUrl);
+  });
+}
+
+test("QA-05 a static public image stays mounted on focus", async ({ page, baseURL }) => {
+  await qaCatalog(page, baseURL!);
+  await page.route(api + "/images/metadata?*", route => fulfillJson(route, [image]));
+  await page.goto("/catalog/search?query=qa05", { waitUntil: "domcontentloaded" });
+  const preview = page.getByRole("img", { name: qaImageName, exact: true });
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  const src = await preview.getAttribute("src");
+  expect(await preview.evaluate(async img => {
+    window.dispatchEvent(new Event("visibilitychange"));
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return img.isConnected;
+  })).toBe(true);
+  await expect(preview).toHaveAttribute("src", src!);
+  await expect(page.getByText("Изображение недоступно", { exact: true })).toHaveCount(0);
+});
+
+test("QA-05 a paused access check hides the old URL until reconnect", async ({ page, baseURL }) => {
+  await qaCatalog(page, baseURL!);
+  await trackImageUrls(page);
+  let reads = 0;
+  await page.route(api + "/images/77/medium", route => {
+    if (route.request().method() !== "OPTIONS") reads++;
+    return qaImageResponse(route);
+  });
+  await page.goto("/catalog/search?query=qa05", { waitUntil: "domcontentloaded" });
+  const preview = page.getByRole("img", { name: qaImageName, exact: true });
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  const before = (await preview.getAttribute("src"))!;
+  try {
+    await page.context().setOffline(true);
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByLabel("Загрузка изображения", { exact: true })).toBeVisible();
+    await expect.poll(async () => (await imageUrls(page)).revoked).toContain(before);
+    expect(reads).toBe(1);
+  } finally { await page.context().setOffline(false); }
+  await expect.poll(() => reads).toBe(2);
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  expect(await preview.getAttribute("src")).not.toBe(before);
+});
+
+test("QA-05 failed API and decode responses show the error and a successful recheck recovers", async ({ page, baseURL }) => {
+  await qaCatalog(page, baseURL!);
+  await trackImageUrls(page);
+  let mode: "server" | "decode" | "ok" = "server";
+  let reads = 0;
+  await page.route(api + "/images/77/medium", route => {
+    if (route.request().method() === "OPTIONS") return qaImageResponse(route);
+    reads++;
+    if (mode === "server") return qaImageResponse(route, 500);
+    if (mode === "decode") return route.fulfill({ contentType: "image/png", body: "broken image", headers: { "Access-Control-Allow-Origin": "*" } });
+    return qaImageResponse(route);
+  });
+  await page.goto("/catalog/search?query=qa05", { waitUntil: "domcontentloaded" });
+  const error = page.getByText("Изображение недоступно", { exact: true });
+  const preview = page.getByRole("img", { name: qaImageName, exact: true });
+  await expect(error).toBeVisible();
+  expect(reads).toBe(1);
+  mode = "decode";
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => reads).toBe(2);
+  await expect.poll(async () => (await imageUrls(page)).created.length).toBe(1);
+  await expect(error).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  mode = "ok";
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => reads).toBe(3);
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await expect(error).toHaveCount(0);
+});
+
+test("QA-05 a late original cannot restore an adult image after cross-tab account change", async ({ context, page, baseURL }) => {
+  await trackImageUrls(page);
+  await mockSession(page, baseURL!, "adult");
+  await mockProduct(page, (route, bearer) => bearer === "Bearer adult"
+    ? fulfillJson(route, product) : fulfillJson(route, restricted, 403));
+  await page.route(api + "/images/metadata?*", route => fulfillJson(route,
+    route.request().headers().authorization === "Bearer adult" ? qaMetadata.slice(0, 1) : []));
+  const started = deferred(), gate = deferred(), finished = deferred();
+  await page.route(/\/images\/77\/(original|medium|thumbnail)$/, async route => {
+    if (route.request().method() === "OPTIONS") return qaImageResponse(route);
+    if (route.request().headers().authorization !== "Bearer adult") return qaImageResponse(route, 404);
+    if (!route.request().url().endsWith("/original")) return qaImageResponse(route);
+    started.release(); await gate.promise;
+    try { await qaImageResponse(route); }
+    finally { finished.release(); }
+  });
+  await page.goto(protectedPath, { waitUntil: "domcontentloaded" });
+  const gallery = page.getByTestId("product-gallery");
+  await expect(gallery.getByRole("img", { name: `${protectedName} 1`, exact: true })).toHaveAttribute("src", /^blob:/);
+  const documentStartedAt = await page.evaluate(() => performance.timeOrigin);
+  await gallery.getByRole("button", { name: "Открыть полноэкранную галерею" }).click();
+  await started.promise;
+  let created: string[] = [];
+  try {
+    const neighbor = await context.newPage();
+    await mockSession(neighbor, baseURL!, "adult");
+    await neighbor.goto("/dashboard", { waitUntil: "domcontentloaded" });
+    await neighbor.getByRole("button", { name: "Выход", exact: true }).click();
+    await expect(neighbor).toHaveURL(/\/auth\/login/);
+    await login(neighbor, "minor");
+    await expect(neighbor).not.toHaveURL(/\/auth\/login/);
+    await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
+    await expect(page.locator("img[src^='blob:']")).toHaveCount(0);
+    await expect.poll(async () => {
+      const urls = await imageUrls(page);
+      return urls.created.every(url => urls.revoked.includes(url));
+    }).toBe(true);
+    created = (await imageUrls(page)).created;
+    expect(created.length).toBeGreaterThan(0);
+  } finally { gate.release(); }
+  await finished.promise;
+  await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
+  await expect(page.locator("img[src^='blob:']")).toHaveCount(0);
+  expect((await imageUrls(page)).created).toEqual(created);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStartedAt);
 });
 
 test("sign-in, reload, and navigation from the catalog recheck the adult card", async ({ page, baseURL }) => {

@@ -26,16 +26,17 @@ export function OrderProductThumbnail(props: OrderProductThumbnailProps) {
 }
 
 function Thumbnail({ image, name, size, zoomable, src: source }: OrderProductThumbnailProps & { src?: string }) {
-  const { src } = useImageSource(source);
-  const [hasImageError, setHasImageError] = useState(false);
+  const { src, isLoading } = useImageSource(source);
+  const [failedSrc, setFailedSrc] = useState<string>();
   const [open, setOpen] = useState(false);
 
-  const thumbnail = src && !hasImageError ? (
+  const thumbnail = src && failedSrc !== src ? (
     <Box
+      key={src}
       component="img"
       src={src}
       alt={name}
-      onError={() => setHasImageError(true)}
+      onError={() => setFailedSrc(src)}
       sx={{ width: "100%", height: "100%", objectFit: "cover" }}
     />
   ) : null;
@@ -53,7 +54,7 @@ function Thumbnail({ image, name, size, zoomable, src: source }: OrderProductThu
         >
           {thumbnail}
         </ButtonBase>
-      ) : thumbnail ?? <ImageFallback compact label="Нет фото" />}
+      ) : thumbnail ?? <ImageFallback compact label="Нет фото" loading={isLoading} />}
       {open && src && (
         <FullscreenImageViewer
           open

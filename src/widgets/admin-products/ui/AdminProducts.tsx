@@ -1,5 +1,6 @@
 "use client";
 import { useImageSource } from "@/shared/lib/image";
+import { useState } from "react";
 import { useAccountSessionKey } from "@/entities/session";
 import { useAgents } from "@/entities/agent";
 import { useAdminProductLists, useAdminProductRelations, type AdminProductDto } from "@/entities/product";
@@ -8,6 +9,7 @@ import Link from "next/link";
 import { ProductStatusActions } from "@/features/admin-product-management";
 import { Alert, Box, Button, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
+import { ImageFallback } from "@/shared/ui/image-fallback";
 import { parsePositiveSafeInteger, parseNonNegativeSafeInteger } from "@/shared/lib";
 import { useAdminProductSearch } from "../model/useAdminProductSearch";
 
@@ -18,8 +20,14 @@ function ProductPreview({ product, session }: { product: AdminProductDto; sessio
   const matches = relations.data?.id === product.id && relations.data.participantId === product.participantId;
   const imageId = matches ? relations.data?.imageIds?.[0] ?? null : null;
   const metadata = useImageMetadataQuery(imageId);
-  const { src: url } = useImageSource(metadata.data?.[0]?.thumbnailUrl);
-  return url ? <Box component="img" src={url} alt="" sx={{ width: 64, height: 64, borderRadius: 2, objectFit: "cover" }} /> : <Box aria-label="Превью недоступно" sx={{ width: 64, height: 64, bgcolor: "grey.100", borderRadius: 2, flexShrink: 0 }} />;
+  const { src: url, isLoading } = useImageSource(metadata.data?.[0]?.thumbnailUrl);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const loading = isLoading || (!!imageId && !metadata.data && (metadata.isPending || metadata.isFetching)) || relations.isLoading;
+  return <Box sx={{ width: 64, height: 64, borderRadius: 2, overflow: "hidden", flexShrink: 0 }}>
+    {url && failedSrc !== url
+      ? <Box key={url} component="img" src={url} alt="" onError={() => setFailedSrc(url)} sx={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      : <ImageFallback compact label="Превью недоступно" loading={loading} />}
+  </Box>;
 }
 export function AdminProducts({ agentId }: { agentId?: number }) {
   const sessionKey = useAccountSessionKey();

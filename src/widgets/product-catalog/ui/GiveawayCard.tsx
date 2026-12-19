@@ -1,6 +1,6 @@
 import { useImageSource } from "@/shared/lib/image";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   Box,
@@ -22,9 +22,8 @@ export const GiveawayCard = ({ giveaway, timing }: { giveaway: GiveawayResponse;
   const title = giveaway.name?.trim() || "Розыгрыш";
   const productId = parsePositiveSafeInteger(giveaway.productId);
   const metadata = useImageMetadataQuery(giveaway.imageIds?.slice(0, 1));
-  const { src: imageSrc, unoptimized } = useImageSource(getImageUrl(metadata.data?.[0], "medium"));
-  const [imageError, setImageError] = useState(false);
-  useEffect(() => setImageError(false), [imageSrc]);
+  const { src: imageSrc, unoptimized, isLoading } = useImageSource(getImageUrl(metadata.data?.[0], "medium"));
+  const [failedSrc, setFailedSrc] = useState<string>();
   return (
     <Card
       component="section"
@@ -80,14 +79,15 @@ export const GiveawayCard = ({ giveaway, timing }: { giveaway: GiveawayResponse;
           }}
         />
 
-        {imageSrc && !imageError ? <Image
+        {imageSrc && failedSrc !== imageSrc ? <Image
+          key={imageSrc}
           src={imageSrc} unoptimized={unoptimized}
           alt={title}
           width={360}
           height={360}
           sizes="(max-width: 599px) 50vw, 360px"
-          onError={() => setImageError(true)}
-        /> : <ImageFallback />}
+          onError={() => setFailedSrc(imageSrc)}
+        /> : <ImageFallback loading={isLoading || (!!giveaway.imageIds?.[0] && !metadata.data && (metadata.isPending || metadata.isFetching))} />}
       </Box>
 
       <CardContent

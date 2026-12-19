@@ -163,6 +163,7 @@ export const UserProductsList: React.FC = () => {
           <UserProductCard
             key={product.id}
             {...product}
+            imageMetadataLoading={!!product.imageId && !product.image.length && (imageQuery.isPending || imageQuery.isFetching)}
             onDeleteClick={handleOpenDeleteDialog}
           />
         ))}

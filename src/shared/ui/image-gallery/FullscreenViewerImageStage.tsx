@@ -43,7 +43,7 @@ export const FullscreenViewerImageStage = ({
   onTouchMove,
   onTouchStart,
 }: FullscreenViewerImageStageProps): React.ReactElement => {
-  const { src: resolvedSrc, unoptimized: apiImage } = useImageSource(open && shouldShowCurrentImage ? currentImageSrc : undefined);
+  const { src: resolvedSrc, unoptimized: apiImage, isLoading } = useImageSource(open && shouldShowCurrentImage ? currentImageSrc : undefined);
   const unoptimized = overrideOptimization || apiImage;
   return (
     <Box
@@ -92,6 +92,7 @@ export const FullscreenViewerImageStage = ({
           >
             {shouldShowCurrentImage && resolvedSrc ? (
               <Image
+                key={resolvedSrc}
                 unoptimized={unoptimized}
                 src={resolvedSrc}
                 alt={`${alt} ${currentIndex + 1}`}
@@ -110,6 +111,7 @@ export const FullscreenViewerImageStage = ({
             ) : (
               <ImageFallback
                 label="Изображение недоступно"
+                loading={open && isLoading}
                 sx={{
                   bgcolor: "rgba(255,255,255,0.08)",
                   color: "rgba(255,255,255,0.72)",

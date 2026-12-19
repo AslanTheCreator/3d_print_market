@@ -1,11 +1,12 @@
 "use client";
 
-import { Box, Typography, type SxProps, type Theme } from "@mui/material";
+import { Box, Skeleton, Typography, type SxProps, type Theme } from "@mui/material";
 import ImageNotSupportedOutlinedIcon from "@mui/icons-material/ImageNotSupportedOutlined";
 
 interface ImageFallbackProps {
   label?: string;
   compact?: boolean;
+  loading?: boolean;
   iconSize?: number;
   sx?: SxProps<Theme>;
 }
@@ -13,6 +14,7 @@ interface ImageFallbackProps {
 export function ImageFallback({
   label = "Изображение недоступно",
   compact = false,
+  loading = false,
   iconSize,
   sx,
 }: ImageFallbackProps) {
@@ -34,6 +36,12 @@ export function ImageFallback({
   const resolvedSx = sx
     ? [baseSx, ...(Array.isArray(sx) ? sx : [sx])]
     : baseSx;
+
+  if (loading) return (
+    <Box role="status" aria-label="Загрузка изображения" sx={[{ width: "100%", height: "100%", minHeight: 0 }, ...(sx ? (Array.isArray(sx) ? sx : [sx]) : [])]}>
+      <Skeleton variant="rectangular" animation={false} width="100%" height="100%" />
+    </Box>
+  );
 
   return (
     <Box role="img" aria-label={label} sx={resolvedSx}>

@@ -47,7 +47,7 @@ export function GiveawayDetailsWidget({ productId }: { productId: number }) {
         <Box sx={{ minWidth: 0 }}>
           <ImageMetadataFeedback query={metadata} />
           {images.length ? <ImageGallery images={images} alt={title} imageSizes="(max-width: 899px) 100vw, 600px" />
-            : <Box sx={{ aspectRatio: "4/3" }}><ImageFallback /></Box>}
+            : <Box sx={{ aspectRatio: "4/3" }}><ImageFallback loading={!!data.imageIds?.length && (metadata.isPending || metadata.isFetching)} /></Box>}
         </Box>
         <Stack spacing={2} alignItems="flex-start" sx={{ minWidth: 0 }}>
           <GiveawayCountdown timing={query.timing} />

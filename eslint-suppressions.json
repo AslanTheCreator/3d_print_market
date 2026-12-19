@@ -27,11 +27,6 @@
       "count": 1
     }
   },
-  "src/entities/product/ui/ProductCard.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/features/admin-access/ui/AdminAccess.tsx": {
     "react-hooks/refs": {
       "count": 2
@@ -125,16 +120,6 @@
       "count": 1
     }
   },
-  "src/shared/ui/image-gallery/MainImage.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/shared/ui/image-gallery/ThumbnailList.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/shared/ui/image-gallery/useFullscreenImageViewer.ts": {
     "react-hooks/set-state-in-effect": {
       "count": 3
@@ -203,22 +188,12 @@
       "count": 6
     }
   },
-  "src/widgets/product-catalog/ui/GiveawayCard.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/widgets/product-details/ui/DeferredProductSection.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }
   },
   "src/widgets/product-details/ui/RelatedProducts.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/widgets/user-products/ui/UserProductCard.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }

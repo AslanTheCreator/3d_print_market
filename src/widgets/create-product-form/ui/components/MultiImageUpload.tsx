@@ -28,10 +28,11 @@ interface MultiImageUploadProps {
 }
 
 function StoredImagePreview({ source, index }: { source: string; index: number }) {
-  const { src, isError } = useImageSource(source);
-  if (isError) return <Typography variant="caption">Предпросмотр недоступен</Typography>;
-  if (!src) return <CircularProgress size={32} aria-label="Загрузка предпросмотра" />;
-  return <img src={src} alt={`Изображение ${index + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />;
+  const { src, isLoading } = useImageSource(source);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (isLoading) return <CircularProgress size={32} aria-label="Загрузка предпросмотра" />;
+  if (!src || failedSrc === src) return <Typography variant="caption">Предпросмотр недоступен</Typography>;
+  return <img key={src} src={src} alt={`Изображение ${index + 1}`} onError={() => setFailedSrc(src)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />;
 }
 
 export const MultiImageUpload = ({

@@ -3,7 +3,7 @@
 import { useImageSource } from "@/shared/lib/image";
 import { Box, Paper, useTheme } from "@mui/material";
 import Image from "next/image";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { ImageFallback } from "@/shared/ui/image-fallback";
 import type { ImageGalleryImage } from "./types";
 
@@ -90,15 +90,10 @@ function ThumbnailItem({
   onClick,
 }: ThumbnailItemProps) {
   const theme = useTheme();
-  const { src: resolvedSrc, unoptimized: apiImage } = useImageSource(src);
+  const { src: resolvedSrc, unoptimized: apiImage, isLoading } = useImageSource(src);
   const unoptimized = overrideOptimization || apiImage;
-  const [hasImageError, setHasImageError] = useState(false);
-
-  useEffect(() => {
-    setHasImageError(false);
-  }, [resolvedSrc]);
-
-  const imageSrc = hasImageError ? null : resolvedSrc;
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const imageSrc = failedSrc === resolvedSrc ? undefined : resolvedSrc;
 
   return (
     <Box
@@ -138,6 +133,7 @@ function ThumbnailItem({
     >
       {imageSrc ? (
         <Image
+          key={imageSrc}
           unoptimized={unoptimized}
           src={imageSrc}
           alt={alt}
@@ -146,10 +142,10 @@ function ThumbnailItem({
           style={{
             objectFit: "cover",
           }}
-          onError={() => setHasImageError(true)}
+          onError={() => setFailedSrc(imageSrc)}
         />
       ) : (
-        <ImageFallback compact label={alt} />
+        <ImageFallback compact label={alt} loading={isLoading} />
       )}
     </Box>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { useImageSource } from "@/shared/lib/image";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -10,7 +10,6 @@ import {
   Box,
   Typography,
   Stack,
-  Skeleton,
   useTheme,
   alpha,
   Chip,
@@ -41,19 +40,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   sellerRating,
   totalReviews,
 }) => {
-  const [isImageLoaded, setIsImageLoaded] = useState<boolean>(false);
-  const [hasImageError, setHasImageError] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string>();
+  const [failedSrc, setFailedSrc] = useState<string>();
   const theme = useTheme();
 
   const isPreorder = availability === "PREORDER";
   const productImage = image?.[0] ?? null;
-  const { src: productImageSrc, unoptimized } = useImageSource(getImageUrl(productImage, "medium"));
-  const imageSrc = productImageSrc && !hasImageError ? productImageSrc : null;
-
-  useEffect(() => {
-    setIsImageLoaded(false);
-    setHasImageError(false);
-  }, [productImageSrc]);
+  const { src: productImageSrc, unoptimized, isLoading } = useImageSource(getImageUrl(productImage, "medium"));
+  const imageSrc = productImageSrc && failedSrc !== productImageSrc ? productImageSrc : null;
+  const isImageLoaded = loadedSrc === imageSrc;
 
   return (
     <Card
@@ -109,15 +104,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {imageSrc ? (
             <>
               {!isImageLoaded && (
-                <Skeleton
-                  variant="rectangular"
-                  width="100%"
-                  height="100%"
-                  animation="wave"
-                  sx={{ position: "absolute", top: 0, left: 0 }}
-                />
+                <ImageFallback loading sx={{ position: "absolute", inset: 0 }} />
               )}
               <Image
+                key={imageSrc}
                 alt={name}
                 src={imageSrc} unoptimized={unoptimized}
                 fill
@@ -127,14 +117,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 style={{
                   objectFit: "cover",
                   opacity: isImageLoaded ? 1 : 0,
-                  transition: "opacity 0.3s ease, transform 0.25s ease",
+                  transition: unoptimized ? "transform 0.25s ease" : "opacity 0.3s ease, transform 0.25s ease",
                 }}
-                onLoad={() => setIsImageLoaded(true)}
-                onError={() => setHasImageError(true)}
+                onLoad={() => setLoadedSrc(imageSrc)}
+                onError={() => setFailedSrc(imageSrc)}
               />
             </>
           ) : (
-            <ImageFallback />
+            <ImageFallback loading={isLoading} />
           )}
 
           {/* Бейдж предзаказа */}

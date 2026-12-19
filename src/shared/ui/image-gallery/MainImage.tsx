@@ -1,7 +1,7 @@
 "use client";
 
 import { useImageSource } from "@/shared/lib/image";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Box } from "@mui/material";
 import Image from "next/image";
 import { ImageFallback } from "@/shared/ui/image-fallback";
@@ -21,15 +21,10 @@ export function MainImage({
   unoptimized: overrideOptimization,
   sizes = "(max-width: 600px) 100vw, (max-width: 900px) 50vw, 33vw",
 }: MainImageProps) {
-  const { src: resolvedSrc, unoptimized: apiImage } = useImageSource(src);
+  const { src: resolvedSrc, unoptimized: apiImage, isLoading } = useImageSource(src);
   const unoptimized = overrideOptimization || apiImage;
-  const [hasImageError, setHasImageError] = useState(false);
-
-  useEffect(() => {
-    setHasImageError(false);
-  }, [resolvedSrc]);
-
-  const imageSrc = resolvedSrc && !hasImageError ? resolvedSrc : null;
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const imageSrc = resolvedSrc && failedSrc !== resolvedSrc ? resolvedSrc : null;
 
   return (
     <Box
@@ -44,6 +39,7 @@ export function MainImage({
     >
       {imageSrc ? (
         <Image
+          key={imageSrc}
           src={imageSrc}
           alt={alt}
           fill
@@ -55,10 +51,10 @@ export function MainImage({
             objectFit: "contain",
             transition: "transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
           }}
-          onError={() => setHasImageError(true)}
+          onError={() => setFailedSrc(imageSrc)}
         />
       ) : (
-        <ImageFallback />
+        <ImageFallback loading={isLoading} />
       )}
     </Box>
   );
