@@ -874,7 +874,10 @@ test("product state survives orientation and product breakpoints", async ({
   await page.goto("/catalog/901/detail", {
     waitUntil: "domcontentloaded",
   });
-  await expect(page.getByTestId("product-details")).toBeVisible();
+  // During streaming SSR Next can temporarily keep a hidden copy in the document.
+  const visibleDetails = page.getByTestId("product-details").filter({ visible: true });
+  await expect(visibleDetails).toHaveCount(1);
+  await expect(visibleDetails).toBeVisible();
   await page.waitForLoadState("load");
   await page.waitForTimeout(1000);
   await waitForStableFrame(page);
@@ -1278,7 +1281,9 @@ test("mobile overlays stay accessible and close without losing the page", async 
   await page.goto("/catalog/901/detail", {
     waitUntil: "domcontentloaded",
   });
-  await expect(page.getByTestId("product-details")).toBeVisible();
+  const visibleDetails = page.getByTestId("product-details").filter({ visible: true });
+  await expect(visibleDetails).toHaveCount(1);
+  await expect(visibleDetails).toBeVisible();
   await page.waitForLoadState("load");
   await page.waitForTimeout(250);
   await waitForStableFrame(page);

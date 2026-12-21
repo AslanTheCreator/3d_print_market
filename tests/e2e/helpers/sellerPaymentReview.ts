@@ -1,7 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 import { fulfillJson, orderFixture, png, setupMobileAccount } from "./mobileAccount";
+import type { RefreshSession } from "./caseRefresh";
 
-export async function reviewFixture(page: Page, baseURL: string | undefined, prepayment = false, prepare?: () => Promise<void>, partialPrepayment = false) {
+export async function reviewFixture(page: Page, baseURL: string | undefined, prepayment = false, prepare?: () => Promise<void>, partialPrepayment = false, refreshSession?: RefreshSession) {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(51, prepayment ? "AWAITING_PREPAYMENT_APPROVAL" : "AWAITING_PAYMENT_APPROVAL", 1),
     paymentProofImageId: 700, prepaymentAmount: prepayment ? 1000 : 0 };
@@ -21,7 +22,8 @@ export async function reviewFixture(page: Page, baseURL: string | undefined, pre
   await page.route("**/order/51/cases", route => fulfillJson(route, fixture.openCase ? [{ orderCase: { id: 9, state: "OPEN", orderId: 51 } }] : []));
   await page.route("**/images?ids=*", route => {
     if (route.request().method() === "GET") {
-      expect(route.request().headers().authorization).toBe("Bearer mobile-account-test");
+      const expected = refreshSession ? [refreshSession.initialAccessToken, refreshSession.renewedAccessToken] : ["mobile-account-test"];
+      expect(expected.map(token => `Bearer ${token}`)).toContain(route.request().headers().authorization);
       fixture.proofIds.push(new URL(route.request().url()).searchParams.get("ids")!);
     }
     return fulfillJson(route, [{ fileName: "proof.png", contentType: "image/png", imageData: route.request().url().endsWith("700") ? png : "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGMUcdvCwMAAAAS0ARB1ZutyAAAAAElFTkSuQmCC" }], fixture.imageError ? 503 : 200);
@@ -34,6 +36,7 @@ export async function reviewFixture(page: Page, baseURL: string | undefined, pre
     return fulfillJson(route, fixture.responseBody, fixture.responseStatus);
   });
   await prepare?.();
+  await refreshSession?.prepare();
   await page.goto("/dashboard/sales");
   const open = page.getByRole("button", { name: prepayment ? "Подтвердить предоплату" : "Проверить оплату", exact: true }).last();
   await open.click();

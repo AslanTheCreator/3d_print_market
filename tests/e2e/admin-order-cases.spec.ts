@@ -1,4 +1,4 @@
-import { checkCaseRefresh } from "./helpers/caseRefresh";
+import { checkCaseRefresh, createRefreshSession } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import { adminCaseFixture, setupAdmin } from "./helpers/admin";
 import { expectNoOverflow, fulfillJson, png } from "./helpers/mobileAccount";
@@ -14,8 +14,9 @@ async function fill(page: Page, outcome: OrderCaseResolutionOutcome = "REJECTED"
   await forms(page).getByRole("combobox", { name: "Исход", exact: true }).click(); await page.getByRole("option", { name: labels[outcome], exact: true }).click();
   await forms(page).getByLabel("Комментарий решения", { exact: true }).fill(comment);
 }
-async function setup(page: Page, baseURL?: string, kind: OrderCaseKind = "CANCELLATION_REQUEST", previous: OrderStatus = "AWAITING_PAYMENT", version = 1) {
+async function setup(page: Page, baseURL?: string, kind: OrderCaseKind = "CANCELLATION_REQUEST", previous: OrderStatus = "AWAITING_PAYMENT", version = 1, prepare?: () => Promise<void>) {
   const state = await setupAdmin(page, baseURL); state.cases = [adminCaseFixture(301, kind, previous)]; state.cases[0].orderCase!.version = version; state.orders[0].actualStatus = state.cases[0].orderStatus!;
+  await prepare?.();
   await page.goto("/admin/order-cases"); await open(page); return state;
 }
 async function close(page: Page, dirty = false) {
@@ -409,11 +410,15 @@ for (const width of [393, 1280]) test(`Drawer keyboard, dirty navigation, select
 });
 
 for (const command of ["resolve", "telegram-url"] as const) test(`F08-A ${command}: один запрос при refresh и reconnect`, async ({ page, baseURL }) => {
-  await setup(page, baseURL);
+  const session = createRefreshSession(page, baseURL!);
+  await setup(page, baseURL, undefined, undefined, undefined, session.prepare);
   if (command === "resolve") await fill(page);
   else await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/discuss");
   const button = command === "resolve" ? accept(page) : forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" });
-  await checkCaseRefresh(page, baseURL!, `**/order-cases/301/${command}?*`, command === "resolve" ? "POST" : "PUT", () => button.click());
+  await checkCaseRefresh(page, session, `**/order-cases/301/${command}?*`, command === "resolve" ? "POST" : "PUT", () => button.click());
+  await expect(drawer(page)).toBeVisible();
+  if (command === "resolve") await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
+  else await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/discuss");
 });
 
 for (const method of ["POST", "PUT"] as const) test(`F08-B ADMIN ${method}: HTTP 418 оставляет только GET даже после неудачной сверки`, async ({ page, baseURL }) => {

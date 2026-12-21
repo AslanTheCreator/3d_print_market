@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail } from "@/entities/order";
 import { fulfillJson, openPurchasesAfterLogin, orderFixture, png, recordCancellation, setupMobileAccount } from "./helpers/mobileAccount";
 import { orderCalculation } from "./helpers/orderCalculation";
+import { createRefreshSession } from "./helpers/caseRefresh";
 
 const reason = "Причина & ? + = / №1";
 const dialog = (page: Page) => page.getByRole("dialog");
@@ -14,7 +15,7 @@ const example = (id: number, state: "OPEN" | "RESOLVED", openedBy = 1): OrderCas
   sellerId: 10, buyerId: 1,
 });
 
-async function setup(page: Page, baseURL: string | undefined, kind: Kind, status = "AWAITING_PAYMENT_APPROVAL") {
+async function setup(page: Page, baseURL: string | undefined, kind: Kind, status = "AWAITING_PAYMENT_APPROVAL", prepare?: () => Promise<void>) {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(1, status, 1), paymentProofImageId: 55,
     canCancel: kind === "direct", hasConfirmedPayment: kind === "request",
@@ -50,6 +51,7 @@ async function setup(page: Page, baseURL: string | undefined, kind: Kind, status
     if (state.response === "408" || state.response === "503") return fulfillJson(route, {}, Number(state.response));
     return fulfillJson(route, state.response === "malformed" ? {} : url.pathname.endsWith("CANCELLED") ? 1 : 85);
   });
+  await prepare?.();
   await page.goto("/dashboard/purchase");
   await page.getByRole("button", { name: openLabel[kind], exact: true }).first().click();
   await dialog(page).getByLabel("Причина отмены").fill("  " + reason + "  ");
@@ -150,7 +152,9 @@ test("F06: принятое решение CANCELLED требует соглас
   state.cases.push(approved);
   await button(page, "Проверить результат").click();
   await expect(dialog(page).getByText(/Создание обращения подтверждено/)).toBeVisible();
-  await page.keyboard.press("Escape");
+  const close = button(page, "Закрыть окно отмены заказа");
+  await expect(close).toBeEnabled();
+  await close.press("Escape");
   await expect(dialog(page)).toBeHidden();
   await page.getByRole("button", { name: "Проверить отмену", exact: true }).first().click();
   await submitForm(page);
@@ -384,20 +388,18 @@ test("F06: Enter, requestSubmit и reconnect сохраняют одну поп�
 });
 
 for (const kind of ["direct", "request"] as const) {
-  test(`F06 ${kind}: refresh токена не повторяет POST`, async ({ page, context, baseURL }) => {
-    const state = await setup(page, baseURL, kind);
+  test(`F06 ${kind}: refresh токена не повторяет POST`, async ({ page, baseURL }) => {
+    const session = createRefreshSession(page, baseURL!);
+    const state = await setup(page, baseURL, kind, undefined, session.prepare);
     state.response = "expired";
-    await context.addCookies([{ name: "refresh_token", value: "fixture-refresh", url: baseURL! },
-      { name: "token_created_at", value: String(Date.now()), url: baseURL! }]);
-    let refreshes = 0;
-    await page.route("**/auth/refresh", route => {
-      if (route.request().method() !== "OPTIONS") refreshes++;
-      return fulfillJson(route, "renewed");
-    });
+    const before = await session.beforeRefresh();
     await button(page, submitLabel[kind]).click();
     await expect(dialog(page).getByText(/Сервер отклонил действие/)).toBeVisible();
     await expect(button(page, submitLabel[kind])).toBeEnabled();
-    expect(refreshes).toBe(1);
+    await session.expectRefreshed(before);
+    await session.reconnect();
+    await session.expectRefreshed(before);
+    await expect(dialog(page).getByLabel("Причина отмены")).toHaveValue("  " + reason + "  ");
     expect(state.writes).toHaveLength(1);
   });
 

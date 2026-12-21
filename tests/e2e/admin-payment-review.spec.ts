@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { adminReviewFixture } from "./helpers/adminPaymentReview";
+import { createRefreshSession } from "./helpers/caseRefresh";
 import { adminCaseFixture, adminOrderFixture, setupAdmin } from "./helpers/admin";
 import { fulfillJson } from "./helpers/mobileAccount";
 
@@ -244,19 +245,19 @@ for (const [status, code, rejected] of [
   });
 }
 
-test("admin token refresh does not replay the review POST", async ({ page, baseURL, context }) => {
-  const { state, posts, reason, sendBack, dialog } = await adminReviewFixture(page, baseURL);
-  await context.addCookies([{ name: "refresh_token", value: "fixture-refresh", url: baseURL! },
-    { name: "token_created_at", value: String(Date.now()), url: baseURL! }]);
-  await page.route("**/auth/refresh", route => route.fulfill({
-    status: route.request().method() === "OPTIONS" ? 204 : 200,
-    headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "POST, OPTIONS" },
-    contentType: "application/json", body: route.request().method() === "OPTIONS" ? "" : JSON.stringify("renewed"),
-  }));
+test("admin token refresh does not replay the review POST", async ({ page, baseURL }) => {
+  const session = createRefreshSession(page, baseURL!);
+  const { state, posts, reason, sendBack, dialog } = await adminReviewFixture(page, baseURL, false, false, session.prepare);
+  const before = await session.beforeRefresh();
   state.actionStatus = 401; state.reviewResponse = { code: "TOKEN_INVALID_OR_EXPIRED", message: "Токен истёк" };
   await reason.fill("Чек"); await sendBack.click();
   await expect(dialog.getByText("Токен истёк")).toBeVisible();
   await expect(sendBack).toBeEnabled();
+  await session.expectRefreshed(before);
+  await session.reconnect();
+  await session.expectRefreshed(before);
+  await expect(dialog).toBeVisible();
+  await expect(reason).toHaveValue("Чек");
   expect(posts.filter(path => path.includes("/payments/"))).toEqual(["/admin/actions/agents/2/orders/201/payments/review/return"]);
   expect(posts.filter(path => path === "/auth/refresh")).toHaveLength(1);
 });

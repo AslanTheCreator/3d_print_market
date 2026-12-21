@@ -52,6 +52,18 @@ async function ready(page: Page) {
   await expect(submit(page)).toBeEnabled();
 }
 
+async function reloadForBuyer(page: Page, buyer: number) {
+  await page.bringToFront();
+  const [profile] = await Promise.all([
+    page.waitForResponse(response => response.url() === apiUrl + "/auth/profile" &&
+      response.request().method() === "GET" &&
+      response.request().headers()["authorization"] === `Bearer ${checkoutFixtureToken(buyer)}`),
+    page.reload({ waitUntil: "domcontentloaded" }),
+  ]);
+  expect(profile.ok()).toBe(true);
+  expect(await profile.json()).toMatchObject({ id: buyer });
+}
+
 function requestSnapshot(route: Route) {
   const headers = expectCheckoutHeaders(route);
   return { body: route.request().postData(), key: headers["idempotency-key"],
@@ -245,7 +257,7 @@ test("logout in another tab strips the committed snapshot before the paused POST
   await expect(page.getByRole("textbox", { name: "Комментарий к заказу" })).toHaveCount(0);
   expect(posts).toBe(0);
   await context.addCookies([{ name: "access_token", value: checkoutFixtureToken(owner), url: baseURL! }]);
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await reloadForBuyer(page, owner);
   await expect(page.getByText(key)).toBeVisible();
   await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Завершить сверку" })).toBeDisabled();
@@ -271,7 +283,7 @@ test("a new JWT owner in another tab cannot send the paused buyer's snapshot", a
   await neighbor.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(owner + 1), url: baseURL! }]);
   await page.evaluate(() => (window as PausedWindow).releaseCheckoutCommit?.());
   state.switchBuyer();
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await reloadForBuyer(page, owner + 1);
   await expect(page.getByRole("heading", { name: "Оформление заказа" })).toBeVisible();
   expect(posts).toBe(0);
   expect((await readJournal(page))[0].entry.kind).toBe("pending");

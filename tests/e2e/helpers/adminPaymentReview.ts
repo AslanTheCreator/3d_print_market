@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { adminOrderFixture, setupAdmin } from "./admin";
 
-export async function adminReviewFixture(page: Page, baseURL: string | undefined, prepayment = false, agentPage = false) {
+export async function adminReviewFixture(page: Page, baseURL: string | undefined, prepayment = false, agentPage = false, prepare?: () => Promise<void>) {
   const state = await setupAdmin(page, baseURL);
   const order = adminOrderFixture(201, prepayment ? "AWAITING_PREPAYMENT_APPROVAL" : "AWAITING_PAYMENT_APPROVAL");
   order.paymentProofImageId = 77;
@@ -9,6 +9,7 @@ export async function adminReviewFixture(page: Page, baseURL: string | undefined
   state.reviewHistory[201] = [];
   const posts: string[] = [];
   page.on("request", req => { if (req.method() === "POST") posts.push(new URL(req.url()).pathname); });
+  await prepare?.();
   await page.goto(agentPage ? `/admin/agents/2?tab=orders&status=${order.actualStatus}` : `/admin/orders?status=${order.actualStatus}`);
   await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   await page.getByRole("button", { name: prepayment ? "Подтвердить предоплату" : "Проверить оплату" }).click();

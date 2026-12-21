@@ -1,4 +1,4 @@
-import { checkCaseRefresh } from "./helpers/caseRefresh";
+import { checkCaseRefresh, createRefreshSession } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail } from "@/entities/order";
 import { fulfillJson, orderFixture, setupMobileAccount, png, expectNoOverflow } from "./helpers/mobileAccount";
@@ -28,7 +28,7 @@ const unmount = async (page: Page, paymentState: "closed" | "open" = "closed") =
   await expect(paymentIncludingHidden).toHaveCount(0);
 };
 
-async function setup(page: Page, baseURL?: string, role: "purchase" | "sales" = "purchase", otherOrder = false) {
+async function setup(page: Page, baseURL?: string, role: "purchase" | "sales" = "purchase", otherOrder = false, prepare?: () => Promise<void>) {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(1, "DISPUTED", 1), paymentProofImageId: 77 };
   if (role === "sales") { order.product.sellerId = 1; order.userInfo.id = 10; }
@@ -84,6 +84,7 @@ async function setup(page: Page, baseURL?: string, role: "purchase" | "sales" = 
     if (path === "/images" && request.method() === "DELETE") state.deletes++;
     if (path === "/images" && request.method() === "GET") state.imageReads++;
   });
+  await prepare?.();
   await page.goto(`/dashboard/${role}`); await openDetails(page);
   return Object.assign(state, { recordProof: record });
 }
@@ -196,9 +197,11 @@ for (const mode of ["resolution during upload", "unmount during upload", "prefli
 });
 
 test("F08-A предъявление доказательства не повторяется после refresh", async ({ page, baseURL }) => {
-  const state = await setup(page, baseURL);
+  const session = createRefreshSession(page, baseURL!);
+  const state = await setup(page, baseURL, "purchase", false, session.prepare);
   await fill(page);
-  await checkCaseRefresh(page, baseURL!, "**/order/1/dispute/payment-evidence", "POST", () => submit(page).click());
+  await checkCaseRefresh(page, session, "**/order/1/dispute/payment-evidence", "POST", () => submit(page).click());
+  await expect(payment(page).getByLabel("Комментарий к подтверждению (необязательно)")).toHaveValue(comment);
   expect(state.uploads).toBe(1);
 });
 

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { fulfillJson, setupMobileAccount } from "./helpers/mobileAccount";
 import { reviewFixture } from "./helpers/sellerPaymentReview";
+import { createRefreshSession } from "./helpers/caseRefresh";
 
 for (const stage of ["full", "prepayment"]) for (const action of ["approve", "return"]) {
   test(`${action} ${stage} reserves both decisions and reconciles the server result`, async ({ page, baseURL }) => {
@@ -111,24 +112,21 @@ test("409 stale forbids a second POST until the changed receipt is inspected", a
   expect(fixture.posts).toHaveLength(1);
 });
 
-test("HTTP 401 refresh never replays review", async ({ page, context, baseURL }) => {
-  const { fixture, dialog, checkbox, approve } = await reviewFixture(page, baseURL);
-  await context.addCookies([{ name: "refresh_token", value: "fixture-refresh", url: baseURL! },
-    { name: "token_created_at", value: String(Date.now()), url: baseURL! }]);
-  let refreshes = 0;
-  await page.route("**/auth/refresh", route => {
-    if (route.request().method() !== "OPTIONS") refreshes++;
-    return route.fulfill({ status: route.request().method() === "OPTIONS" ? 204 : 200,
-      headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" },
-      contentType: "application/json", body: route.request().method() === "OPTIONS" ? "" : JSON.stringify("renewed") });
-  });
+test("HTTP 401 refresh never replays review", async ({ page, baseURL }) => {
+  const session = createRefreshSession(page, baseURL!);
+  const { fixture, dialog, checkbox, approve } = await reviewFixture(page, baseURL, false, undefined, false, session);
+  const before = await session.beforeRefresh();
   fixture.responseStatus = 401;
   fixture.responseBody = { code: "TOKEN_INVALID_OR_EXPIRED", message: "Токен истёк" };
   await checkbox.check();
   await approve.click();
   await expect(dialog.getByText("Токен истёк")).toBeVisible();
   await expect(approve).toBeEnabled();
-  expect(refreshes).toBe(1);
+  await session.expectRefreshed(before);
+  await session.reconnect();
+  await session.expectRefreshed(before);
+  await expect(dialog).toBeVisible();
+  await expect(checkbox).toBeChecked();
   expect(fixture.posts).toHaveLength(1);
 });
 

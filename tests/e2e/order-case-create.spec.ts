@@ -1,4 +1,4 @@
-import { checkCaseRefresh } from "./helpers/caseRefresh";
+import { checkCaseRefresh, createRefreshSession } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail, OrderCaseKind } from "@/entities/order";
 import { fulfillJson, orderFixture, png, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
@@ -144,7 +144,7 @@ test("F08-A: только полная история заказа подтве�
   expect(state.posts).toHaveLength(1);
 });
 
-async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKind, role: "purchase" | "sales" = "purchase") {
+async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKind, role: "purchase" | "sales" = "purchase", prepare?: () => Promise<void>) {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(1, kind === "PAYMENT_APPEAL" ? "CANCELLED" : "AWAITING_PAYMENT", 1), paymentProofImageId: kind === "DISPUTE" ? 55 : null };
   if (role === "sales") order.product.sellerId = 1;
@@ -178,6 +178,7 @@ async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKin
     return fulfillJson(route, [100 + state.uploads.length]);
   });
   page.on("request", request => { if (request.method() === "DELETE" && new URL(request.url()).pathname === "/images") state.deletes++; });
+  await prepare?.();
   await page.goto(`/dashboard/${role}`); await openDetails(page);
   return state;
 }
@@ -369,12 +370,14 @@ test("unmount during upload saves the returned ID and stops before POST until ex
 
 for (const operation of ["DISPUTE", "PAYMENT_APPEAL", "upload"] as const) test(`F08-A ${operation}: один POST после refresh и reconnect`, async ({ page, baseURL }) => {
   const kind = operation === "upload" ? "DISPUTE" : operation;
-  const state = await setup(page, baseURL, kind);
+  const session = createRefreshSession(page, baseURL!);
+  const state = await setup(page, baseURL, kind, "purchase", session.prepare);
   await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
   await form(page).getByLabel("Комментарий обращения").fill(comment);
   if (operation === "upload") await form(page).getByLabel("Доказательства обращения").setInputFiles(files[0]);
   const path = { DISPUTE: "**/order/orders/1/DISPUTED?*", PAYMENT_APPEAL: "**/order/1/payment-appeal?*", upload: "**/images?tag=ORDER&entityId=1" };
-  await checkCaseRefresh(page, baseURL!, path[operation], "POST", () => submit(page).click());
+  await checkCaseRefresh(page, session, path[operation], "POST", () => submit(page).click());
+  await expect(form(page).getByLabel("Комментарий обращения")).toHaveValue(comment);
   if (operation === "upload") expect(state.posts).toHaveLength(0);
 });
 
