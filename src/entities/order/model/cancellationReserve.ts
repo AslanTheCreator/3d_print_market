@@ -36,7 +36,14 @@ interface CaseWriteContext {
   buyerId?: number;
 }
 
+export function promoCancellationReserved(client: QueryClient, scope: PrivateScope, id: number) {
+  const group = client.getQueryData<{ groupOwner?: number; intent?: { group?: unknown[] }; recovery?: string; busy?: boolean }>(
+    scope.key(orderQueryKeys.cancelAttempt(id)));
+  return !!((group?.groupOwner || group?.intent?.group) && (group.busy || group.recovery !== "none"));
+}
+
 export function orderCaseWriteBlocked(client: QueryClient, scope: PrivateScope, id: number, context: CaseWriteContext = {}) {
+  if (promoCancellationReserved(client, scope, id)) return true;
   const evidence = orderCaseEvidence(client, scope, id);
   const sameParties = (facts?: { sellerId?: number | null; buyerId?: number | null }) =>
     (context.sellerId == null || facts?.sellerId == null || facts.sellerId === context.sellerId) &&
@@ -70,6 +77,8 @@ export function competingOrderWrite(client: QueryClient, scope: PrivateScope, id
     return job && (job.busy || job.phase !== "idle");
   });
   const admin = state(["adminOrderCancel", seller, id]);
-  return !!(review || payment || delivery || admin?.busy || (admin?.accepted && (own?.create !== "PAYMENT_APPEAL" || !admin.reconciled)) || admin?.unknown ||
+  const confirming = client.isMutating({ mutationKey: scope.key(orderQueryKeys.sellerConfirmation("order")),
+    predicate: mutation => (mutation.state.variables as { orderId?: number } | undefined)?.orderId === id });
+  return !!(review || payment || delivery || confirming || admin?.busy || (admin?.accepted && (own?.create !== "PAYMENT_APPEAL" || !admin.reconciled)) || admin?.unknown ||
     evidenceReserved(client, scope, id, own?.evidenceOwner) || (own?.create === undefined && creationReserved(client, scope, id)));
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { orderCaseWriteBlocked, getOrderStatusMeta, hasTermsVersion, readParticipantOrders, shareOrderRows, orderQueryKeys, useCancelOrder } from "@/entities/order";
 import type { ListOrdersDto, OrderCancel, OrderStatus } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -148,6 +149,14 @@ export const useOrderCancelAction = ({
       if (!dispatched) return;
       // Ошибка показана уведомлением; caller сохраняет ввод для повтора.
       if (!scope.isCurrent()) return;
+      if (error instanceof ApiError && isAxiosError(error.originalError) && error.statusCode === 409 &&
+        error.originalError.response?.status === 409 &&
+        (error.code === "ORDER_PROMO_GROUP_REQUIRED" || error.code === "ORDER_PROMO_GROUP_CANNOT_CANCEL")) {
+        queryClient.setQueryData(actionKey, { ...getState(), recovery: "none", message: "Обновите данные группы промокода.",
+          proposal: { checkoutId: null, reason: params.comment.trim(), phase: error.code === "ORDER_PROMO_GROUP_REQUIRED" ? "required" : "cannot",
+            members: [], canConfirm: false, canRequest: false } });
+        return;
+      }
       if (isCurrent()) showNotification("Не удалось подтвердить отмену заказа. Проверяем результат.", "error");
       const rejected = error instanceof ApiError && !!error.statusCode && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
       update({ recovery: rejected ? "rejected" : "unknown" });

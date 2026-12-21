@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { OrderCancel } from "../model/types";
 import { orderApi } from "../api/orderApi";
 import { orderQueryKeys } from "./queryKeys";
+import { promoCancellationReserved } from "./cancellationReserve";
 
 const invalidateOrdersLists = (
   queryClient: ReturnType<typeof useQueryClient>,
@@ -39,7 +40,10 @@ export const useConfirmOrderBySeller = () => {
     }: {
       orderId: number;
       comment?: string;
-    }) => orderApi.confirmOrderBySeller(orderId, comment),
+    }) => {
+      if (promoCancellationReserved(queryClient, scope, orderId)) throw new Error("Проверяется групповая отмена заказа");
+      return orderApi.confirmOrderBySeller(orderId, comment);
+    },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
     onError: logMutationError("Ошибка подтверждения заказа продавцом:"),
   });

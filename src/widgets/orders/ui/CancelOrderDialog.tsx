@@ -17,7 +17,7 @@ import {
 } from "@mui/material";
 import { Close, Cancel, Warning } from "@mui/icons-material";
 import {
-  OrderCalculationSummary,
+  OrderCalculationSummary, getOrderStatusMeta, promoCancellationMode,
   cancellationSnapshot, customerCancellation, useOrderCasesQuery, type CustomerCancellation, type OrderCaseDetail,
   type ListOrdersModel,
 } from "@/entities/order";
@@ -69,19 +69,26 @@ function BuyerCancelDialog(props: CancelOrderDialogProps) {
 
 function SellerCancelWithAction(props: CancelOrderDialogProps) {
   const action = useOrderCancelAction(props);
-  return <SellerCancelDialog {...props} cancelOrderAction={action} />;
+  const promoAction = useBuyerCancellation(props.order, props.open, "seller");
+  return <SellerCancelDialog {...props} cancelOrderAction={props.order.promotion || promoAction.hasPromoState ? promoAction : action} />;
 }
 
-export function SellerCancelDialog(props: CancelOrderDialogProps & { cancelOrderAction: ReturnType<typeof useOrderCancelAction> }) {
-  return <CancelForm {...props} ready mode={props.order.actualStatus === "BOOKED" ? "direct" : "unavailable"} />;
+type CancelAction = ReturnType<typeof useBuyerCancellation> | Omit<ReturnType<typeof useOrderCancelAction>, "caseBlocked">;
+
+export function SellerCancelDialog(props: CancelOrderDialogProps & { cancelOrderAction: CancelAction }) {
+  const mode = "proposal" in props.cancelOrderAction ? promoCancellationMode(props.order, "seller") :
+    props.order.actualStatus === "BOOKED" ? "direct" : "unavailable";
+  return <CancelForm {...props} ready mode={mode} />;
 }
 
 const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancelOrderAction, ready, mode, openCase, historyError, retryHistory }:
-  CancelOrderDialogProps & { cancelOrderAction: Omit<ReturnType<typeof useOrderCancelAction>, "caseBlocked">; ready: boolean; mode: CustomerCancellation;
+  CancelOrderDialogProps & { cancelOrderAction: CancelAction; ready: boolean; mode: CustomerCancellation;
     openCase?: OrderCaseDetail; historyError?: boolean; retryHistory?: () => void }) => {
   const actionsAvailable = useOrderActionsAvailable(order.orderId);
   const lock = useRef(false);
   const buyer = userRole === "customer";
+  const promoAction = "proposal" in cancelOrderAction ? cancelOrderAction : undefined;
+  const proposal = promoAction?.proposal;
   const consentCurrent = !buyer || consent === cancellationSnapshot(order);
   const request = mode === "request";
   const { reason, comment } = cancelOrderAction.draft;
@@ -115,7 +122,16 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
   };
 
   const minimum = buyer ? 1 : 3;
-  const canCancel = ready && consentCurrent && actionsAvailable && !cancelOrderAction.reviewBlocked && (mode === "direct" || request) && !cancelOrderAction.isAccepted && !cancelOrderAction.requiresCheck && reason.trim().length >= minimum && !cancelOrderAction.isPending;
+  const canCancel = !proposal && ready && consentCurrent && actionsAvailable && !cancelOrderAction.reviewBlocked && (mode === "direct" || request) && !cancelOrderAction.isAccepted && !cancelOrderAction.requiresCheck && reason.trim().length >= minimum && !cancelOrderAction.isPending;
+
+  const confirmGroup = async (kind: "direct" | "request") => {
+    if (!promoAction || !proposal || !open || !actionsAvailable || lock.current || cancelOrderAction.isPending ||
+        (kind === "direct" ? !proposal.canConfirm : !proposal.canRequest)) return;
+    lock.current = true;
+    const generation = lifecycle.generation;
+    try { await promoAction.confirmProposal(kind, () => { if (lifecycle.isCurrent(generation)) onClose(); }); }
+    finally { lock.current = false; }
+  };
 
   const handleCheckResult = () => {
     const generation = lifecycle.generation;
@@ -126,7 +142,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
 
   return (
     <>
-      {!open && (buyer || order.actualStatus !== "BOOKED") && cancelOrderAction.requiresCheck && (
+      {!open && (buyer || order.actualStatus !== "BOOKED" || promoAction?.hasPromoState) && cancelOrderAction.requiresCheck && (
         <Button disabled={cancelOrderAction.isPending} onClick={handleCheckResult}>Проверить результат отмены</Button>
       )}
     <Dialog
@@ -184,6 +200,19 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
           <OrderCalculationSummary order={order} />
         </Paper>
 
+        {proposal && <Stack spacing={1.5} sx={{ mb: 2 }} data-testid="promo-cancel-group">
+          <Alert severity="warning">{proposal.phase === "cannot" ? "Сервер отклонил отмену всей группы." :
+            "Отдельная отмена нарушает условия промокода. Подтвердите отмену всей группы."}</Alert>
+          <Typography>Причина: {proposal.reason}</Typography>
+          {proposal.members.map(({ row, historical, eligible }) => <Paper key={row.orderId} variant="outlined" sx={{ p: 1.5, overflowWrap: "anywhere" }}>
+            <Typography fontWeight={600}>Заказ №{row.orderId} — {row.product.name}</Typography>
+            <Typography variant="body2">{getOrderStatusMeta(row.actualStatus).label} · {historical ? "Не входит в отмену" : eligible ? "Входит в группу" : "Отмена недоступна"}</Typography>
+            <OrderCalculationSummary order={row} />
+          </Paper>)}
+          <Button onClick={() => void promoAction?.refreshProposal()} disabled={cancelOrderAction.isPending}>Обновить состав группы</Button>
+          {proposal.canRequest && <Button variant="outlined" disabled={!actionsAvailable || cancelOrderAction.isPending}
+            onClick={() => void confirmGroup("request")}>Запросить отмену текущего заказа</Button>}
+        </Stack>}
         {/* Предупреждение */}
         {(mode === "direct" || request) && <Alert severity="warning" icon={<Warning />} sx={{ mb: 3 }}>
           <Typography variant="body2">
@@ -201,7 +230,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
               <Chip
                 key={quickReason}
                 label={quickReason}
-                disabled={cancelOrderAction.isPending}
+                disabled={cancelOrderAction.isPending || !!proposal}
                 onClick={() => handleQuickReasonClick(quickReason)}
                 variant={reason === quickReason ? "filled" : "outlined"}
                 color={reason === quickReason ? "primary" : "default"}
@@ -227,7 +256,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
               ? "Минимум 3 символа"
               : "Обязательное поле"
           }
-          disabled={cancelOrderAction.isPending}
+          disabled={cancelOrderAction.isPending || !!proposal}
         />
 
         {/* Дополнительный комментарий */}
@@ -240,7 +269,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           sx={{ mb: 1 }}
-          disabled={cancelOrderAction.isPending}
+          disabled={cancelOrderAction.isPending || !!proposal}
         />
       </DialogContent>
 
@@ -248,7 +277,8 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
         <Button onClick={handleClose} disabled={cancelOrderAction.isPending}>
           Назад
         </Button>
-        <Button
+        {proposal ? <Button variant="contained" color="error" disabled={!proposal.canConfirm || !actionsAvailable || cancelOrderAction.isPending}
+          onClick={() => void confirmGroup("direct")}>Отменить всю группу</Button> : <Button
           type="submit"
           variant="contained"
           color="error"
@@ -256,7 +286,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
           startIcon={cancelOrderAction.isPending ? null : <Cancel />}
         >
           {cancelOrderAction.isPending ? "Отмена..." : request ? "Отправить запрос на отмену" : "Отменить заказ"}
-        </Button>
+        </Button>}
       </DialogActions>
       </Box>
     </Dialog>

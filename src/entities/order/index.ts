@@ -99,5 +99,7 @@ export type { AdminOrderAction, AdminOrderDto, AdminOrderFilter } from "./model/
 export { customerCancellation, cancellationSnapshot, type CustomerCancellation } from "./lib/customerCancellation";
 export { orderCaseWriteBlocked, cancellationReserved, competingOrderWrite } from "./model/cancellationReserve";
 export { postCustomerCancellation } from "./api/customerCancellationApi";
+export { promoCheckoutId, matchesPromoParty, promoCancellationMode, canRequestPromoCancellation, promoGroupRows, promoGroupMember, promoGroupConfirmed } from "./lib/promoCancellation";
+export type { CancellationRole, PromoParty, PromoGroupMember } from "./lib/promoCancellation";
 export { checkoutMinorUnits, formatCheckoutMoney, isCheckoutQuoteHeader, parseCheckoutQuote, positiveId } from "./model/checkoutQuote";
 export type { CheckoutActor, CheckoutQuote, CheckoutQuoteItem, CheckoutQuoteLine } from "./model/checkoutQuote";

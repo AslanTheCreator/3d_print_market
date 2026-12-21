@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
+import { buyerOrderFixture, fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 import { setupSettingsAccount } from "./helpers/settingsAccount";
 
 const api = "http://127.0.0.1:9";
@@ -151,6 +151,45 @@ test("QA-02 ADMIN to USER revokes the already open administrative page", async (
   await login(neighbor, "b");
   await expect(page.getByText("Доступ разрешён только администратору.")).toBeVisible();
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
+});
+
+test("F18 delayed group cancellation response stays in the source account", async ({ page, context }) => {
+  const neighbor = await openSession(page, context);
+  const promotion = { code: "PRIVATE-F18", originalGoodsAmount: "4500.00", discountAmount: "500.00",
+    checkoutId: "2a957f1c-ec13-4c35-aaa2-ff758b175e87" };
+  const orders = [ { ...buyerOrderFixture(101, "BOOKED", 20), promotion }, { ...buyerOrderFixture(102, "BOOKED", 19), promotion } ];
+  const current = { ...buyerOrderFixture(201, "BOOKED", 20), product: { ...accountB.product, sellerId: 10 } };
+  await page.route(api + "/order/customer", route => fulfillJson(route,
+    route.request().headers().authorization === "Bearer access-A" ? orders : [current]));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let writes = 0;
+  let finished = false;
+  await page.route("**/order/101/CANCELLED", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    writes++;
+    if (!route.request().postDataJSON().cancelPromoGroup) return fulfillJson(route, { code: "ORDER_PROMO_GROUP_REQUIRED", message: "Группа" }, 409);
+    await gate;
+    await fulfillJson(route, 101).catch(() => {});
+    finished = true;
+  });
+  try {
+    await page.goto("/dashboard/purchase");
+    await page.getByRole("button", { name: "Отменить", exact: true }).first().click();
+    const form = page.getByRole("dialog");
+    await form.getByLabel("Причина отмены").fill("Отмена F18");
+    await form.getByRole("button", { name: "Отменить заказ", exact: true }).click();
+    await form.getByRole("button", { name: "Отменить всю группу" }).click();
+    await expect.poll(() => writes).toBe(2);
+    await neighbor.getByRole("button", { name: "Выход", exact: true }).click();
+    await expect(neighbor).toHaveURL(/\/auth\/login/);
+    await login(neighbor, "b");
+    await expect(page.getByRole("link", { name: "Профиль", exact: true })).toHaveAttribute("href", "/dashboard");
+    release();
+    await expect.poll(() => finished).toBe(true);
+    await expect(page.getByText(/PRIVATE-F18|Группа заказов отменена/)).toHaveCount(0);
+    expect(writes).toBe(2);
+  } finally { release(); }
 });
 
 test("F17 delayed private promotion snapshot cannot appear in another account", async ({page, context}) => {

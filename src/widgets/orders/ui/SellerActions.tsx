@@ -9,7 +9,7 @@ import {
   useOrderConfirmationAction,
 } from "@/features/order-confirmation";
 import { SellerPaymentReview } from "@/features/order-payment";
-import { useOrderCancelAction } from "@/features/order-cancel";
+import { useBuyerCancellation, useOrderCancelAction } from "@/features/order-cancel";
 import { SellerCancelDialog } from "./CancelOrderDialog";
 import ShippingDialog from "./ShippingDialog";
 
@@ -26,6 +26,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 
   const cancelAction = useOrderCancelAction({ order, userRole: "seller" });
+  const promoAction = useBuyerCancellation(order, cancelDialogOpen, "seller");
   const cancelBlocked = cancelAction.caseBlocked && !cancelAction.requiresCheck;
   const confirmationAction = useOrderConfirmationAction();
   const isPreorder = order.product.availability === "PREORDER";
@@ -106,7 +107,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
         order={order}
       />
 
-      <SellerCancelDialog cancelOrderAction={cancelAction}
+      <SellerCancelDialog cancelOrderAction={order.promotion || promoAction.hasPromoState ? promoAction : cancelAction}
         open={cancelDialogOpen}
         onClose={() => setCancelDialogOpen(false)}
         order={order}

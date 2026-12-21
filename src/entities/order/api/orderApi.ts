@@ -75,6 +75,7 @@ export const orderApi = {
     const { data } = await authClient.post<number>(
       `${API_URL}/${orderId}/CANCELLED`,
       orderData,
+        { replayAfterRefresh: false },
     );
     return data;
   },
