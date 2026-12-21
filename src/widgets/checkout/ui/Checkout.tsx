@@ -26,9 +26,6 @@ import {
   ShoppingCartOutlined,
   StorefrontOutlined,
   FavoriteBorderOutlined,
-  CheckCircleOutline,
-  Receipt,
-  Home,
 } from "@mui/icons-material";
 
 const Checkout = () => {
@@ -71,36 +68,13 @@ const Checkout = () => {
   });
 
   const [resultDialogOpen, setResultDialogOpen] = useState(false);
-  const [orderCompleted, setOrderCompleted] = useState(false);
-  const [hasCompletedPrepayment, setHasCompletedPrepayment] = useState(false);
-  const [lastResultHasPrepayment, setLastResultHasPrepayment] = useState(false);
-  const [lastResult, setLastResult] = useState<CheckoutResult | null>(null);
-
-  const rememberSuccessfulOrders = (result: CheckoutResult) => {
-    const hasPrepayment = result.success.some(order => order.hasPrepayment);
-
+  const handleSuccess = (result: CheckoutResult) => {
     if (result.success.length > 0) {
       setCompleted({ cartUpdatedAt, ids: new Set(result.success.filter(order => !order.cartItemChanged).map(order => order.productId)) });
     }
-
-    if (hasPrepayment) {
-      setHasCompletedPrepayment(true);
-    }
-
-    return hasPrepayment;
   };
-
-  const handleSuccess = (result: CheckoutResult) => {
-    setLastResultHasPrepayment(rememberSuccessfulOrders(result));
+  const handleError = () => {
     setResultDialogOpen(true);
-    setOrderCompleted(true);
-    setLastResult(result);
-  };
-
-  const handleError = (result: CheckoutResult) => {
-    setLastResultHasPrepayment(false);
-    setResultDialogOpen(true);
-    setLastResult(result);
   };
 
   const booking = useOrderCreateSubmit({
@@ -123,10 +97,6 @@ const Checkout = () => {
   const handleCloseResultDialog = () => {
     setResultDialogOpen(false);
     booking.clearResult();
-
-    if (lastResult?.successCount === lastResult?.totalCount && !lastResult?.success.some(item => item.cartItemChanged)) {
-      router.push("/dashboard/purchase");
-    }
   };
 
   const handleGoHome = () => {
@@ -146,25 +116,54 @@ const Checkout = () => {
     </Alert>;
   }
 
-  if (booking.recovery && !booking.isSubmitting && !orderCompleted) {
+  const result = booking.submitResult;
+  if (result && result.successCount > 0 && result.successCount === result.totalCount) {
+    const hasRemaining = checkoutCartItems.length > 0 || unconfirmedEdits.length > 0;
+    const cartPending = booking.isSubmitting || isCartFetching || isCartLoading;
+    return <OrderSuccessState
+      orderCount={result.successCount}
+      hasPrepayment={result.success.some(order => order.hasPrepayment)}
+      onGoToOrders={handleGoToOrders}
+      onGoHome={handleGoHome}
+      onReturnToCart={!cartPending && hasRemaining ? booking.clearResult : undefined}
+      notice={(cartPending || isCartError || booking.message || booking.recovery) && <Stack spacing={1} sx={{ width: "100%", textAlign: "left" }}>
+        {cartPending && <Alert severity="info" role="status">Обновляем корзину. Заказы уже подтверждены.</Alert>}
+        {isCartError && <Alert severity="warning" action={<Button color="inherit" disabled={cartPending}
+          onClick={() => void refetchCart()}>Обновить</Button>}>
+          Не удалось обновить корзину после оформления.
+        </Alert>}
+        {booking.message && <Alert severity="warning" action={<Button color="inherit" disabled={booking.isSubmitting}
+          onClick={booking.reloadJournal}>Проверить</Button>}>{booking.message}</Alert>}
+        {booking.recovery && !booking.isSubmitting && <Alert severity="warning" action={<Button color="inherit"
+          onClick={booking.clearResult}>Перейти к сверке</Button>}>
+          Запись о попытке оформления требует сверки.
+        </Alert>}
+      </Stack>}
+    />;
+  }
+
+  if (booking.recovery && !booking.isSubmitting) {
     return <CheckoutRecovery key={booking.recovery.key ?? booking.recovery.reason}
       recovery={booking.recovery} isSubmitting={booking.isSubmitting}
       message={booking.message} onRetry={() => void booking.retry()}
       onResolve={() => void booking.resolve()} onGoToOrders={handleGoToOrders} />;
   }
-  if (booking.recovery && booking.isSubmitting && checkoutCartItems.length === 0 && !orderCompleted) {
+  if (booking.recovery && booking.isSubmitting && checkoutCartItems.length === 0) {
     return (
       <Alert severity="info" role="status">Оформляем заказы…</Alert>
     );
   }
 
+  const errorDialog = <CheckoutResultDialog open={resultDialogOpen} result={booking.submitResult}
+    onClose={handleCloseResultDialog} onGoHome={handleGoHome} />;
+
   // Загрузка корзины
   if (isCartError && cartItems === undefined) {
-    return <ErrorState type="cart" onRetry={() => void refetchCart()} />;
+    return <><ErrorState type="cart" onRetry={() => void refetchCart()} />{errorDialog}</>;
   }
 
   if (isCartLoading || cartItems === undefined) {
-    return <CheckoutSkeleton />;
+    return <><CheckoutSkeleton />{errorDialog}</>;
   }
 
   const draftNotice = unconfirmedEdits.length > 0 && (
@@ -183,62 +182,13 @@ const Checkout = () => {
     </Alert>
   );
 
-  // После успешного оформления — показываем OrderSuccessState вместо пустой корзины
-  if (checkoutCartItems.length === 0 && orderCompleted && !draftNotice) {
-    if (hasCompletedPrepayment) {
-      return (
-        <EmptyPageState
-          icon={
-            <CheckCircleOutline
-              sx={{
-                fontSize: { xs: 56, sm: 68 },
-                color: "success.main",
-              }}
-            />
-          }
-          title="Заказы оформлены!"
-          description="Заказы успешно созданы. Для заказов с предоплатой продавец сначала подтвердит заказ, после чего вам потребуется внести предоплату и затем оплатить остаток."
-          actions={[
-            {
-              label: "Мои покупки",
-              icon: <Receipt />,
-              onClick: handleGoToOrders,
-            },
-            {
-              label: "На главную",
-              icon: <Home />,
-              onClick: handleGoHome,
-              variant: "outlined",
-            },
-          ]}
-          tips={{
-            title: "Что дальше с заказом",
-            items: [
-              "Дождитесь подтверждения заказа продавцом",
-              "Внесите предоплату на следующем этапе",
-              "После подтверждения предоплаты оплатите остаток",
-            ],
-          }}
-        />
-      );
-    }
-
-    return (
-      <OrderSuccessState
-        orderCount={lastResult?.successCount ?? 0}
-        onGoToOrders={handleGoToOrders}
-        onGoHome={handleGoHome}
-      />
-    );
-  }
-
   if (checkoutCartItems.length === 0 && !draftNotice && booking.isCheckingJournal && !isCurrentUserError) {
-    return <CheckoutSkeleton />;
+    return <><CheckoutSkeleton />{errorDialog}</>;
   }
 
   if (checkoutCartItems.length === 0 && !draftNotice && !booking.message) {
     return (
-      <EmptyPageState
+      <><EmptyPageState
         icon={
           <ShoppingCartOutlined
             sx={{
@@ -270,7 +220,7 @@ const Checkout = () => {
             "Используйте поиск для быстрого нахождения нужного товара",
           ],
         }}
-      />
+      />{errorDialog}</>
     );
   }
 
@@ -299,18 +249,11 @@ const Checkout = () => {
         preview={booking.preview}
         canBook={booking.ready}
         isSubmitting={booking.isSubmitting}
-        onSubmit={() => { setOrderCompleted(false); void booking.handleSubmit(); }}
+        onSubmit={() => void booking.handleSubmit()}
         onRetryStockValidation={() => void refetchCart()}
       />
 
-      <CheckoutResultDialog
-        open={resultDialogOpen}
-        result={booking.submitResult}
-        onClose={handleCloseResultDialog}
-        onGoHome={handleGoHome}
-        onGoToOrders={handleGoToOrders}
-        hasPrepaymentSuccess={lastResultHasPrepayment}
-      />
+      {errorDialog}
     </>
   );
 };

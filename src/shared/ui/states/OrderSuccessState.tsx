@@ -1,195 +1,54 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import {
-  Box,
-  Container,
-  Typography,
-  Stack,
-  Button,
-  useTheme,
-  alpha,
-  Fade,
-  Grow,
-} from "@mui/material";
-import {
-  CheckCircleOutline,
-  Receipt,
-  Home,
-  LocalShipping,
-} from "@mui/icons-material";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Box, Button, Container, Stack, Typography, alpha, useTheme } from "@mui/material";
+import { CheckCircleOutline, Home, Receipt, ShoppingCartOutlined } from "@mui/icons-material";
 
 interface OrderSuccessStateProps {
-  orderCount?: number;
+  orderCount: number;
+  hasPrepayment: boolean;
   onGoToOrders: () => void;
   onGoHome: () => void;
+  onReturnToCart?: () => void;
+  notice?: ReactNode;
 }
 
-export const OrderSuccessState: React.FC<OrderSuccessStateProps> = ({
-  orderCount = 1,
-  onGoToOrders,
-  onGoHome,
-}) => {
+export function OrderSuccessState({ orderCount, hasPrepayment, onGoToOrders, onGoHome, onReturnToCart, notice }: OrderSuccessStateProps) {
   const theme = useTheme();
-  const [showContent, setShowContent] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setShowContent(true), 150);
-    return () => clearTimeout(timer);
-  }, []);
+  useEffect(() => { heading.current?.focus(); }, []);
 
   return (
-    <Container maxWidth="sm" sx={{ py: { xs: 4, sm: 6 } }}>
-      <Fade in timeout={600}>
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            textAlign: "center",
-          }}
-        >
-          {/* Анимированная иконка успеха */}
-          <Grow in timeout={800}>
-            <Box
-              sx={{
-                width: { xs: 100, sm: 120 },
-                height: { xs: 100, sm: 120 },
-                borderRadius: "50%",
-                bgcolor: alpha(theme.palette.success.main, 0.1),
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                mb: 3,
-              }}
-            >
-              <CheckCircleOutline
-                sx={{
-                  fontSize: { xs: 56, sm: 68 },
-                  color: theme.palette.success.main,
-                }}
-              />
-            </Box>
-          </Grow>
-
-          {/* Текстовый блок */}
-          <Fade in={showContent} timeout={500}>
-            <Stack spacing={1.5} alignItems="center" sx={{ mb: 4 }}>
-              <Typography
-                variant="h4"
-                component="h2"
-                fontWeight={700}
-                color="text.primary"
-                sx={{ fontSize: { xs: "1.125rem", sm: "1.25rem" } }}
-              >
-                Заказ оформлен!
-              </Typography>
-
-              <Typography
-                variant="body1"
-                color="text.secondary"
-                sx={{ maxWidth: 380, lineHeight: 1.6 }}
-              >
-                {orderCount > 1
-                  ? `Все ${orderCount} заказов успешно созданы. `
-                  : "Ваш заказ успешно создан. "}
-                Отслеживайте статус в разделе «Мои покупки».
-              </Typography>
-            </Stack>
-          </Fade>
-
-          {/* Информационные шаги */}
-          <Fade in={showContent} timeout={700}>
-            <Box
-              sx={{
-                width: "100%",
-                bgcolor: alpha(theme.palette.primary.main, 0.04),
-                borderRadius: 3,
-                p: { xs: 2.5, sm: 3 },
-                mb: 4,
-              }}
-            >
-              <Stack spacing={2}>
-                {[
-                  {
-                    icon: <CheckCircleOutline fontSize="small" />,
-                    text: "Продавец получил ваш заказ",
-                  },
-                  {
-                    icon: <LocalShipping fontSize="small" />,
-                    text: "После подтверждения — товар будет отправлен",
-                  },
-                  {
-                    icon: <Receipt fontSize="small" />,
-                    text: "Следите за статусом в личном кабинете",
-                  },
-                ].map((step, index) => (
-                  <Stack
-                    key={index}
-                    direction="row"
-                    spacing={1.5}
-                    alignItems="center"
-                  >
-                    <Box
-                      sx={{
-                        color: theme.palette.primary.main,
-                        display: "flex",
-                        alignItems: "center",
-                      }}
-                    >
-                      {step.icon}
-                    </Box>
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{ textAlign: "left" }}
-                    >
-                      {step.text}
-                    </Typography>
-                  </Stack>
-                ))}
-              </Stack>
-            </Box>
-          </Fade>
-
-          {/* Кнопки */}
-          <Fade in={showContent} timeout={900}>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={2}
-              sx={{ width: { xs: "100%", sm: "auto" } }}
-            >
-              <Button
-                variant="contained"
-                size="large"
-                startIcon={<Receipt />}
-                onClick={onGoToOrders}
-                sx={{
-                  minWidth: { xs: "100%", sm: 200 },
-                  textTransform: "none",
-                  py: 1.5,
-                }}
-              >
-                Мои покупки
-              </Button>
-
-              <Button
-                variant="outlined"
-                size="large"
-                startIcon={<Home />}
-                onClick={onGoHome}
-                sx={{
-                  minWidth: { xs: "100%", sm: 200 },
-                  textTransform: "none",
-                  py: 1.5,
-                }}
-              >
-                На главную
-              </Button>
-            </Stack>
-          </Fade>
+    <Container maxWidth="sm" sx={{ py: { xs: 3, sm: 5 } }}>
+      <Stack spacing={3} alignItems="center" textAlign="center" data-testid="checkout-success">
+        <Box sx={{ width: { xs: 88, sm: 112 }, height: { xs: 88, sm: 112 }, borderRadius: "50%",
+          bgcolor: alpha(theme.palette.success.main, 0.1), display: "grid", placeItems: "center" }}>
+          <CheckCircleOutline sx={{ fontSize: { xs: 52, sm: 64 }, color: "success.main" }} />
         </Box>
-      </Fade>
+        <Stack spacing={1} alignItems="center">
+          <Typography ref={heading} tabIndex={-1} component="h1" variant="h4" fontWeight={700}
+            sx={{ fontSize: { xs: "1.5rem", sm: "2rem" } }}>
+            {orderCount === 1 ? "Заказ оформлен!" : "Заказы оформлены!"}
+          </Typography>
+          <Typography fontWeight={600} data-testid="checkout-success-count">Оформлено заказов: {orderCount}</Typography>
+          <Typography color="text.secondary">Отслеживайте статус и дальнейшие этапы оплаты в разделе «Мои покупки».</Typography>
+        </Stack>
+        <Box sx={{ width: "100%", bgcolor: alpha(theme.palette.primary.main, 0.04), borderRadius: 3, p: { xs: 2, sm: 3 }, textAlign: "left" }}>
+          <Typography component="h2" variant="h6" fontWeight={600} sx={{ mb: 1 }}>Что дальше с заказом</Typography>
+          {hasPrepayment ? <Stack spacing={1}>
+            <Typography variant="body2">Для заказа с предоплатой продавец сначала подтвердит заказ.</Typography>
+            <Typography variant="body2">Внесите предоплату на следующем этапе.</Typography>
+            <Typography variant="body2">После подтверждения предоплаты оплатите остаток.</Typography>
+          </Stack> : <Typography variant="body2">Дождитесь подтверждения продавцом и следуйте указаниям по оплате и доставке в заказе.</Typography>}
+        </Box>
+        {notice}
+        <Stack spacing={1.5} sx={{ width: "100%", maxWidth: 420, "& .MuiButton-root": { minHeight: 44, textTransform: "none" } }}>
+          <Button variant="contained" size="large" startIcon={<Receipt />} onClick={onGoToOrders}>Перейти в мои покупки</Button>
+          <Button variant="outlined" size="large" startIcon={<Home />} onClick={onGoHome}>Продолжить покупки</Button>
+          {onReturnToCart && <Button variant="outlined" size="large" startIcon={<ShoppingCartOutlined />} onClick={onReturnToCart}>Вернуться к корзине</Button>}
+        </Stack>
+      </Stack>
     </Container>
   );
-};
+}

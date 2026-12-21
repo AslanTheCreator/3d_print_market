@@ -264,13 +264,13 @@ test("explains preorder payment stages in a successful result", async ({
   await page.getByRole("button", { name: "Оформить заказ" }).click();
 
   await expect.poll(() => orderRequests.length).toBe(1);
-  const resultDialog = page.getByTestId("checkout-result-dialog");
+  const resultDialog = page.getByTestId("checkout-success");
   await expect(resultDialog).toBeVisible();
   await expect(resultDialog).toContainText(
     "Для заказа с предоплатой продавец сначала подтвердит заказ",
   );
   await expect(resultDialog).toContainText(
-    "внести предоплату и оплатить остаток",
+    "Внесите предоплату на следующем этапе",
   );
 });
 
@@ -298,14 +298,14 @@ test("shows accurate preorder guidance after the cart is completed", async ({
   await page.getByRole("button", { name: "Оформить заказ" }).click();
 
   await expect(
-    page.getByRole("heading", { name: "Заказы оформлены!" }),
+    page.getByRole("heading", { name: "Заказ оформлен!" }),
   ).toBeVisible();
   await expect(page.getByText("Что дальше с заказом")).toBeVisible();
   await expect(
-    page.getByText("Внесите предоплату на следующем этапе"),
+    page.getByText("Внесите предоплату на следующем этапе."),
   ).toBeVisible();
   await expect(
-    page.getByText("После подтверждения предоплаты оплатите остаток"),
+    page.getByText("После подтверждения предоплаты оплатите остаток."),
   ).toBeVisible();
 });
 
@@ -336,11 +336,11 @@ for (const prepaymentAmount of [0, 250]) {
     await expect.poll(() => requests).toEqual([[{
       productId: 1, count: 3, addressId: 50, transferId: 101, comment: "",
     }]]);
-    await expect(page.getByRole("heading", { name: prepaymentAmount > 0 ? "Заказы оформлены!" : "Заказ оформлен!" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Заказ оформлен!" })).toBeVisible();
     if (prepaymentAmount > 0) {
-      await expect(page.getByText("Внесите предоплату на следующем этапе")).toBeVisible();
+      await expect(page.getByText("Внесите предоплату на следующем этапе.")).toBeVisible();
     } else {
-      await expect(page.getByText("Внесите предоплату на следующем этапе")).toHaveCount(0);
+      await expect(page.getByText("Внесите предоплату на следующем этапе.")).toHaveCount(0);
     }
   });
 }

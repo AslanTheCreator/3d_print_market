@@ -298,6 +298,10 @@ export function useOrderCreateSubmit({
         if (!isCurrent() || !hasCreatedOrderIds(response, products.length)) return true;
 
         knownReceipts.set(receiptKey, response);
+        const confirmedOrders = stored.positions.map((position, index) => ({
+          ...position, status: "success" as const, orderId: response[index],
+        }));
+        const confirmedResult = { success: confirmedOrders, failed: [], successCount: confirmedOrders.length, totalCount: confirmedOrders.length };
         const cartKey = scope.key(cartKeys.all);
         const oldUpdateCount = client.getQueryState(cartKey)?.dataUpdateCount;
         const synchronization = syncAfterSubmit(products, isCurrent);
@@ -309,17 +313,19 @@ export function useOrderCreateSubmit({
         } catch {
           if (mounted.current && isCurrent()) setMessage("Заказы оформлены. Не удалось завершить запись о попытке в браузере.");
         }
+        // A verified receipt is independent of the later cart and purchase reads.
+        if (mounted.current && isCurrent()) setSubmitResult(confirmedResult);
         await synchronization;
         if (!isCurrent()) return true;
         const cart = useCartQuantityStore.getState();
         const refreshedCart = client.getQueryState<ProductBasket[]>(cartKey);
         const freshRead = refreshedCart?.status === "success" && refreshedCart.dataUpdateCount !== oldUpdateCount;
-        const success = stored.positions.map((position, index) => {
+        const success = confirmedOrders.map(position => {
           const reappeared = freshRead && refreshedCart.data?.some(item => item.product.id === position.productId);
           const remove = settled && snapshot !== undefined && !reappeared;
           const cleaned = cart.finishCheckout(position.productId, remove, stored.key);
           return {
-            ...position, status: "success" as const, orderId: response[index],
+            ...position,
             cartItemChanged: remove ? !cleaned : useCartQuantityStore.getState().items.some(item => item.productId === position.productId),
           };
         });

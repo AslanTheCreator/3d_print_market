@@ -108,6 +108,7 @@ for (const outcome of ["lost", "invalid-receipt", "unknown-4xx"] as const) {
     }
     await submit(page).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
     await expect(page.getByRole("heading", { name: "Результат оформления неизвестен" })).toBeVisible();
+    await expect(page.getByTestId("checkout-success")).toHaveCount(0);
     expect(posts).toHaveLength(1);
     expect(JSON.parse(posts[0].body!)).toEqual([1, 2].map(productId => ({ productId, count: 1,
       deliveryCarrier: "YANDEX", deliveryAddress: delivery, comment: "Первоначальный комментарий" })));
@@ -125,7 +126,7 @@ for (const outcome of ["lost", "invalid-receipt", "unknown-4xx"] as const) {
       await recovered.reload({ waitUntil: "domcontentloaded" });
     }
     await recovered.getByRole("button", { name: "Повторить исходную попытку" }).click();
-    await expect(recovered.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+    await expect(recovered.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
     expect(posts).toHaveLength(2);
     expect(posts[1]).toEqual(posts[0]);
   });
@@ -160,7 +161,7 @@ for (const code of ["CHECKOUT_QUOTE_STALE", "CHECKOUT_QUOTE_REQUIRED"] as const)
     await expect(page.getByText(/теперь 2.222,22/)).toBeVisible();
     expect(posts).toHaveLength(1);
     await page.getByRole("button", { name: "Подтвердить и оформить" }).click();
-    await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
     expect(posts).toHaveLength(2);
     expect(posts[1].quote).not.toBe(posts[0].quote);
     expect(posts[1].key).not.toBe(posts[0].key);
@@ -224,7 +225,7 @@ test("two tabs confirming the same cart cannot start two different bookings", as
   } finally {
     await page.evaluate(() => (window as PausedWindow).releaseCheckoutCommit?.());
   }
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   expect(posts).toHaveLength(1);
 });
 
@@ -343,7 +344,7 @@ test("BOOKED uses the applied code and promo rejection never triggers a full-pri
   await expect(submit(page)).toBeEnabled();
   expect(posts).toHaveLength(1);
   await submit(page).click();
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   expect(posts[1].code).toBeUndefined();
   expect(posts[1].key).not.toBe(posts[0].key);
 });
@@ -415,7 +416,7 @@ test("refresh in the same account preserves the exact protected request", async 
   });
   await ready(page);
   await submit(page).click();
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   expect(refreshes).toBe(1);
   expect(posts).toHaveLength(2);
   expect(posts[0]).toEqual(posts[1]);
@@ -471,7 +472,7 @@ test("a tab that missed the journal event must reread the cart before quoting a 
   await ready(other);
   await ready(page);
   await submit(page).click();
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   try {
     await other.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect.poll(() => otherReads).toBe(1);
@@ -561,7 +562,7 @@ test("failed IndexedDB read blocks checkout until the pending attempt can be rea
   await expect(retry).toBeVisible();
   expect(posts).toHaveLength(1);
   await retry.click();
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   expect(posts).toEqual([posts[0], posts[0]]);
 });
 
@@ -592,7 +593,7 @@ test("aborted IndexedDB reserve blocks every BOOKED until a successful write", a
   expect(posts).toBe(0);
   expect(await readJournal(page)).toEqual([]);
   await submit(page).click();
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   expect(posts).toBe(1);
 });
 
@@ -617,16 +618,56 @@ test("failed receipt cleanup cannot create a new UUID after reload", async ({ pa
   });
   await ready(page);
   await submit(page).click();
-  await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 2");
+  await expect(page.getByText("Заказы оформлены. Не удалось завершить запись о попытке в браузере.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Перейти к сверке" })).toBeVisible();
   expect((await readJournal(page))[0].entry.kind).toBe("pending");
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(submit(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toBeVisible();
   expect(posts).toHaveLength(1);
   await page.getByRole("button", { name: "Повторить исходную попытку" }).click();
-  await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 2");
   expect(posts).toEqual([posts[0], posts[0]]);
   expect((await readJournal(page))[0].entry).toEqual({ kind: "empty" });
+});
+
+test("confirmed checkout result is cleared on remote logout and a different buyer login", async ({ page, context, baseURL }) => {
+  const state = await fixture(context, page, baseURL!);
+  const neighbor = await context.newPage();
+  const neighborState = await fixture(context, neighbor, baseURL!);
+  await neighbor.setViewportSize({ width: 393, height: 727 });
+  await neighbor.goto("/dashboard/purchase", { waitUntil: "domcontentloaded" });
+  let posts = 0;
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts++;
+    state.complete();
+    return reply(route, [101, 102]);
+  });
+  await ready(page);
+  await submit(page).click();
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 2");
+  await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toHaveCount(0);
+  const documentTime = await page.evaluate(() => performance.timeOrigin);
+  await neighbor.bringToFront();
+  await neighbor.getByRole("button", { name: "Открыть меню разделов профиля" }).click();
+  await neighbor.getByRole("dialog").getByRole("button", { name: "Выйти", exact: true }).click();
+  await expect(neighbor).toHaveURL(/\/auth\/login/);
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  state.switchBuyer();
+  neighborState.switchBuyer();
+  await neighbor.route(apiUrl + "/auth/login", route => reply(route, { access_token: checkoutFixtureToken(owner + 1), refresh_token: "next-buyer-refresh" }));
+  const profile = page.waitForResponse(response => response.url() === apiUrl + "/auth/profile" &&
+    response.request().headers().authorization === `Bearer ${checkoutFixtureToken(owner + 1)}`);
+  await neighbor.getByLabel(/^Email/).fill("buyer-b@example.test");
+  await neighbor.getByLabel(/^Пароль/).fill("fixture-password");
+  await neighbor.getByRole("button", { name: "Войти", exact: true }).click();
+  expect(await (await profile).json()).toMatchObject({ id: owner + 1 });
+  await expect(page.getByRole("heading", { name: "Корзина пуста" })).toBeVisible();
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
+  expect(posts).toBe(1);
 });
 
 test("lost snapshot retains its reference for manual verification without a booking replay", async ({ page, context, baseURL }) => {
@@ -709,7 +750,7 @@ test("checkout confirms the latest A calculation when selection goes A to B to A
     await expect(submit(page)).toBeEnabled();
   } finally { release(); }
   await submit(page).click();
-  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Заказы оформлены!", exact: true })).toBeVisible();
   expect(posts.map(post => post.quote)).toEqual(["quote-for-A-2"]);
 });
 
@@ -739,6 +780,7 @@ test("a successful response arriving after logout cannot replace the blocking ma
     await expect(neighbor).toHaveURL(/\/auth\/login/);
     release();
     await expect(page.getByText(/Сессия изменилась в другой вкладке/)).toBeVisible();
+    await expect(page.getByTestId("checkout-success")).toHaveCount(0);
     await expect(page.getByTestId("checkout-result-title")).toHaveCount(0);
     expect((await readJournal(page))[0].entry).toEqual({ kind: "review", reason: "logout", key: pending.key });
     expect(posts).toBe(1);

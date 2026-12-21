@@ -303,5 +303,5 @@ test("selects delivery independently for each seller", async ({
   await submitButton.click();
   await expect.poll(() => createdOrders.length).toBe(2);
   expect(createdOrders[1]).toEqual(createdOrders[0]);
-  await expect(page.getByTestId("checkout-result-title")).toHaveText("Заказы успешно оформлены!");
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 3");
 });
