@@ -13,6 +13,7 @@ import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { useAdminGiveawayManagement } from "@/features/admin-giveaway-management/model/useAdminGiveawayManagement";
 import { adminGiveawayFixture, deferred } from "./helpers/adminGiveaway";
+import { formatGiveawayMoscowDate, parseGiveawayMoscowDate } from "@/entities/product/lib/giveawayTiming";
 
 const futureProduct = () => adminGiveawayFixture(8101, {
   giveawayStartAt: new Date(Date.now() + 60_000).toISOString(), giveawayEndAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -30,6 +31,21 @@ test("settings validation and timezone mapping preserve seven fields, disabled p
   expect(validateGiveawaySettings({ ...values, enabled: true }, end).endAt).toBeTruthy();
   expect(validateGiveawaySettings({ ...values, endAt: values.startAt }).endAt).toBeTruthy();
   for (const patch of [{ startAt: "2027-02-30T00:00:00Z" }, { startAt: "2027-06-01T12:00:00" }, { winnersCount: 0 }, { winnersCount: 1.5 }, { rules: " " }, { homeText: " " }, { telegramUrl: "https://t.me/" }]) expect(Object.keys(validateGiveawaySettings({ ...values, ...patch })).length).toBeGreaterThan(0);
+});
+
+test("Moscow date fields round-trip UTC and offset instants, including fractions and midnight", () => {
+  for (const [server, local, utc] of [
+    ["2027-06-01T22:15:12.123Z", "2027-06-02T01:15:12.123", "2027-06-01T22:15:12.123Z"],
+    ["2027-01-01T00:05:00+05:00", "2026-12-31T22:05", "2026-12-31T19:05:00.000Z"],
+    ["2027-03-14T02:30:45.120-05:00", "2027-03-14T10:30:45.12", "2027-03-14T07:30:45.120Z"],
+    ["2027-11-07T01:30:00-04:00", "2027-11-07T08:30", "2027-11-07T05:30:00.000Z"],
+  ]) {
+    expect(formatGiveawayMoscowDate(server)).toBe(local);
+    expect(parseGiveawayMoscowDate(local)).toBe(utc);
+  }
+  for (const invalid of ["", "2027-02-29T12:00", "2027-04-31T12:00", "2027-06-01T24:00", "2027-06-01T12:60", "2027-06-01T12:00Z"])
+    expect(parseGiveawayMoscowDate(invalid)).toBe("");
+  expect(formatGiveawayMoscowDate("2027-06-01T12:00")).toBe("");
 });
 
 test("admin transport uses auth, fixed pagination, direct settings and signal; 404 is an error", async () => {

@@ -18,8 +18,8 @@ export function validateGiveawaySettings(values: GiveawaySettingsValues, now = D
   if (!Number.isSafeInteger(values.winnersCount) || values.winnersCount <= 0) errors.winnersCount = "Введите положительное целое число";
   for (const field of ["rules", "homeText"] as const) if (!values[field].trim()) errors[field] = "Заполните текст";
   const start = parseGiveawayDate(values.startAt), end = parseGiveawayDate(values.endAt);
-  if (start === null) errors.startAt = "Укажите корректную дату ISO 8601 с часовым поясом";
-  if (end === null) errors.endAt = "Укажите корректную дату ISO 8601 с часовым поясом";
+  if (start === null) errors.startAt = "Укажите корректные дату и время";
+  if (end === null) errors.endAt = "Укажите корректные дату и время";
   if (start !== null && end !== null && start >= end) errors.endAt = "Окончание должно быть позже начала";
   if (end !== null && values.enabled && end <= now) errors.endAt = "Для включения окончание должно быть в будущем";
   return errors;

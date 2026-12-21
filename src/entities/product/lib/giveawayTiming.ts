@@ -19,6 +19,21 @@ export function parseGiveawayDate(value?: string | null): number | null {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
+const moscowOffsetMs = 3 * 60 * 60 * 1000;
+
+export function formatGiveawayMoscowDate(value: string): string {
+  const timestamp = parseGiveawayDate(value);
+  if (timestamp === null) return "";
+  const local = new Date(timestamp + moscowOffsetMs).toISOString().slice(0, -1);
+  return local.endsWith(":00.000") ? local.slice(0, -7) : local.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+}
+
+export function parseGiveawayMoscowDate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(value)) return "";
+  const timestamp = parseGiveawayDate(`${value}+03:00`);
+  return timestamp === null ? "" : new Date(timestamp).toISOString();
+}
+
 export function getGiveawayWindow(data?: GiveawayResponse | null) {
   const start = parseGiveawayDate(data?.startAt), end = parseGiveawayDate(data?.endAt);
   return start !== null && end !== null && start < end ? { start, end } : null;

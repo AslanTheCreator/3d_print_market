@@ -54,13 +54,13 @@ export async function setupGiveawayCreation(page: Page, baseURL?: string, role =
 }
 export const createGiveawayValues = {
   name: "Новый приз", description: "Описание нового приза", telegramUrl: "https://t.me/new_prize",
-  startAt: "2027-06-01T15:00:00+03:00", endAt: "2027-06-02T15:00:00+03:00", winnersCount: 2, rules: "Правила нового розыгрыша", homeText: "Новый текст для главной",
+  startAt: "2027-06-01T15:00", endAt: "2027-06-02T15:00", winnersCount: 2, rules: "Правила нового розыгрыша", homeText: "Новый текст для главной",
 };
 export async function fillGiveawayCreation(page: Page) {
   await page.getByRole("textbox", { name: "Название приза", exact: true }).fill(createGiveawayValues.name);
   await page.getByRole("textbox", { name: "Описание приза", exact: true }).fill(createGiveawayValues.description);
-  for (const [label, value] of [["Telegram-ссылка", createGiveawayValues.telegramUrl], ["Начало (ISO 8601)", createGiveawayValues.startAt], ["Окончание (ISO 8601)", createGiveawayValues.endAt], ["Правила участия", createGiveawayValues.rules], ["Текст на главной", createGiveawayValues.homeText]])
-    await page.getByRole("textbox", { name: label, exact: true }).fill(value);
+  for (const [label, value] of [["Telegram-ссылка", createGiveawayValues.telegramUrl], ["Начало (МСК, UTC+03:00)", createGiveawayValues.startAt], ["Окончание (МСК, UTC+03:00)", createGiveawayValues.endAt], ["Правила участия", createGiveawayValues.rules], ["Текст на главной", createGiveawayValues.homeText]])
+    await page.getByLabel(label, { exact: true }).fill(value);
   await page.getByRole("spinbutton", { name: "Число победителей" }).fill(String(createGiveawayValues.winnersCount));
 }
 export const giveawayImageFile = { name: "prize.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };

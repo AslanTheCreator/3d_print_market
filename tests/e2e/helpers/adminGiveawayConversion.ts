@@ -64,8 +64,8 @@ function expectAuth(header: string | undefined) { if (header !== "Bearer admin-t
 export async function fillConversion(page: Page) {
   await page.getByRole("button", { name: "Преобразовать в розыгрыш", exact: true }).click();
   await page.getByRole("textbox", { name: "Telegram-ссылка", exact: true }).fill("https://t.me/bot_prize");
-  await page.getByRole("textbox", { name: "Начало (ISO 8601)", exact: true }).fill("2027-06-02T15:00:00+03:00");
-  await page.getByRole("textbox", { name: "Окончание (ISO 8601)", exact: true }).fill("2027-06-03T15:00:00+03:00");
+  await page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true }).fill("2027-06-02T15:00");
+  await page.getByLabel("Окончание (МСК, UTC+03:00)", { exact: true }).fill("2027-06-03T15:00");
   await page.getByRole("spinbutton", { name: "Число победителей", exact: true }).fill("2");
   await page.getByRole("textbox", { name: "Правила участия", exact: true }).fill("Правила бота");
   await page.getByRole("textbox", { name: "Текст на главной", exact: true }).fill("Новый приз бота");

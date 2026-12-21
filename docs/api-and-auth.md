@@ -910,7 +910,9 @@ Query keys: `["admin", session, "giveaways", "history", page]` и
 `["admin", session, "giveaways", "detail", productId]`. Доступ и preflight проверяют
 ADMIN по свежему scoped профилю; смена аккаунта удаляет данные общим private teardown.
 
-Поля принимают ISO 8601 с явным Z/offset, отправка нормализует instant в UTC.
+Поля даты и времени используют `datetime-local` в фиксированном МСК (UTC+03:00).
+В состоянии формы сохраняется ISO 8601 с часовым поясом, включая секунды и
+миллисекунды исходных дат. Отправка нормализует instant в UTC.
 Тексты непустые, Telegram проверяется общей политикой, winnersCount — положительное
 целое, startAt < endAt. Будущий endAt требуется только при enabled=true.
 400 GIVEAWAY_WINDOW_OVERLAP подсвечивает даты; остальные коды сохраняют собственную ошибку.

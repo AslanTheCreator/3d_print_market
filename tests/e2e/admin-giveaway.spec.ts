@@ -10,6 +10,36 @@ const open = async (page: Page, id = 8101) => {
   await page.goto(`/admin/giveaways/${id}`); await expect(save(page)).toBeEnabled();
 };
 
+for (const timezoneId of ["UTC", "Europe/Moscow", "America/New_York"]) {
+  test.describe(`Moscow giveaway fields in ${timezoneId}`, () => {
+    test.use({ timezoneId });
+    test("reopening is clean, unchanged precision survives PUT and edits cross midnight", async ({ page, baseURL }) => {
+      const state = await setupAdminGiveaway(page, baseURL);
+      state.products[0] = adminGiveawayFixture(8101, {
+        giveawayStartAt: "2027-06-01T22:15:12.123Z", giveawayEndAt: "2027-06-03T02:20:45.120+03:00",
+      });
+      const start = page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true });
+      const end = page.getByLabel("Окончание (МСК, UTC+03:00)", { exact: true });
+      const saved = page.getByText("Настройки сохранены и связанные данные обновлены.");
+      await open(page);
+      await expect(start).toHaveAttribute("type", "datetime-local");
+      await expect(start).toHaveValue("2027-06-02T01:15:12.123");
+      await expect(end).toHaveValue("2027-06-03T02:20:45.12");
+      await page.getByRole("link", { name: "← К истории розыгрышей", exact: true }).click();
+      await page.getByRole("link", { name: "Настройки розыгрыша #8101", exact: true }).click();
+      await expect(save(page)).toBeEnabled();
+      await expect(start).toHaveValue("2027-06-02T01:15:12.123");
+      expect(state.writes).toEqual([]);
+      await rules(page).fill("Новый текст правил");
+      await save(page).click(); await expect(saved).toBeVisible();
+      expect(state.writes[0]).toMatchObject({ startAt: "2027-06-01T22:15:12.123Z", endAt: "2027-06-02T23:20:45.120Z" });
+      await end.fill("2027-06-04T00:01");
+      await save(page).click(); await expect(saved).toBeVisible();
+      expect(state.writes[1]).toMatchObject({ startAt: "2027-06-01T22:15:12.123Z", endAt: "2027-06-03T21:01:00.000Z" });
+    });
+  });
+}
+
 test("history includes scheduled, running, ended and disabled with independent status/enabled; 50 then empty next page", async ({ page, baseURL }) => {
   const state = await setupAdminGiveaway(page, baseURL);
   state.products = Array.from({ length: 50 }, (_, index) => adminGiveawayFixture(8101 + index, {
@@ -55,7 +85,7 @@ test("exact seven-field PUT, timezone instant round-trip, disable/re-enable, unc
     homeText: "Исходный текст",
   };
   await open(page);
-  await expect(page.getByRole("textbox", { name: "Начало (ISO 8601)", exact: true })).toHaveValue("2027-06-01T15:00:00+03:00");
+  await expect(page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true })).toHaveValue("2027-06-01T15:00");
   await enabled.uncheck();
   await rules(page).fill("  Новые правила  "); await save(page).click();
   await expect(saved).toBeVisible();
@@ -90,19 +120,19 @@ test("past end permits disabling ended giveaway, but enabling and equal dates fa
   await expect(page.getByText("Для включения окончание должно быть в будущем")).toBeVisible(); expect(state.writes).toEqual([]);
   await page.getByRole("checkbox", { name: "Розыгрыш включён" }).uncheck(); await save(page).click();
   await expect(page.getByText("Настройки сохранены и связанные данные обновлены.")).toBeVisible(); expect(state.writes).toHaveLength(1);
-  await page.getByRole("textbox", { name: "Окончание (ISO 8601)", exact: true }).fill("2027-06-01T10:00:00Z"); await save(page).click();
+  await page.getByLabel("Окончание (МСК, UTC+03:00)", { exact: true }).fill("2027-06-01T13:00"); await save(page).click();
   await expect(page.getByText("Окончание должно быть позже начала")).toBeVisible(); expect(state.writes).toHaveLength(1);
   for (const name of ["Продлить", "Восстановить", "Сохранить и восстановить"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
-test("unsafe Telegram, blank text, fractional winners and missing timezone never PUT", async ({ page, baseURL }) => {
+test("unsafe Telegram, blank text, fractional winners and empty date never PUT", async ({ page, baseURL }) => {
   const state = await setupAdminGiveaway(page, baseURL); await open(page);
   await page.getByRole("textbox", { name: "Telegram-ссылка", exact: true }).fill("https://t.me.evil.test/room");
   await rules(page).fill("   "); await page.getByRole("spinbutton", { name: "Число победителей" }).fill("1.5");
-  await page.getByRole("textbox", { name: "Начало (ISO 8601)", exact: true }).fill("2027-06-01T15:00:00");
+  await page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true }).fill("");
   await save(page).click(); await expect(page.getByText(/Укажите HTTPS-ссылку/)).toBeVisible();
   await expect(page.getByText("Заполните текст")).toBeVisible(); await expect(page.getByText("Введите положительное целое число")).toBeVisible();
-  await expect(page.getByText("Укажите корректную дату ISO 8601 с часовым поясом")).toBeVisible(); expect(state.writes).toEqual([]);
+  await expect(page.getByText("Укажите корректные дату и время")).toBeVisible(); expect(state.writes).toEqual([]);
 });
 
 for (const code of ["GIVEAWAY_WINDOW_OVERLAP", "INVALID_REQUEST"]) test(`400 ${code} retains input and is classified by code`, async ({ page, baseURL }) => {
@@ -172,7 +202,11 @@ test("dirty navigation dismiss retains input; mobile fields and error text fit v
   await open(page); await rules(page).fill("Локальный ввод ".repeat(40));
   page.once("dialog", dialog => dialog.dismiss()); await page.getByRole("link", { name: "← К истории розыгрышей" }).click();
   await expect(page).toHaveURL(/\/admin\/giveaways\/8101$/); await expect(rules(page)).toHaveValue("Локальный ввод ".repeat(40));
-  await expectNoOverflow(page); await expect(page.getByText(/Часовой пояс задаётся/)).toBeVisible();
+  await expectNoOverflow(page);
+  for (const label of ["Начало (МСК, UTC+03:00)", "Окончание (МСК, UTC+03:00)"]) {
+    await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+    await expect(page.getByLabel(label, { exact: true })).toHaveAttribute("type", "datetime-local");
+  }
 });
 
 test("history error retries and disabled details ignore public 404", async ({ page, baseURL }) => {
