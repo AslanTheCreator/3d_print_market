@@ -43,17 +43,19 @@ export const orderApi = {
   },
 
   // Подтверждение заказа продавцом
-  confirmOrderBySeller: async (orderId: number, comment: string = "") => {
+  confirmOrderBySeller: async (orderId: number, comment: string = "", signal?: AbortSignal) => {
     const { data } = await authClient.post<number>(
       `${API_URL}/${orderId}/AWAITING_PREPAYMENT?comment=${encodeURIComponent(comment)}`,
+      undefined, { replayAfterRefresh: false, signal },
     );
     return data;
   },
 
   // Подтверждение получения заказа покупателем
-  confirmReceiptByCustomer: async (orderId: number, comment: string = "") => {
+  confirmReceiptByCustomer: async (orderId: number, comment: string = "", signal?: AbortSignal) => {
     const { data } = await authClient.post<number>(
       `${API_URL}/${orderId}/COMPLETED?comment=${encodeURIComponent(comment)}`,
+      undefined, { replayAfterRefresh: false, signal },
     );
     return data;
   },
@@ -63,9 +65,11 @@ export const orderApi = {
     orderId: number,
     deliveryUrl: string,
     comment: string = "",
+    signal?: AbortSignal,
   ) => {
     const { data } = await authClient.post<number>(
       `${API_URL}/${orderId}/ON_THE_WAY?deliveryUrl=${encodeURIComponent(deliveryUrl)}&comment=${encodeURIComponent(comment)}`,
+      undefined, { replayAfterRefresh: false, signal },
     );
     return data;
   },

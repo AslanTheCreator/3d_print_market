@@ -3,12 +3,14 @@ import { fulfillJson, orderFixture, png, setupMobileAccount } from "./mobileAcco
 import type { RefreshSession } from "./caseRefresh";
 import type { OrderPromotionSnapshot } from "@/entities/order";
 
-export async function reviewFixture(page: Page, baseURL: string | undefined, prepayment = false, prepare?: () => Promise<void>, partialPrepayment = false, refreshSession?: RefreshSession, promotion?: OrderPromotionSnapshot) {
+export async function reviewFixture(page: Page, baseURL: string | undefined, prepayment = false, prepare?: () => Promise<void>, partialPrepayment = false, refreshSession?: RefreshSession, promotion?: OrderPromotionSnapshot, coveredPrepayment = false) {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(51, prepayment ? "AWAITING_PREPAYMENT_APPROVAL" : "AWAITING_PAYMENT_APPROVAL", 1),
     paymentProofImageId: 700, prepaymentAmount: prepayment ? 1000 : 0, promotion };
   order.product.sellerId = 1;
   if (prepayment && !partialPrepayment) order.calculation = { ...order.calculation!, confirmedPaidAmount: "0.00", remainingAmount: "4500.00" };
+  if (coveredPrepayment) Object.assign(order.calculation!, { goodsAmount: "1000.00", deliveryAmount: "0.00",
+    totalAmount: "1000.00", confirmedPaidAmount: "0.00", remainingAmount: "1000.00" });
   account.sellerOrders = [order];
   const fixture = { account, order, history: [] as { id: number; kind: string; actor_id: number; payload: string }[],
     posts: [] as { action: string; body: Record<string, unknown> }[], legacy: 0, historyReads: 0, proofIds: [] as string[],
@@ -52,8 +54,8 @@ export async function reviewFixture(page: Page, baseURL: string | undefined, pre
       payload: JSON.stringify({ request: { expectedVersion: order.termsVersion, reason }, confirmedPaidAmount, imageId: order.paymentProofImageId }) });
     order.termsVersion!++;
     order.actualStatus = action === "return" && prepayment ? "AWAITING_PREPAYMENT" :
-      action === "approve" && !prepayment ? "ASSEMBLING" : "AWAITING_PAYMENT";
-    order.calculation = { ...order.calculation!, confirmedPaidAmount, remainingAmount: action === "return" ? order.calculation!.remainingAmount : prepayment ? "3500.00" : "0.00" };
+      action === "approve" && (!prepayment || coveredPrepayment) ? "ASSEMBLING" : "AWAITING_PAYMENT";
+    order.calculation = { ...order.calculation!, confirmedPaidAmount, remainingAmount: action === "return" ? order.calculation!.remainingAmount : prepayment && !coveredPrepayment ? "3500.00" : "0.00" };
   };
   return { fixture, dialog, checkbox, approve, sendBack, reason, apply };
 }

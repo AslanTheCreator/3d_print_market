@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Button, Stack, Box } from "@mui/material";
 import { CheckCircle, LocalShipping, Cancel } from "@mui/icons-material";
-import { ListOrdersModel, getSellerOrderActionFlags } from "@/entities/order";
+import { ListOrdersModel, getSellerOrderActionFlags, promoCancellationMode } from "@/entities/order";
 import {
   ConfirmationDialog,
   useOrderConfirmationAction,
@@ -30,8 +30,10 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   const cancelBlocked = cancelAction.caseBlocked && !cancelAction.requiresCheck;
   const confirmationAction = useOrderConfirmationAction();
   const isPreorder = order.product.availability === "PREORDER";
-  const { canConfirmOrder, canShipOrder, canCancel } =
+  const { canConfirmOrder, canShipOrder, canCancel: canCancelBooking } =
     getSellerOrderActionFlags(order.actualStatus);
+  const canCancelFree = order.actualStatus === "ASSEMBLING" && promoCancellationMode(order, "seller") === "direct";
+  const canCancel = canCancelBooking || canCancelFree;
 
   const primaryAction = canConfirmOrder
     ? (
@@ -107,7 +109,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
         order={order}
       />
 
-      <SellerCancelDialog cancelOrderAction={order.promotion || promoAction.hasPromoState ? promoAction : cancelAction}
+      <SellerCancelDialog cancelOrderAction={order.promotion || promoAction.hasPromoState || canCancelFree ? promoAction : cancelAction}
         open={cancelDialogOpen}
         onClose={() => setCancelDialogOpen(false)}
         order={order}

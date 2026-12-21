@@ -12,7 +12,7 @@ export function lastEventId(events: OrderTermsEvent[] | undefined) {
   return events.reduce((max, event) => Math.max(max, event.id!), 0);
 }
 
-type ControlOrder = Pick<ListOrdersModel, "actualStatus" | "termsVersion" | "paymentProofImageId">;
+type ControlOrder = Pick<ListOrdersModel, "actualStatus" | "termsVersion" | "paymentProofImageId" | "calculation">;
 type Outcome = "pending" | "approved" | "returned";
 
 export function paymentEvidence(order: ControlOrder, events: OrderTermsEvent[], stage: PaymentStage,
@@ -59,6 +59,10 @@ export function paymentSequence(order: ControlOrder, events: OrderTermsEvent[], 
   if (completed) return ["ASSEMBLING", "ON_THE_WAY", "COMPLETED"].includes(order.actualStatus) && outcome;
   const awaiting = stage === "full" ? "AWAITING_PAYMENT" : "AWAITING_PREPAYMENT";
   if (pending !== undefined) return order.actualStatus === awaiting + "_APPROVAL" && order.paymentProofImageId === pending && outcome;
+  // Предоплата, возврат полного чека или последующее изменение доставки могут закрыть остаток.
+  if (stage === "full" && outcome !== "pending" && ["ASSEMBLING", "ON_THE_WAY", "COMPLETED"].includes(order.actualStatus)) {
+    return getOrderPaymentBreakdown(order).fullyCovered && reviewAmountsAgree(order.calculation, events) && outcome;
+  }
   return order.actualStatus === awaiting && outcome;
 }
 

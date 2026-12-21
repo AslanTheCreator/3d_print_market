@@ -70,7 +70,8 @@ function BuyerCancelDialog(props: CancelOrderDialogProps) {
 function SellerCancelWithAction(props: CancelOrderDialogProps) {
   const action = useOrderCancelAction(props);
   const promoAction = useBuyerCancellation(props.order, props.open, "seller");
-  return <SellerCancelDialog {...props} cancelOrderAction={props.order.promotion || promoAction.hasPromoState ? promoAction : action} />;
+  const free = props.order.actualStatus === "ASSEMBLING" && promoCancellationMode(props.order, "seller") === "direct";
+  return <SellerCancelDialog {...props} cancelOrderAction={props.order.promotion || promoAction.hasPromoState || free ? promoAction : action} />;
 }
 
 type CancelAction = ReturnType<typeof useBuyerCancellation> | Omit<ReturnType<typeof useOrderCancelAction>, "caseBlocked">;
@@ -180,7 +181,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
         sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
       <DialogContent>
         <OrderRefreshWarning orderId={order.orderId} />
-        {!buyer && order.actualStatus !== "BOOKED" && <Alert severity="warning" sx={{ mb: 2 }}>Статус заказа изменился. Прямая отмена доступна только для забронированного заказа.</Alert>}
+        {!buyer && mode === "unavailable" && <Alert severity="warning" sx={{ mb: 2 }}>Статус или условия заказа изменились. Прямая отмена недоступна.</Alert>}
         {buyer && !ready && <Alert severity="info">{historyError ? "Не удалось загрузить обращения." : "Проверяем обращения заказа…"}
           {historyError && <Button onClick={retryHistory}>Повторить чтение</Button>}</Alert>}
         {buyer && mode === "open" && <Alert severity="info">{openCase?.orderCase?.kind === "CANCELLATION_REQUEST"

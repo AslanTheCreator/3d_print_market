@@ -248,6 +248,7 @@ for (const mode of ["development", "production"] as const) {
         usePrivateMutation: (options: unknown) => options,
       };
       type MutationHooks = Record<string, () => { onError?: (error: unknown) => void }>;
+      const unexpectedPreflight = () => { throw new Error("An onError callback must not execute a mutation preflight"); };
       try {
         const productHooks = loadModule<MutationHooks>("src/entities/product/model/useProductMutations.ts", {
           "@/shared/lib/query": privateQueryMock,
@@ -263,6 +264,14 @@ for (const mode of ["development", "production"] as const) {
           "@tanstack/react-query": queryMock,
           "../api/orderApi": { orderApi: {} },
           "./queryKeys": { orderQueryKeys },
+          "./cancellationReserve": { cancellationReserved: unexpectedPreflight },
+          "./orderSnapshots": { readParticipantOrders: unexpectedPreflight },
+          "../lib/orderPaymentBreakdown": { getOrderPaymentBreakdown: unexpectedPreflight },
+          "./orderTermsQueries": {
+            casesAllowDelivery: unexpectedPreflight,
+            hasCurrentDeliveryVersion: unexpectedPreflight,
+            readDeliveryCases: unexpectedPreflight,
+          },
         });
         const loggedHooks: string[] = [];
         for (const [name, hook] of Object.entries({ ...productHooks, ...orderHooks })) {

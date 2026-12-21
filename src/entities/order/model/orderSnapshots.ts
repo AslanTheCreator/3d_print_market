@@ -6,7 +6,7 @@ import { orderQueryKeys } from "./queryKeys";
 import { hasTermsVersion } from "./orderTerms";
 import type { ListOrdersDto } from "./types";
 
-export type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation" | "promotion" | "deliveryCarrier" | "deliveryAddress"> & { sellerId?: number; product: { sellerId: number } };
+export type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation" | "promotion" | "deliveryCarrier" | "deliveryAddress"> & { sellerId?: number; product: { sellerId: number; id?: number } };
 type ParticipantRole = "customer" | "seller";
 type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId" | "deliveryCarrier" | "deliveryAddress"> & {
   version: number;
@@ -89,6 +89,37 @@ function olderThan(row: ReviewedOrder, previous?: ReviewedOrder) {
     row.termsVersion < previous.termsVersion;
 }
 
+export interface BookingObservation {
+  status: "BOOKED" | "CANCELLED";
+  productId: number;
+  version?: number;
+}
+
+function bookingKey(scope: PrivateScope, row: ReviewedOrder) {
+  return scope.key(orderQueryKeys.bookingObservation(row.product.sellerId, row.orderId));
+}
+
+export function isCancelledBooking(client: QueryClient, scope: PrivateScope, row: ReviewedOrder) {
+  const known = client.getQueryData<BookingObservation>(bookingKey(scope, row));
+  return known?.status === "CANCELLED" && known.productId === row.product.id;
+}
+
+// Сохраняем наблюдавшуюся бронь между фильтрами и GC. Серверный CANCELLED необратим в BOOKED.
+function observeBooking(client: QueryClient, scope: PrivateScope, row: ReviewedOrder) {
+  const key = bookingKey(scope, row);
+  const known = client.getQueryData<BookingObservation>(key);
+  const productId = row.product.id;
+  if (!scope.isCurrent() || !Number.isSafeInteger(productId) || !productId || productId <= 0 ||
+      known?.status === "CANCELLED" || (known && known.productId !== productId) ||
+      (known?.version !== undefined && (!hasTermsVersion(row.termsVersion) || row.termsVersion < known.version))) return;
+  if (row.actualStatus === "BOOKED" || (row.actualStatus === "CANCELLED" && known?.status === "BOOKED")) {
+    client.getQueryCache().build(client, { queryKey: key, gcTime: Infinity });
+    client.setQueryData<BookingObservation>(key, {
+      status: row.actualStatus, productId, version: hasTermsVersion(row.termsVersion) ? row.termsVersion : undefined,
+    });
+  } else if (known) client.removeQueries({ queryKey: key, exact: true });
+}
+
 // Согласование выполняется в момент записи TanStack Query. Возвращаем целую строку той же роли.
 export function shareOrderRows(client: QueryClient, scope: PrivateScope, role?: ParticipantRole | boolean) {
   return (previous: unknown, incoming: unknown) => {
@@ -96,6 +127,10 @@ export function shareOrderRows(client: QueryClient, scope: PrivateScope, role?: 
     const before = new Map<number, ReviewedOrder>((previous as ReviewedOrder[] | undefined)?.map(row => [row.orderId, row]));
     const display = (incoming as ReviewedOrder[]).flatMap(row => {
       const old = before.get(row.orderId);
+      if (row.actualStatus === "BOOKED" && isCancelledBooking(client, scope, row)) {
+        return old && old.actualStatus !== "BOOKED" && old.product.id === row.product.id &&
+          old.product.sellerId === row.product.sellerId ? [old] : [];
+      }
       const known = reviewedCalculation(client, scope, row);
       // F05 сохраняет экран устаревших условий со своей заблокированной формой.
       if (!known?.disputeCaseId && known?.actualStatus !== "DISPUTED") return [row];
@@ -116,7 +151,8 @@ export function shareLocatedOrder(client: QueryClient, scope: PrivateScope) {
   return (previous: unknown, incoming: unknown) => {
     if (!scope.isCurrent()) throw new Error("Сессия изменилась");
     const row = incoming as ReviewedOrder | null;
-    if (row && (!currentRow(client, scope, row) || olderThan(row, previous as ReviewedOrder | undefined))) {
+    if (row && (!currentRow(client, scope, row) || olderThan(row, previous as ReviewedOrder | undefined) ||
+      row.actualStatus === "BOOKED" && isCancelledBooking(client, scope, row))) {
       throw new Error("Получена устаревшая версия заказа. Обновите данные.");
     }
     return replaceEqualDeep(previous, incoming);
@@ -137,11 +173,13 @@ export function validateOrderRead<T extends ReviewedOrder>(client: QueryClient, 
     seen.add(row.orderId);
     const old = before.get(row.orderId);
     if (old && reviewedCalculation(client, scope, old) && old.product.sellerId !== row.product.sellerId) throw new Error("Продавец заказа изменился");
-    if (row.orderId === target && (!currentRow(client, scope, row) || old?.actualStatus === "DISPUTED" && olderThan(row, old))) {
+    if (row.orderId === target && (!currentRow(client, scope, row) || old?.actualStatus === "DISPUTED" && olderThan(row, old) ||
+        row.actualStatus === "BOOKED" && isCancelledBooking(client, scope, row))) {
       throw new Error("Получена устаревшая версия заказа. Обновите данные.");
     }
   }
   for (const row of rows) {
+    if (currentRow(client, scope, row) && aboveChangedDeliveryVersion(client, scope, row)) observeBooking(client, scope, row);
     const known = reviewedCalculation(client, scope, row);
     if (known && currentRow(client, scope, row)) {
       const last = key.at(-1);

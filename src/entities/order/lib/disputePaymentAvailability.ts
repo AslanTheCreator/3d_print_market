@@ -2,6 +2,7 @@ import type { ListOrdersDto } from "../model/types";
 import type { OrderCaseDetail } from "../model/orderCase";
 import { disputeSourceStatuses, type OrderCaseAccess } from "./orderCaseAvailability";
 import { getAdminOrderCaseOutcomes } from "./adminOrderCasePolicy";
+import { getOrderPaymentBreakdown } from "./orderPaymentBreakdown";
 
 export function hasConsistentCaseDecision(detail: OrderCaseDetail) {
   const c = detail.orderCase;
@@ -40,11 +41,11 @@ export function consistentDisputeCases(
 }
 
 export function getDisputePaymentCase(
-  order: Pick<ListOrdersDto, "orderId" | "actualStatus" | "product" | "paymentProofImageId">,
+  order: Pick<ListOrdersDto, "orderId" | "actualStatus" | "product" | "paymentProofImageId" | "calculation" | "termsVersion">,
   cases: readonly OrderCaseDetail[],
   access: OrderCaseAccess,
 ): OrderCaseDetail | null {
-  if (order.actualStatus !== "DISPUTED" || !consistentDisputeCases(order, cases, access)) return null;
+  if (order.actualStatus !== "DISPUTED" || getOrderPaymentBreakdown(order).freeOrder || !consistentDisputeCases(order, cases, access)) return null;
   const open = cases.filter(detail => detail.orderCase?.state === "OPEN");
   const target = open[0]?.orderCase;
   return open.length === 1 && target?.kind === "DISPUTE" ? open[0] : null;

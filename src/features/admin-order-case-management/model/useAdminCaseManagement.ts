@@ -77,9 +77,11 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
   };
   const confirmedStockKeys = (detail: OrderCaseDetail, attempt: CaseAttempt): QueryKey[] => {
     const confirmed = attempt.returnedCaseId === attempt.caseId || (attempt.status === "accepted" && attempt.checked);
-    // Java restores a reservation only for an approved cancellation request. The details DTO does not expose the reservation.
-    if (!confirmed || attempt.kind !== "resolve" || attempt.outcome !== "CANCELLED" ||
-      detail.orderCase?.kind !== "CANCELLATION_REQUEST" || caseIdentity(detail) !== attempt.identity) return [];
+    // Бесплатный спор из ASSEMBLING также может восстановить остаток. DTO обращения не содержит calculation, поэтому перечитываем возможный остаток.
+    const stockOutcome = attempt.kind === "resolve" &&
+      ((detail.orderCase?.kind === "CANCELLATION_REQUEST" && attempt.outcome === "CANCELLED") ||
+       (detail.orderCase?.kind === "DISPUTE" && detail.orderCase.previousOrderStatus === "ASSEMBLING" && attempt.outcome === "BUYER"));
+    if (!confirmed || !stockOutcome || caseIdentity(detail) !== attempt.identity) return [];
     const keys: QueryKey[] = [productKeys.catalog(session), scope.key(cartKeys.all)];
     const productId = attempt.stockProductId ?? parsePositiveSafeInteger(detail.productId);
     if (productId !== null) keys.push(productKeys.detail(productId));
@@ -206,7 +208,8 @@ export function useAdminCaseManagement(caseId: number, session: number | null) {
       const command: CaseCommand = kind === "resolve" && draft.outcome ? { caseId, kind, outcome: draft.outcome, comment: draft.comment.trim() } : { caseId, kind: "telegram", url: url! };
       const attempt: CaseAttempt = { ...command, actor, identity: caseIdentity(fresh), version: fresh.orderCase.version!,
         orderStatus: fresh.orderStatus, status: "unknown", checked: false, synced: false,
-        ...(command.kind === "resolve" && command.outcome === "CANCELLED" && { stockProductId: parsePositiveSafeInteger(fresh.productId) ?? undefined }) };
+        ...(command.kind === "resolve" && (command.outcome === "CANCELLED" || command.outcome === "BUYER" && fresh.orderCase.kind === "DISPUTE" &&
+          fresh.orderCase.previousOrderStatus === "ASSEMBLING") && { stockProductId: parsePositiveSafeInteger(fresh.productId) ?? undefined }) };
       update({ attempt });
       posting = true;
       const returnedCaseId = await mutation.mutateAsync(command);

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { buyerOrderFixture, fulfillJson, recordCancellation, setupMobileAccount } from "./helpers/mobileAccount";
 import { createRefreshSession } from "./helpers/caseRefresh";
+import { orderCalculation } from "./helpers/orderCalculation";
 
 const checkoutId = "2a957f1c-ec13-4c35-aaa2-ff758b175e87";
 const otherId = "00000000-0000-0000-0000-000000000001";
@@ -101,6 +102,21 @@ test("F18 separate cancellation with promo uses the ordinary payload", async ({p
   await expectCancelled(page, 41);
   expect(state.writes).toEqual([{ comment: reason }]);
   expect(state.sibling.actualStatus).toBe("BOOKED");
+});
+
+for (const role of ["customer", "seller"] as const) test(`F19 ${role}: F18 group includes a free ASSEMBLING order`, async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, role);
+  state.sibling.actualStatus = "ASSEMBLING";
+  state.sibling.calculation = orderCalculation({ goodsAmount: "0.00", deliveryAmount: "0.00", totalAmount: "0.00",
+    confirmedPaidAmount: "0.00", remainingAmount: "0.00" });
+  state.sibling.promotion.originalGoodsAmount = "500.00";
+  await action(page, "Отменить заказ").click();
+  await expect(dialog(page).getByTestId("promo-cancel-group")).toContainText("Заказ №42");
+  await expect(action(page, "Отменить всю группу")).toBeEnabled();
+  await action(page, "Отменить всю группу").click();
+  await expectCancelled(page, 41);
+  await expectCancelled(page, 42);
+  expect(state.writes).toEqual([{ comment: reason }, { comment: reason, cancelPromoGroup: true }]);
 });
 
 test("F18 declining group cancellation does not send another POST", async ({page, baseURL}) => {

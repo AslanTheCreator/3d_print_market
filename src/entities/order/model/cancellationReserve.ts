@@ -79,6 +79,8 @@ export function competingOrderWrite(client: QueryClient, scope: PrivateScope, id
   const admin = state(["adminOrderCancel", seller, id]);
   const confirming = client.isMutating({ mutationKey: scope.key(orderQueryKeys.sellerConfirmation("order")),
     predicate: mutation => (mutation.state.variables as { orderId?: number } | undefined)?.orderId === id });
-  return !!(review || payment || delivery || confirming || admin?.busy || (admin?.accepted && (own?.create !== "PAYMENT_APPEAL" || !admin.reconciled)) || admin?.unknown ||
+  const transitioning = client.isMutating({ mutationKey: scope.key(orderQueryKeys.participantTransition()),
+    predicate: mutation => (mutation.state.variables as { orderId?: number } | undefined)?.orderId === id });
+  return !!(review || payment || delivery || confirming || transitioning || admin?.busy || (admin?.accepted && (own?.create !== "PAYMENT_APPEAL" || !admin.reconciled)) || admin?.unknown ||
     evidenceReserved(client, scope, id, own?.evidenceOwner) || (own?.create === undefined && creationReserved(client, scope, id)));
 }

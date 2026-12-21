@@ -191,6 +191,7 @@ const stockCases = [
   ["CANCELLATION_REQUEST", "AWAITING_PAYMENT", "CANCELLED", "CANCELLED", true],
   ["CANCELLATION_REQUEST", "AWAITING_PAYMENT", "REJECTED", "AWAITING_PAYMENT", false],
   ["DISPUTE", "ON_THE_WAY", "BUYER", "FAILED", false],
+  ["DISPUTE", "ASSEMBLING", "BUYER", "FAILED", true],
   ["DISPUTE", "ON_THE_WAY", "SELLER", "COMPLETED", false],
   ["PAYMENT_APPEAL", "CANCELLED", "BUYER", "CANCELLED", false],
   ["PAYMENT_APPEAL", "CANCELLED", "SELLER", "CANCELLED", false],
@@ -217,7 +218,7 @@ async function observeStockQueries(ctx: ReturnType<typeof setup>) {
 }
 
 for (const [kind, previous, outcome, finalStatus, refresh] of stockCases) {
-  test(`F08-D stock refresh after ${kind}/${outcome}`, async () => {
+  test(`F08-D stock refresh after ${kind}/${previous}/${outcome}`, async () => {
     const ctx = setup();
     try {
       ctx.state.detail = adminCaseFixture(301, kind, previous);

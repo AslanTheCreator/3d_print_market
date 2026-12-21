@@ -10,7 +10,7 @@ export function OrderCalculationSummary({ order, onRefresh, refreshDisabled }: {
   onRefresh?: () => void;
   refreshDisabled?: boolean;
 }) {
-  const { message, format, legacy, showAmounts, deliveryLabel, prepaymentBlock } = getOrderPaymentBreakdown(order);
+  const { message, format, legacy, showAmounts, deliveryLabel, prepaymentBlock, freeOrder } = getOrderPaymentBreakdown(order);
   return <Stack spacing={0.5} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
     {message && <Typography role="status">{message}</Typography>}
     {legacy && <>
@@ -18,6 +18,7 @@ export function OrderCalculationSummary({ order, onRefresh, refreshDisabled }: {
       {Number.isFinite(order.prepaymentAmount) && <Typography>Предусмотренная предоплата по старым данным: {order.prepaymentAmount} {order.product.currency}</Typography>}
     </>}
     <OrderPromotion order={order} />
+    {freeOrder && <Typography fontWeight={600}>Бесплатный заказ</Typography>}
     {showAmounts && <>
       <Typography>Товары: {format("goodsAmount") ?? "Нет данных"}</Typography>
       <Typography>Доставка: {deliveryLabel}</Typography>

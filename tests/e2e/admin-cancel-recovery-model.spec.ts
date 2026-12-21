@@ -12,7 +12,10 @@ import { ApiError } from "@/shared/lib/errorHandler";
 import { bindPrivateDataLifecycle } from "@/app/providers/privateDataLifecycle";
 import { useAuthStore } from "@/entities/session/model/authStore";
 
-const order = (agentId = 2, orderId = 201) => ({ sellerId: agentId, orderId, actualStatus: "BOOKED" }) as AdminOrderDto;
+const order = (agentId = 2, orderId = 201) => ({
+  sellerId: agentId, orderId, actualStatus: "BOOKED",
+  product: { id: orderId + 100, sellerId: agentId },
+}) as AdminOrderDto;
 function capture(client: QueryClient, scope: ReturnType<typeof createPrivateScope>, agentId = 2, orderId = 201, changed = async () => {}) {
   let result!: ReturnType<typeof useAdminCancelAction>;
   function Probe() { result = useAdminCancelAction({ order: order(agentId, orderId), session: scope.id, changed }); return null; }

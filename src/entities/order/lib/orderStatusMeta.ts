@@ -1,4 +1,5 @@
-import type { OrderStatus } from "../model/types";
+import type { ListOrdersDto, OrderStatus } from "../model/types";
+import { getOrderPaymentBreakdown } from "./orderPaymentBreakdown";
 
 export type OrderUserRole = "seller" | "customer";
 
@@ -210,8 +211,19 @@ export const shouldShowOrderProgress = (
   );
 };
 
-export const getOrderProgressSteps = (hasPrepayment: boolean) => {
-  return hasPrepayment ? PREPAYMENT_PROGRESS_STEPS : REGULAR_PROGRESS_STEPS;
+export const getOrderProgressSteps = (hasPrepayment: boolean,
+  order?: Pick<ListOrdersDto, "actualStatus" | "calculation" | "termsVersion" | "histories">) => {
+  const steps = hasPrepayment ? PREPAYMENT_PROGRESS_STEPS : REGULAR_PROGRESS_STEPS;
+  if (!order || !["ASSEMBLING", "ON_THE_WAY", "COMPLETED"].includes(order.actualStatus)) return steps;
+  const calculation = getOrderPaymentBreakdown(order);
+  if (!calculation.fullyCovered) return steps;
+  if (calculation.freeOrder) return steps.filter(step => !step.key.startsWith("AWAITING_"));
+  const visited = new Set(order.histories?.map(event => event.status));
+  return steps.filter(step => {
+    if (step.key === "AWAITING_PREPAYMENT" || step.key === "AWAITING_PREPAYMENT_APPROVAL") return visited.has("AWAITING_PREPAYMENT_APPROVAL");
+    if (step.key === "AWAITING_PAYMENT" || step.key === "AWAITING_PAYMENT_APPROVAL") return visited.has("AWAITING_PAYMENT_APPROVAL");
+    return true;
+  });
 };
 
 export const getOrderStatusActionHint = (

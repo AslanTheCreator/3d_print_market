@@ -171,6 +171,20 @@ for (const prepayment of [0, 2000]) test(`order confirms with root amounts and s
   expect(new URLSearchParams(state.writes[0].search).get("comment")).toBe("Проверено администратором");
 });
 
+test("F19 ADMIN confirmation of an expired booking is blocked after fresh GET", async ({ page, baseURL }) => {
+  const state = await setupAdmin(page, baseURL);
+  const order = adminOrderFixture(201, "BOOKED");
+  state.orders = [order];
+  await page.goto("/admin/orders?status=BOOKED");
+  await page.getByRole("button", { name: "Открыть заказ #201" }).click();
+  await page.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Подтвердить заказ", exact: true }) });
+  order.actualStatus = "CANCELLED";
+  await dialog.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
+  await expect(page.getByText(/заказ больше не входит/)).toBeVisible();
+  expect(state.writes).toEqual([]);
+});
+
 test("SHIP validates URL and preserves input after refusal", async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.orders = [adminOrderFixture(201, "ASSEMBLING")]; state.actionStatus = 409;
   await page.goto("/admin/orders?status=ASSEMBLING");

@@ -4,6 +4,7 @@ import { imageApi } from "@/entities/image";
 import { useProfileUser } from "@/entities/user";
 import {
   InvalidCaseReceipt, cancellationReserved, competingOrderWrite, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, orderQueryKeys, useCreateOrderCase,
+  getOrderPaymentBreakdown, cancellationSnapshot, hasCurrentDeliveryVersion,
   type ListOrdersDto, type OrderCaseKind, type OrderUserRole,
 } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -27,7 +28,7 @@ interface CaseDraft {
 }
 const initial: CaseDraft = { returnedCaseId: undefined, invalidReceipt: false, kind: null, comment: "", files: [], busy: false, outcome: "draft", checked: false, intent: undefined, ambiguous: false, rejection: undefined, message: "" };
 
-export function useOrderCaseCreate(orderId: number, role: OrderUserRole, available: boolean, sellerId?: number, buyerId?: number) {
+export function useOrderCaseCreate(orderId: number, role: OrderUserRole, available: boolean, sellerId?: number, buyerId?: number, displayedFreeTerms?: string) {
   const client = useQueryClient();
   const scope = usePrivateScope();
   const profile = useProfileUser();
@@ -110,7 +111,7 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
       }
       const pendingResult = draft.outcome === "accepted" || draft.outcome === "unknown";
       const match = pendingResult && draft.intent && draft.intent.actor === userId && draft.intent.orderId === orderId
-        ? matchCreatedCase(cases, draft.intent, order.actualStatus, draft.returnedCaseId) : undefined;
+        ? matchCreatedCase(cases, draft.intent, order.actualStatus, draft.returnedCaseId, getOrderPaymentBreakdown(order).fullyCovered) : undefined;
       if (draft.ambiguous || match?.ambiguous) {
         update({ ambiguous: true, checked: false, message: "Найдено несколько подходящих обращений. Связь с отправкой не установлена. Доступна только проверка истории." });
         return;
@@ -143,11 +144,19 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     const unsubscribe = onlineManager.subscribe(online => { if (!online) connection.abort(); });
     if (!onlineManager.isOnline() || globalThis.navigator?.onLine === false) connection.abort();
     let posting = false;
+    const freeTermsAgree = (row: ListOrdersDto) => {
+      if (draft.kind === "PAYMENT_APPEAL") return true;
+      const free = getOrderPaymentBreakdown(row).freeOrder;
+      if (!free && displayedFreeTerms === undefined) return true;
+      return free && displayedFreeTerms === cancellationSnapshot(row) && hasCurrentDeliveryVersion(client, scope, row) &&
+        (sellerId === undefined || row.product.sellerId === sellerId) &&
+        (role !== "seller" || buyerId === undefined || row.userInfo.id === buyerId);
+    };
     try {
       signal.throwIfAborted();
       let snapshot = await read(signal);
       if (!current() || !sameView()) return;
-      if (writeBlocked(snapshot.order) || !getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
+      if (!freeTermsAgree(snapshot.order) || writeBlocked(snapshot.order) || !getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
         update({ message: "Действие больше недоступно. Заказ и история обновлены; проверьте статус и открытые обращения." });
         return;
       }
@@ -164,7 +173,7 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
       if (evidence.length) snapshot = await read(signal);
       signal.throwIfAborted();
       if (!current() || !sameView()) return;
-      if (writeBlocked(snapshot.order) || !getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
+      if (!freeTermsAgree(snapshot.order) || writeBlocked(snapshot.order) || !getAvailableOrderCaseKinds(snapshot.order, snapshot.cases, access).includes(draft.kind)) {
         update({ message: "После загрузки файлов состояние заказа изменилось. Создание обращения недоступно; файлы сохранены в заказе." });
         return;
       }
@@ -178,6 +187,10 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
       const beforeSend = () => {
         signal.throwIfAborted();
         if (!current() || !sameView() || writeBlocked(snapshot.order)) throw new Error("Условия создания изменились");
+        if (displayedFreeTerms !== undefined && draft.kind !== "PAYMENT_APPEAL") {
+          const cached = client.getQueryData<ListOrdersDto[]>(listKey)?.find(row => row.orderId === orderId);
+          if (!cached || !freeTermsAgree(cached)) throw new Error("Условия бесплатного заказа изменились");
+        }
         posting = true;
       };
       const common = { orderId, comment: comment.trim(), signal, beforeSend };

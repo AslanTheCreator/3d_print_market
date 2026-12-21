@@ -8,8 +8,8 @@ export const adminOrderApi = {
       ...orderListResponse, params: { page: filter.page, size: 50, status: filter.status }, signal,
     })).data;
   },
-  async act(agentId: number, orderId: number, action: AdminOrderAction, params: { comment?: string; deliveryUrl?: string }) {
-    return (await authClient.post<number>(`/admin/actions/agents/${agentId}/orders/${orderId}/${action}`, undefined, { params })).data;
+  async act(agentId: number, orderId: number, action: AdminOrderAction, params: { comment?: string; deliveryUrl?: string }, signal?: AbortSignal) {
+    return (await authClient.post<number>(`/admin/actions/agents/${agentId}/orders/${orderId}/${action}`, undefined, { params, signal, replayAfterRefresh: false })).data;
   },
   async find(agentId: number, orderId: number, signal?: AbortSignal): Promise<AdminOrderDto | null> {
     const seen = new Set<number>();

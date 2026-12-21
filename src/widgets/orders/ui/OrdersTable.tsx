@@ -72,7 +72,7 @@ const OrderMiniProgress = ({ order }: { order: ListOrdersModel }) => {
     );
   }
 
-  const steps = getOrderProgressSteps(hasPrepayment);
+  const steps = getOrderProgressSteps(hasPrepayment, order);
   const activeIndex = getStepIndex(steps, order);
 
   return (

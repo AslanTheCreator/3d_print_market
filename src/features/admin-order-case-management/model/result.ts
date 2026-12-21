@@ -33,7 +33,8 @@ export function matchesCaseAttempt(detail: OrderCaseDetail, attempt: CaseAttempt
   switch (c.kind) {
     case "PAYMENT_APPEAL": return detail.orderStatus === "CANCELLED";
     case "DISPUTE": return detail.orderStatus === (c.outcome === "BUYER" ? "FAILED" : "COMPLETED");
-    case "CANCELLATION_REQUEST": return detail.orderStatus === (c.outcome === "CANCELLED" ? "CANCELLED" : attempt.orderStatus);
+    case "CANCELLATION_REQUEST": return detail.orderStatus === (c.outcome === "CANCELLED" ? "CANCELLED" : attempt.orderStatus) ||
+      (c.outcome === "REJECTED" && attempt.orderStatus === "AWAITING_PAYMENT" && detail.orderStatus === "ASSEMBLING");
     default: return false;
   }
 }

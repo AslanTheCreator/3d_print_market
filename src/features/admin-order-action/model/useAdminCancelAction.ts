@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { cancellationReserved, adminOrderApi, orderQueryKeys, getAdminOrderActionFlags, type AdminOrderDto } from "@/entities/order";
+import { cancellationReserved, adminOrderApi, orderQueryKeys, getAdminOrderActionFlags, readLocatedOrder, type AdminOrderDto } from "@/entities/order";
 import type { UserProfileModel } from "@/entities/user";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -60,7 +60,7 @@ export function useAdminCancelAction({ order, session, changed }: {
   const readResult = async () => {
     if (!hasAccess()) return false;
     try {
-      const current = await adminOrderApi.find(order.sellerId, order.orderId, scope.signal);
+      const current = await readLocatedOrder(client, scope, order.sellerId, order.orderId, scope.signal);
       if (!scope.isCurrent()) return false;
       if (!current || current.orderId !== order.orderId || current.sellerId !== order.sellerId || current.actualStatus === "BOOKED") {
         update({ recoveryMessage: "Изменение статуса не подтверждено. Повтор действия заблокирован; проверьте результат позже." });
@@ -89,7 +89,7 @@ export function useAdminCancelAction({ order, session, changed }: {
     let attempted = false;
     let written = false;
     try {
-      const fresh = await adminOrderApi.find(order.sellerId, order.orderId, scope.signal);
+      const fresh = await readLocatedOrder(client, scope, order.sellerId, order.orderId, scope.signal);
       if (!isCurrent()) return false;
       if (reviewBlocked() || !hasAccess()) {
         update({ error: new Error("Доступ администратора не подтверждён. Повторите проверку доступа.") });
@@ -97,10 +97,11 @@ export function useAdminCancelAction({ order, session, changed }: {
       }
       if (!fresh || fresh.orderId !== order.orderId || fresh.sellerId !== order.sellerId || !getAdminOrderActionFlags(fresh.actualStatus).canCancel || !getAdminOrderActionFlags(currentOrder.current.actualStatus).canCancel) {
         update({ error: new Error("Статус или владелец заказа изменился. Отмена недоступна; обновите список.") });
+        await refresh().catch(() => undefined);
         return false;
       }
       attempted = true;
-      await adminOrderApi.act(order.sellerId, order.orderId, "CANCEL", { comment: comment || undefined });
+      await adminOrderApi.act(order.sellerId, order.orderId, "CANCEL", { comment: comment || undefined }, scope.signal);
       written = true;
       update({ accepted: true, unknown: false, error: undefined });
       return await refresh();

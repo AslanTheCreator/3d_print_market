@@ -107,7 +107,7 @@ const NormalPaymentDialog = ({
 
   const config = paymentConfig[paymentType];
   const paymentBreakdown = getOrderPaymentBreakdown(order);
-  const paymentBlock = paymentType === "prepayment" ? paymentBreakdown.prepaymentBlock : paymentBreakdown.paymentBlock;
+  const paymentBlock = paymentType === "prepayment" ? paymentBreakdown.prepaymentSubmitBlock : paymentBreakdown.paymentBlock;
   const expectedOrderStatus =
     paymentType === "prepayment"
       ? "AWAITING_PREPAYMENT"

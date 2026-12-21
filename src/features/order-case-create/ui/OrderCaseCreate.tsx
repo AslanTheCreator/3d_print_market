@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Alert, Button, Stack, TextField, Typography } from "@mui/material";
 import {
-  getAvailableOrderCaseKinds, type ListOrdersModel, type OrderCaseDetail, type OrderCaseKind, type OrderUserRole,
+  getAvailableOrderCaseKinds, getOrderPaymentBreakdown, cancellationSnapshot, type ListOrdersModel, type OrderCaseDetail, type OrderCaseKind, type OrderUserRole,
 } from "@/entities/order";
 import { validateImage } from "@/shared/lib";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
@@ -24,7 +24,9 @@ interface Props {
 }
 
 export function OrderCaseCreate({ order, userRole, cases, available }: Props) {
-  const action = useOrderCaseCreate(order.orderId, userRole, available, order.product.sellerId, userRole === "seller" ? order.userInfo.id : undefined);
+  const free = getOrderPaymentBreakdown(order).freeOrder;
+  const action = useOrderCaseCreate(order.orderId, userRole, available, order.product.sellerId,
+    userRole === "seller" ? order.userInfo.id : undefined, free ? cancellationSnapshot(order) : undefined);
   const { state } = action;
   const [fileError, setFileError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);

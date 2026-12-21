@@ -17,6 +17,7 @@ import {
   OrderCalculationSummary,
   orderQueryKeys,
   hasOrderPrepayment,
+  getOrderPaymentBreakdown,
   type ListOrdersModel,
 } from "@/entities/order";
 import { transformToApiError } from "@/shared/lib/errorHandler";
@@ -176,7 +177,9 @@ export const ConfirmationDialog = ({
         </Paper>
 
         <Typography variant="body2" color="text.secondary">
-          {config.description.replace("{orderId}", order.orderId.toString())}
+          {getOrderPaymentBreakdown(order).fullyCovered
+            ? `Подтвердите заказ #${order.orderId} для перехода к сборке.`
+            : config.description.replace("{orderId}", order.orderId.toString())}
         </Typography>
 
         {mutationErrorMessage && (

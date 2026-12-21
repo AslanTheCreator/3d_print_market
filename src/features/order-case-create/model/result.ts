@@ -39,7 +39,7 @@ export function creationCandidates(rows: readonly OrderCaseDetail[], intent: Cre
     intent.images.every(id => caseImages?.includes(id)));
 }
 
-export function matchCreatedCase(rows: readonly OrderCaseDetail[], intent: CreationIntent, status: OrderStatus, receipt?: number) {
+export function matchCreatedCase(rows: readonly OrderCaseDetail[], intent: CreationIntent, status: OrderStatus, receipt?: number, fullyCovered = false) {
   const candidates = creationCandidates(rows, intent, receipt);
   if (!intent.baselineKnown || candidates.length !== 1) return { confirmed: false, ambiguous: candidates.length > 1 };
   const c = candidates[0].orderCase!;
@@ -48,7 +48,8 @@ export function matchCreatedCase(rows: readonly OrderCaseDetail[], intent: Creat
   if (c.state === "RESOLVED") {
     if (intent.kind === "CANCELLATION_REQUEST") {
       if (c.outcome === "CANCELLED") expected = "CANCELLED";
-      if (c.outcome === "REJECTED") expected = intent.previousStatus;
+      if (c.outcome === "REJECTED") expected = intent.previousStatus === "AWAITING_PAYMENT" && status === "ASSEMBLING" && fullyCovered
+        ? "ASSEMBLING" : intent.previousStatus;
     } else if (c.outcome === "BUYER" || c.outcome === "SELLER") {
       if (intent.kind === "PAYMENT_APPEAL") expected = "CANCELLED";
       else if (c.outcome === "BUYER") expected = "FAILED";

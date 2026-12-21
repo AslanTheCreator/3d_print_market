@@ -40,7 +40,7 @@ export function getOrderPaymentActions(order: PaymentOrder, context: PaymentCont
   const calculation = getOrderPaymentBreakdown(order);
   if (calculation.prepaymentBlock) return unavailable;
   if (context.role === "customer") {
-    if (order.actualStatus === "AWAITING_PREPAYMENT") return { stage: "prepayment", actions: ["submit"] };
+    if (order.actualStatus === "AWAITING_PREPAYMENT" && !calculation.prepaymentSubmitBlock) return { stage: "prepayment", actions: ["submit"] };
     if (order.actualStatus === "AWAITING_PAYMENT" && !calculation.paymentBlock) return { stage: "full", actions: ["submit"] };
     return unavailable;
   }

@@ -32,9 +32,26 @@ for (const timezoneId of ["UTC", "Europe/Moscow", "America/New_York"]) {
       expect(state.writes).toEqual([]);
       await rules(page).fill("Новый текст правил");
       await save(page).click(); await expect(saved).toBeVisible();
+      expect(state.writes).toHaveLength(1);
       expect(state.writes[0]).toMatchObject({ startAt: "2027-06-01T22:15:12.123Z", endAt: "2027-06-02T23:20:45.120Z" });
+      await expect(end).toHaveValue("2027-06-03T02:20:45.12");
       await end.fill("2027-06-04T00:01");
-      await save(page).click(); await expect(saved).toBeVisible();
+      const secondPut = deferred();
+      state.putGate = secondPut.promise;
+      try {
+        await Promise.all([
+          page.waitForRequest(request => request.method() === "PUT" &&
+            new URL(request.url()).pathname === "/admin/actions/giveaways/8101"),
+          save(page).click(),
+        ]);
+        await expect(save(page)).toBeDisabled();
+        await expect(saved).toBeHidden();
+      } finally {
+        secondPut.resolve();
+      }
+      await expect(saved).toBeVisible();
+      await expect(save(page)).toBeEnabled();
+      expect(state.writes).toHaveLength(2);
       expect(state.writes[1]).toMatchObject({ startAt: "2027-06-01T22:15:12.123Z", endAt: "2027-06-03T21:01:00.000Z" });
     });
   });

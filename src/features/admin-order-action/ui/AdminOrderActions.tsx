@@ -1,14 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from "@mui/material";
-import { adminOrderApi, getAdminOrderActionFlags, type AdminOrderAction, type AdminOrderDto } from "@/entities/order";
+import { adminOrderApi, getAdminOrderActionFlags, getOrderPaymentBreakdown, readLocatedOrder, type AdminOrderAction, type AdminOrderDto } from "@/entities/order";
 import { adminAccountsApi } from "@/entities/account";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
 import { useUnsavedChanges } from "@/shared/lib";
+import { usePrivateScope } from "@/shared/lib/query";
 import { useAdminCancelAction } from "../model/useAdminCancelAction";
 
 const labels: Record<AdminOrderAction, string> = { CONFIRM: "Подтвердить заказ", SHIP: "Отправить", CANCEL: "Отменить заказ" };
@@ -17,6 +18,8 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
   inCurrentList: boolean; order: AdminOrderDto; session: number | null; changed: (preserveDraft?: boolean) => Promise<void>; lockPanel: (locked: boolean) => void;
 }) {
   const flags = getAdminOrderActionFlags(order.actualStatus);
+  const scope = usePrivateScope();
+  const client = useQueryClient();
   const latest = useRef({ inCurrentList, status: order.actualStatus });
   useLayoutEffect(() => { latest.current = { inCurrentList, status: order.actualStatus }; }, [inCurrentList, order.actualStatus]);
   const cancel = useAdminCancelAction({ order, session, changed });
@@ -45,7 +48,8 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
       setAction(null); form.reset();
     }
   }, [action, session, order.sellerId, order.orderId, form]);
-  const accounts = useQuery({ queryKey: ["admin", session, "agent", order.sellerId, "accounts"], queryFn: ({ signal }) => adminAccountsApi.list(order.sellerId, signal), enabled: action === "CONFIRM", retry: false });
+  const needsAccounts = action === "CONFIRM" && !getOrderPaymentBreakdown(order).fullyCovered;
+  const accounts = useQuery({ queryKey: ["admin", session, "agent", order.sellerId, "accounts"], queryFn: ({ signal }) => adminAccountsApi.list(order.sellerId, signal), enabled: needsAccounts, retry: false });
   useUnsavedChanges(hasUnsavedInput || closeBlocked);
   useEffect(() => { lockPanel(closeBlocked || hasUnsavedInput); return () => lockPanel(false); }, [closeBlocked, hasUnsavedInput, lockPanel]);
   async function checkResult(checkCancel = action === "CANCEL") {
@@ -56,7 +60,8 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
     if (lock.current || !cancel.canStartOtherAction()) return;
     lock.current = true; setBusy(true); setError(undefined);
     try {
-      const current = await adminOrderApi.find(order.sellerId, order.orderId);
+      const current = await readLocatedOrder(client, scope, order.sellerId, order.orderId, scope.signal);
+      if (!scope.isCurrent()) return;
       if (!current || current.actualStatus === submittedStatus.current) {
         setError(new Error("Изменение статуса не подтверждено. Повтор действия заблокирован; проверьте результат позже."));
       } else {
@@ -77,7 +82,7 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
     let written = false;
     let attempted = false;
     try {
-      const fresh = await adminOrderApi.find(order.sellerId, order.orderId);
+      const fresh = await readLocatedOrder(client, scope, order.sellerId, order.orderId, scope.signal);
       if (!cancel.canStartOtherAction()) return;
       const freshFlags = fresh && getAdminOrderActionFlags(fresh.actualStatus);
       const stillAllowed = freshFlags && { CONFIRM: freshFlags.canConfirmOrder, SHIP: freshFlags.canShipOrder };
@@ -89,7 +94,7 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
       }
       attempted = true;
       submittedStatus.current = order.actualStatus;
-      await adminOrderApi.act(order.sellerId, order.orderId, action, { comment: input.comment || undefined, deliveryUrl: action === "SHIP" ? input.deliveryUrl.trim() : undefined });
+      await adminOrderApi.act(order.sellerId, order.orderId, action, { comment: input.comment || undefined, deliveryUrl: action === "SHIP" ? input.deliveryUrl.trim() : undefined }, scope.signal);
       written = true;
       setAcceptedStatus(order.actualStatus); form.reset();
       await changed(); setAction(null);
@@ -118,7 +123,7 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
         {staleAction && !unknown && !accepted && <Alert severity="warning">Заказ изменился. Выбранное действие больше недоступно.</Alert>}
         {accepted && <Alert severity="success" action={<Button onClick={() => void changed().then(() => setAction(null)).catch(setError)}>Обновить список</Button>}>Действие выполнено. Повторная отправка не требуется.</Alert>}
         {unknown && <Alert severity="warning" action={<Button disabled={busy} onClick={() => void checkResult()}>Проверить результат</Button>}>Ответ не получен. Операция могла выполниться.{action === "CANCEL" && cancel.recoveryMessage && <div>{cancel.recoveryMessage}</div>}</Alert>}
-        {action === "CONFIRM" && <>
+        {needsAccounts && <>
           <RequestFeedback pending={accounts.isPending} error={accounts.error} retry={() => void accounts.refetch()} />
           {accounts.data?.length === 0 && <Alert severity="warning">У бота нет реквизитов. <Button component={Link} prefetch={false} href={`/admin/agents/${order.sellerId}?tab=settings`}>Заполнить реквизиты</Button></Alert>}
         </>}

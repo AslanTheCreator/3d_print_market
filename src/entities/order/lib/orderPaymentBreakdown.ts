@@ -125,6 +125,12 @@ export function getOrderPaymentBreakdown({ calculation, termsVersion }: Terms) {
     return formatDecimal(value, formatter);
   }
   const prepaymentBlock = message ?? (version === null ? "Версия условий не получена" : null);
+  const fullyCovered = prepaymentBlock === null && amounts.goodsAmount !== null &&
+    amounts.deliveryAmount !== null && amounts.totalAmount !== null &&
+    amounts.confirmedPaidAmount !== null && amounts.remainingAmount !== null &&
+    !/[1-9]/.test(amounts.remainingAmount);
+  const freeOrder = fullyCovered && !/[1-9]/.test(amounts.totalAmount!);
+  const prepaymentSubmitBlock = prepaymentBlock ?? (fullyCovered ? "Доплата не требуется" : null);
   let paymentBlock = prepaymentBlock;
   if (!paymentBlock && amounts.remainingAmount === null) paymentBlock = "Остаток пока неизвестен";
   if (!paymentBlock && !/[1-9]/.test(amounts.remainingAmount ?? "")) paymentBlock = "Доплата не требуется";
@@ -133,7 +139,7 @@ export function getOrderPaymentBreakdown({ calculation, termsVersion }: Terms) {
     ? (calculation?.deliveryAmount === null ? "Стоимость доставки уточнит продавец" : "Нет данных")
     : /[1-9]/.test(amounts.deliveryAmount ?? "") ? delivery : "Бесплатно";
   return {
-    format, amounts, message, prepaymentBlock, paymentBlock, deliveryLabel,
+    format, amounts, message, prepaymentBlock, prepaymentSubmitBlock, paymentBlock, deliveryLabel, fullyCovered, freeOrder,
     legacy: calculation == null,
     showAmounts: calculation?.known === true,
     totalLabel: format("totalAmount") ?? message ?? "Пока неизвестно",

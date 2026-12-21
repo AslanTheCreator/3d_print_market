@@ -114,6 +114,8 @@ const dateTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
 
 export function getOrderActionHint(order: ListOrdersModel, role: OrdersUserRole) {
   const calculation = getOrderPaymentBreakdown(order);
+  if (calculation.fullyCovered && ["AWAITING_PAYMENT", "AWAITING_PREPAYMENT"].includes(order.actualStatus)) return "Доплата не требуется. Обновите заказ.";
+  if (calculation.fullyCovered && order.actualStatus === "BOOKED" && role === "seller") return "Подтвердите заказ для перехода к сборке";
   if (role === "customer" && order.actualStatus === "AWAITING_PAYMENT" && calculation.paymentBlock) return calculation.paymentBlock;
   const prepaymentAction = role === "customer" ? "AWAITING_PREPAYMENT" : "AWAITING_PREPAYMENT_APPROVAL";
   if (order.actualStatus === prepaymentAction && calculation.prepaymentBlock) return calculation.prepaymentBlock;

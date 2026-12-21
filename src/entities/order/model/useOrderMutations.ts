@@ -1,10 +1,35 @@
 import { usePrivateScope, usePrivateMutation } from "@/shared/lib/query";
 import { serializeApiError } from "@/shared/lib/errorHandler";
 import { useQueryClient } from "@tanstack/react-query";
-import { OrderCancel } from "../model/types";
+import { type OrderCancel, type OrderStatus } from "../model/types";
 import { orderApi } from "../api/orderApi";
 import { orderQueryKeys } from "./queryKeys";
-import { promoCancellationReserved } from "./cancellationReserve";
+import { cancellationReserved } from "./cancellationReserve";
+import { readParticipantOrders } from "./orderSnapshots";
+import { getOrderPaymentBreakdown } from "../lib/orderPaymentBreakdown";
+import { casesAllowDelivery, hasCurrentDeliveryVersion, readDeliveryCases } from "./orderTermsQueries";
+
+async function checkTransition(client: ReturnType<typeof useQueryClient>, scope: ReturnType<typeof usePrivateScope>,
+  orderId: number, role: "customer" | "seller", expected: OrderStatus) {
+  const key = scope.key(role === "customer" ? orderQueryKeys.customerOrders() : orderQueryKeys.sellerOrders());
+  await client.cancelQueries({ queryKey: key, exact: true });
+  if (!scope.isCurrent()) throw new Error("Сессия изменилась");
+  const rows = await readParticipantOrders(client, scope, role, scope.signal, orderId);
+  if (!scope.isCurrent()) throw new Error("Сессия изменилась");
+  client.setQueryData(key, rows);
+  const row = rows.find(item => item.orderId === orderId);
+  if (row?.actualStatus !== expected || cancellationReserved(client, scope, orderId)) throw new Error("Статус заказа изменился или выполняется другое действие");
+  const financial = getOrderPaymentBreakdown(row);
+  const free = financial.freeOrder;
+  if (free && !casesAllowDelivery(await readDeliveryCases(client, scope, orderId), orderId)) {
+    throw new Error("По заказу открыто обращение");
+  }
+  const current = client.getQueryData<typeof rows>(key)?.find(item => item.orderId === orderId);
+  if (!scope.isCurrent() || current?.actualStatus !== expected || cancellationReserved(client, scope, orderId) ||
+      (free && (!hasCurrentDeliveryVersion(client, scope, current) || getOrderPaymentBreakdown(current).fingerprint !== financial.fingerprint))) {
+    throw new Error("Условия заказа изменились");
+  }
+}
 
 const invalidateOrdersLists = (
   queryClient: ReturnType<typeof useQueryClient>,
@@ -34,15 +59,15 @@ export const useConfirmOrderBySeller = () => {
   return usePrivateMutation({
     mutationKey: scope.key(orderQueryKeys.sellerConfirmation("order")),
     networkMode: "always",
-    mutationFn: ({
+    mutationFn: async ({
       orderId,
       comment = "",
     }: {
       orderId: number;
       comment?: string;
     }) => {
-      if (promoCancellationReserved(queryClient, scope, orderId)) throw new Error("Проверяется групповая отмена заказа");
-      return orderApi.confirmOrderBySeller(orderId, comment);
+      await checkTransition(queryClient, scope, orderId, "seller", "BOOKED");
+      return orderApi.confirmOrderBySeller(orderId, comment, scope.signal);
     },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
     onError: logMutationError("Ошибка подтверждения заказа продавцом:"),
@@ -55,13 +80,19 @@ export const useConfirmReceiptByCustomer = () => {
   const scope = usePrivateScope();
 
   return usePrivateMutation({
-    mutationFn: ({
+    mutationKey: scope.key(orderQueryKeys.participantTransition()),
+    networkMode: "always",
+    retry: false,
+    mutationFn: async ({
       orderId,
       comment = "",
     }: {
       orderId: number;
       comment?: string;
-    }) => orderApi.confirmReceiptByCustomer(orderId, comment),
+    }) => {
+      await checkTransition(queryClient, scope, orderId, "customer", "ON_THE_WAY");
+      return orderApi.confirmReceiptByCustomer(orderId, comment, scope.signal);
+    },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
     onError: logMutationError("Ошибка подтверждения получения заказа:"),
   });
@@ -73,7 +104,10 @@ export const useSendOrderBySeller = () => {
   const scope = usePrivateScope();
 
   return usePrivateMutation({
-    mutationFn: ({
+    mutationKey: scope.key(orderQueryKeys.participantTransition()),
+    networkMode: "always",
+    retry: false,
+    mutationFn: async ({
       orderId,
       deliveryUrl,
       comment = "",
@@ -81,7 +115,10 @@ export const useSendOrderBySeller = () => {
       orderId: number;
       deliveryUrl: string;
       comment?: string;
-    }) => orderApi.sendOrderBySeller(orderId, deliveryUrl, comment),
+    }) => {
+      await checkTransition(queryClient, scope, orderId, "seller", "ASSEMBLING");
+      return orderApi.sendOrderBySeller(orderId, deliveryUrl, comment, scope.signal);
+    },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
     onError: logMutationError("Ошибка отправки заказа:"),
   });

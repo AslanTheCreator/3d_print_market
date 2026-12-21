@@ -66,7 +66,8 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
   } = getCustomerOrderActionFlags(order.actualStatus);
 
   const calculation = getOrderPaymentBreakdown(order);
-  const paymentBlock = canPay ? calculation.paymentBlock : canPrePay ? calculation.prepaymentBlock : null;
+  const paymentBlock = canPay ? calculation.paymentBlock : canPrePay ? calculation.prepaymentSubmitBlock : null;
+  const coveredPaymentStage = (canPay || canPrePay) && calculation.fullyCovered;
 
   const handleConfirmReceipt = () => {
     if (!actionsAvailable || receiptAction.mutation.isPending || !isReceiptStatusCurrent) {
@@ -85,7 +86,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
     );
   };
 
-  const primaryAction = canPay
+  const primaryAction = coveredPaymentStage ? null : canPay
     ? (
         <Button
           variant="contained"
@@ -151,6 +152,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
         {primaryAction}
         {cancelMode === "reconcile" && <Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>}
         {paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
+        {coveredPaymentStage && <Button disabled={retryPending} onClick={retry}>Обновить заказ</Button>}
         {review.publishedHere && <Typography variant="caption">Отзыв оставлен</Typography>}
         {review.isChecking && <Typography variant="caption" role="status">Проверяем состояние отзыва…</Typography>}
         {review.needsCheck && (

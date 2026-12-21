@@ -1,6 +1,7 @@
 import type { OrderCaseDetail, OrderCaseKind } from "../model/orderCase";
 import type { ListOrdersDto } from "../model/types";
 import type { OrderUserRole } from "./orderStatusMeta";
+import { getOrderPaymentBreakdown } from "./orderPaymentBreakdown";
 
 export const disputeSourceStatuses = ["AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "AWAITING_PAYMENT_APPROVAL", "ASSEMBLING", "ON_THE_WAY"];
 
@@ -12,7 +13,7 @@ export interface OrderCaseAccess {
 }
 
 export function getAvailableOrderCaseKinds(
-  order: Pick<ListOrdersDto, "actualStatus" | "prepaymentAmount" | "paymentProofImageId" | "product" | "orderId">,
+  order: Pick<ListOrdersDto, "actualStatus" | "prepaymentAmount" | "paymentProofImageId" | "product" | "orderId" | "calculation" | "termsVersion" | "hasConfirmedPayment">,
   cases: readonly OrderCaseDetail[],
   access: OrderCaseAccess,
 ): OrderCaseKind[] {
@@ -26,11 +27,14 @@ export function getAvailableOrderCaseKinds(
   if (cases.some(detail => detail.orderCase?.state === "OPEN")) return [];
   const kinds: OrderCaseKind[] = [];
   const proof = order.paymentProofImageId;
+  const free = getOrderPaymentBreakdown(order).freeOrder && order.hasConfirmedPayment !== true;
   // Отсутствующее поле старого DTO не означает null; images не заменяет B2.
   if (role === "seller" && proof === null && (order.actualStatus === "AWAITING_PREPAYMENT" ||
     (order.actualStatus === "AWAITING_PAYMENT" && (order.prepaymentAmount === null || order.prepaymentAmount === 0)))) kinds.push("CANCELLATION_REQUEST");
-  if (typeof proof === "number" && Number.isSafeInteger(proof) && proof > 0 &&
-    disputeSourceStatuses.includes(order.actualStatus)) kinds.push("DISPUTE");
+  if (free && order.actualStatus === "ASSEMBLING") kinds.push("CANCELLATION_REQUEST");
+  if ((typeof proof === "number" && Number.isSafeInteger(proof) && proof > 0 &&
+    disputeSourceStatuses.includes(order.actualStatus)) ||
+    (free && (order.actualStatus === "ASSEMBLING" || order.actualStatus === "ON_THE_WAY"))) kinds.push("DISPUTE");
   if (role === "customer" && order.actualStatus === "CANCELLED" &&
     cases.every(detail => !!detail.orderCase?.kind && detail.orderCase.kind !== "PAYMENT_APPEAL")) kinds.push("PAYMENT_APPEAL");
   return kinds;

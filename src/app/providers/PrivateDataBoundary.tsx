@@ -8,6 +8,7 @@ import { bindCartQuantityProjection, useCartQuantityStore } from "@/entities/car
 import { clearProductFormDraft, clearProductFormDraftMemory } from "@/widgets/create-product-form";
 import { AccessScopeContext, createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
 import { bindPrivateDataLifecycle, dropAgeAccessQueries } from "./privateDataLifecycle";
+import { bindBookingStockLifecycle } from "./bookingStockLifecycle";
 
 export function PrivateDataBoundary({ children }: { children: ReactNode }) {
   const client = useQueryClient();
@@ -58,7 +59,9 @@ export function PrivateDataBoundary({ children }: { children: ReactNode }) {
         else clearProductFormDraft();
       });
     const unbindProjection = bindCartQuantityProjection(client, scope);
+    const unbindBooking = bindBookingStockLifecycle(client, scope);
     return () => {
+      unbindBooking();
       unbindProjection();
       unbindLifecycle();
     };

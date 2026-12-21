@@ -4,6 +4,24 @@ import { createRefreshSession } from "./helpers/caseRefresh";
 import { adminCaseFixture, adminOrderFixture, setupAdmin } from "./helpers/admin";
 import { fulfillJson } from "./helpers/mobileAccount";
 
+test("F19 ADMIN approval of covering prepayment accepts server ASSEMBLING", async ({ page, baseURL }) => {
+  const { state, posts, dialog, checkbox, approve, apply } = await adminReviewFixture(page, baseURL, true, false, undefined, true);
+  await checkbox.check();
+  let release!: () => void;
+  state.reviewGate = new Promise(resolve => { release = resolve; });
+  try {
+    await approve.click();
+    await expect.poll(() => state.writes).toHaveLength(1);
+    apply("approve");
+  } finally { release(); }
+  await expect(dialog.getByText("Решение подтверждено историей заказа.")).toBeVisible();
+  expect(posts).toEqual(["/admin/actions/agents/2/orders/201/payments/review/approve"]);
+  await page.goto("/admin/orders?status=ASSEMBLING");
+  await page.getByRole("button", { name: "Открыть заказ #201" }).click();
+  await expect(page.getByRole("button", { name: "Отправить", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Отменить заказ", exact: true })).toHaveCount(0);
+});
+
 for (const prepayment of [true, false]) for (const action of ["approve", "return"] as const) {
   test(`admin ${action} on ${prepayment ? "prepayment" : "full payment"} checks one receipt and posts once`, async ({ page, baseURL }) => {
     const { state, posts, dialog, checkbox, approve, sendBack, reason, apply } = await adminReviewFixture(page, baseURL, prepayment, prepayment);

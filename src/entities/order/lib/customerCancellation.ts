@@ -12,10 +12,11 @@ export function customerCancellation(order: Row, cases?: readonly OrderCaseDetai
   if (cases?.some(({ orderCase }) => orderCase?.state === "OPEN")) return "open";
   if (!unpaid.includes(order.actualStatus) && !paid.includes(order.actualStatus)) return "unavailable";
   const { canCancel, hasConfirmedPayment } = order;
-  const { amounts, message } = getOrderPaymentBreakdown(order);
+  const { amounts, message, freeOrder } = getOrderPaymentBreakdown(order);
   if (!Number.isSafeInteger(order.termsVersion) || (order.termsVersion ?? -1) < 0 || message || typeof canCancel !== "boolean" || typeof hasConfirmedPayment !== "boolean" ||
     amounts.confirmedPaidAmount === null || /[1-9]/.test(amounts.confirmedPaidAmount) !== hasConfirmedPayment) return "reconcile";
-  if (canCancel) return !hasConfirmedPayment && unpaid.includes(order.actualStatus) ? "direct" : "reconcile";
+  if (canCancel) return !hasConfirmedPayment && (unpaid.includes(order.actualStatus) || (order.actualStatus === "ASSEMBLING" && freeOrder)) ? "direct" : "reconcile";
+  if (order.actualStatus === "ASSEMBLING" && freeOrder) return "request";
   if (hasConfirmedPayment && paid.includes(order.actualStatus)) return "request";
   return "unavailable";
 }

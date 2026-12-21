@@ -2,6 +2,7 @@ import { checkCaseRefresh, createRefreshSession } from "./helpers/caseRefresh";
 import { expect, test, type Page } from "@playwright/test";
 import type { OrderCaseDetail, OrderCaseKind } from "@/entities/order";
 import { fulfillJson, orderFixture, png, setupMobileAccount, expectNoOverflow } from "./helpers/mobileAccount";
+import { orderCalculation } from "./helpers/orderCalculation";
 
 const labels: Record<OrderCaseKind, string> = { CANCELLATION_REQUEST: "Запросить отмену", DISPUTE: "Открыть спор", PAYMENT_APPEAL: "Сообщить об оплате после отмены" };
 const comment = "Оплата & отмена? + = / №42";
@@ -144,9 +145,14 @@ test("F08-A: только полная история заказа подтве�
   expect(state.posts).toHaveLength(1);
 });
 
-async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKind, role: "purchase" | "sales" = "purchase", prepare?: () => Promise<void>) {
+async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKind, role: "purchase" | "sales" = "purchase", prepare?: () => Promise<void>, freeStatus?: "ASSEMBLING" | "ON_THE_WAY") {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(1, kind === "PAYMENT_APPEAL" ? "CANCELLED" : "AWAITING_PAYMENT", 1), paymentProofImageId: kind === "DISPUTE" ? 55 : null };
+  if (freeStatus) Object.assign(order, {
+    actualStatus: freeStatus, paymentProofImageId: null, hasConfirmedPayment: false, canCancel: role === "purchase",
+    calculation: orderCalculation({ goodsAmount: "0.00", deliveryAmount: "0.00", totalAmount: "0.00",
+      confirmedPaidAmount: "0.00", remainingAmount: "0.00" }),
+  });
   if (role === "sales") order.product.sellerId = 1;
   account[role === "purchase" ? "customerOrders" : "sellerOrders"] = [order];
   const state = { account, order, cases: [] as OrderCaseDetail[], posts: [] as URL[], uploads: [] as string[], deletes: 0, reads: 0, readStatus: 200,
@@ -182,6 +188,36 @@ async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKin
   await page.goto(`/dashboard/${role}`); await openDetails(page);
   return state;
 }
+
+for (const role of ["purchase", "sales"] as const) for (const [kind, status] of [
+  ["CANCELLATION_REQUEST", "ASSEMBLING"], ["DISPUTE", "ASSEMBLING"], ["DISPUTE", "ON_THE_WAY"],
+] as const) test(`F19 free order ${role}: ${kind} in ${status} without a check`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: role === "sales" ? 1280 : 393, height: 900 });
+  const state = await setup(page, baseURL, kind, role, undefined, status);
+  if (kind === "DISPUTE" && status === "ON_THE_WAY") state.lost = true;
+  await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  await submit(page).click();
+  await expect(form(page)).toContainText("Обращение создано. Заказ и история обновлены.");
+  expect(state.posts).toHaveLength(1);
+  expect([...state.posts[0].searchParams.keys()]).toEqual(["comment"]);
+  expect(state.uploads).toEqual([]);
+  await expect(page.getByTestId("order-case-card").getByText("Обращение открыто", { exact: true })).toBeVisible();
+  await expect(form(page).getByRole("button", { name: labels[kind], exact: true })).toHaveCount(0);
+});
+
+test("F19 stale free dispute cannot bypass a paid order's receipt requirement", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL, "DISPUTE", "purchase", undefined, "ASSEMBLING");
+  await form(page).getByRole("button", { name: labels.DISPUTE, exact: true }).click();
+  await form(page).getByLabel("Комментарий обращения").fill(comment);
+  state.order.termsVersion = 1;
+  state.order.calculation = orderCalculation({ goodsAmount: "0.00", deliveryAmount: "100.00", totalAmount: "100.00",
+    confirmedPaidAmount: "0.00", remainingAmount: "100.00" });
+  await submit(page).click();
+  await expect(form(page)).toContainText("Действие больше недоступно");
+  expect(state.posts).toHaveLength(0);
+  expect(state.uploads).toHaveLength(0);
+});
 
 for (const role of ["purchase", "sales"] as const) for (const kind of ["CANCELLATION_REQUEST", "DISPUTE", "PAYMENT_APPEAL"] as const) {
   if ((role === "sales" && kind === "PAYMENT_APPEAL") || (role === "purchase" && kind === "CANCELLATION_REQUEST")) continue;

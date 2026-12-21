@@ -22,7 +22,7 @@ export function promoCancellationMode(order: ListOrdersDto | ListOrdersModel, ro
   if (role === "customer") return customerCancellation(order, cases);
   if (cases?.some(detail => detail.orderCase?.state !== "RESOLVED")) return "open";
   const calculation = getOrderPaymentBreakdown(order);
-  return order.actualStatus === "BOOKED" && !calculation.prepaymentBlock &&
+  return (order.actualStatus === "BOOKED" || (order.actualStatus === "ASSEMBLING" && calculation.freeOrder)) && !calculation.prepaymentBlock &&
     order.hasConfirmedPayment === false && calculation.amounts.confirmedPaidAmount !== null &&
     !/[1-9]/.test(calculation.amounts.confirmedPaidAmount) ? "direct" : "unavailable";
 }
@@ -31,6 +31,8 @@ export function promoCancellationMode(order: ListOrdersDto | ListOrdersModel, ro
 export function canRequestPromoCancellation(order: ListOrdersDto | ListOrdersModel, role: CancellationRole, cases: readonly OrderCaseDetail[]) {
   if (role === "customer" && customerCancellation(order, cases) === "request") return true;
   const calculation = getOrderPaymentBreakdown(order);
+  if (order.actualStatus === "ASSEMBLING" && calculation.freeOrder && order.hasConfirmedPayment === false &&
+    cases.every(detail => detail.orderCase?.orderId === order.orderId && detail.orderCase.state === "RESOLVED")) return true;
   return !!promoCheckoutId(order) && order.actualStatus === "BOOKED" && !calculation.prepaymentBlock &&
     order.hasConfirmedPayment === false && calculation.amounts.confirmedPaidAmount !== null &&
     !/[1-9]/.test(calculation.amounts.confirmedPaidAmount) &&
