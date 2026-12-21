@@ -1,11 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 import { fulfillJson, orderFixture, png, setupMobileAccount } from "./mobileAccount";
 import type { RefreshSession } from "./caseRefresh";
+import type { OrderPromotionSnapshot } from "@/entities/order";
 
-export async function reviewFixture(page: Page, baseURL: string | undefined, prepayment = false, prepare?: () => Promise<void>, partialPrepayment = false, refreshSession?: RefreshSession) {
+export async function reviewFixture(page: Page, baseURL: string | undefined, prepayment = false, prepare?: () => Promise<void>, partialPrepayment = false, refreshSession?: RefreshSession, promotion?: OrderPromotionSnapshot) {
   const account = await setupMobileAccount(page, baseURL);
   const order = { ...orderFixture(51, prepayment ? "AWAITING_PREPAYMENT_APPROVAL" : "AWAITING_PAYMENT_APPROVAL", 1),
-    paymentProofImageId: 700, prepaymentAmount: prepayment ? 1000 : 0 };
+    paymentProofImageId: 700, prepaymentAmount: prepayment ? 1000 : 0, promotion };
   order.product.sellerId = 1;
   if (prepayment && !partialPrepayment) order.calculation = { ...order.calculation!, confirmedPaidAmount: "0.00", remainingAmount: "4500.00" };
   account.sellerOrders = [order];

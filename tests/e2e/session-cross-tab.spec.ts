@@ -153,6 +153,44 @@ test("QA-02 ADMIN to USER revokes the already open administrative page", async (
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
 });
 
+test("F17 delayed private promotion snapshot cannot appear in another account", async ({page, context}) => {
+  const neighbor = await openSession(page, context);
+  const oldOrder = { ...accountA, promotion: {
+    code: "PRIVATE-HISTORICAL-PROMO", originalGoodsAmount: "4500.00", discountAmount: "500.00", checkoutId: null,
+  } };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  let finished = false;
+  await page.route(api + "/order/customer", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    if (route.request().headers().authorization !== "Bearer access-A") return fulfillJson(route, [accountB]);
+    started = true;
+    await gate;
+    await fulfillJson(route, [oldOrder]).catch(() => {});
+    finished = true;
+  });
+  try {
+    await page.goto("/dashboard/purchase");
+    const time = await page.evaluate(() => performance.timeOrigin);
+    await expect.poll(() => started).toBe(true);
+    await neighbor.getByRole("button", { name: "Выход", exact: true }).click();
+    await expect(neighbor).toHaveURL(/\/auth\/login/);
+    await login(neighbor, "b");
+    await expect(page.getByRole("link", { name: "Профиль", exact: true })).toHaveAttribute("href", "/dashboard");
+    release();
+    await expect.poll(() => finished).toBe(true);
+    await expect(page.getByText(/PRIVATE-HISTORICAL-PROMO/)).toHaveCount(0);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(time);
+    if (new URL(page.url()).pathname !== "/dashboard/purchase") {
+      await page.getByRole("link", { name: "Профиль", exact: true }).click();
+      await page.getByRole("link", { name: "Покупки", exact: true }).first().click();
+    }
+    await expect(page.getByRole("button", { name: "Подробнее о заказе №201" }).first()).toBeVisible();
+    await expect(page.getByTestId("order-promotion")).toHaveCount(0);
+  } finally { release(); }
+});
+
 for (const status of [200, 401]) test(`QA-02 delayed A refresh (${status}) and private read cannot affect B`, async ({ page, context }) => {
   const neighbor = await openSession(page, context);
   let release!: () => void;

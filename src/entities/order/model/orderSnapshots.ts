@@ -6,7 +6,7 @@ import { orderQueryKeys } from "./queryKeys";
 import { hasTermsVersion } from "./orderTerms";
 import type { ListOrdersDto } from "./types";
 
-export type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation" | "deliveryCarrier" | "deliveryAddress"> & { sellerId?: number; product: { sellerId: number } };
+export type ReviewedOrder = Pick<ListOrdersDto, "orderId" | "termsVersion" | "actualStatus" | "paymentProofImageId" | "calculation" | "promotion" | "deliveryCarrier" | "deliveryAddress"> & { sellerId?: number; product: { sellerId: number } };
 type ParticipantRole = "customer" | "seller";
 type ReviewedCalculation = Pick<ReviewedOrder, "actualStatus" | "paymentProofImageId" | "deliveryCarrier" | "deliveryAddress"> & {
   version: number;

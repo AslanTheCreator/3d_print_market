@@ -15,6 +15,7 @@ import {
   getOrderProgressSteps,
   getOrderStatusMeta,
   OrderDeliverySnapshot,
+  OrderPromotion,
   OrderStatusChip,
   hasOrderPrepayment,
   shouldShowOrderProgress,
@@ -256,6 +257,7 @@ const OrderCard = ({
           showCategory={false}
         />
         <OrderDeliverySnapshot order={order} compact />
+        <OrderPromotion order={order} compact />
 
         <Box
           sx={{

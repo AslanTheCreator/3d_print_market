@@ -66,12 +66,20 @@ export interface OrderCalculationDto {
   remainingAmount: string | null;
 }
 
+export interface OrderPromotionSnapshot {
+  code: string;
+  originalGoodsAmount: string;
+  discountAmount: string;
+  checkoutId: string | null;
+}
+
 export interface ListOrdersModel {
   canCancel?: boolean | null;
   hasConfirmedPayment?: boolean | null;
   deliveryCarrier?: DeliveryCarrier | null;
   deliveryAddress?: string | null;
   calculation?: OrderCalculationDto | null;
+  promotion?: OrderPromotionSnapshot | null;
   termsVersion?: number | null;
   orderId: number;
   actualStatus: OrderStatus;

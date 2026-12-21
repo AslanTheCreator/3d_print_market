@@ -25,10 +25,45 @@ function validMoneyFormat(calculation: NonNullable<Terms["calculation"]>) {
     Number.isInteger(calculation.scale) && calculation.scale >= 0 && calculation.scale <= 20;
 }
 
+function moneyFormatter(calculation: NonNullable<Terms["calculation"]>) {
+  return new Intl.NumberFormat("ru-RU", {
+    style: "currency",
+    currency: calculation.currency!,
+    minimumFractionDigits: calculation.scale,
+    maximumFractionDigits: calculation.scale,
+  });
+}
+
+function formatDecimal(value: string, formatter: Intl.NumberFormat) {
+  // BigInt сохраняет целую часть во всех движках, дробь уже проверена по scale.
+  const [integer, fraction] = value.split(".");
+  return formatter.formatToParts(BigInt(integer)).map(part => part.type === "fraction" ? fraction : part.value).join("");
+}
+
 export function orderMoneyUnits(value: unknown, calculation: Terms["calculation"]) {
   if (!calculation || !validMoneyFormat(calculation)) return null;
   const amount = decimal(value, calculation.scale);
   return amount === null ? null : BigInt(amount.replace(".", ""));
+}
+
+export function getOrderPromotion({ promotion, calculation }: Pick<ListOrdersDto, "promotion" | "calculation">) {
+  if (!promotion || typeof promotion.code !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(promotion.code)) return null;
+  const code = promotion.code;
+  const unavailable = { code, originalLabel: null, discountLabel: null };
+  if (!calculation || !validMoneyFormat(calculation)) return unavailable;
+
+  const original = decimal(promotion.originalGoodsAmount, calculation.scale);
+  const discount = decimal(promotion.discountAmount, calculation.scale);
+  const goods = orderMoneyUnits(calculation.goodsAmount, calculation);
+  if (original === null || discount === null || goods === null ||
+      BigInt(original.replace(".", "")) - BigInt(discount.replace(".", "")) !== goods) return unavailable;
+
+  const formatter = moneyFormatter(calculation);
+  return {
+    code,
+    originalLabel: formatDecimal(original, formatter),
+    discountLabel: formatDecimal(discount, formatter),
+  };
 }
 
 // Признак предусмотренной предоплаты нужен для этапов, а не для вычисления суммы.
@@ -46,12 +81,7 @@ export function getOrderPaymentBreakdown({ calculation, termsVersion }: Terms) {
   else if (!calculation.currency || !validMoneyFormat(calculation)) {
     message = "Некорректный формат расчёта";
   } else {
-    formatter = new Intl.NumberFormat("ru-RU", {
-      style: "currency",
-      currency: calculation.currency,
-      minimumFractionDigits: calculation.scale,
-      maximumFractionDigits: calculation.scale,
-    });
+    formatter = moneyFormatter(calculation);
     for (const field of fields) {
       amounts[field] = decimal(calculation[field], calculation.scale);
       if (calculation[field] !== null && amounts[field] === null) message = "Некорректный формат расчёта";
@@ -92,9 +122,7 @@ export function getOrderPaymentBreakdown({ calculation, termsVersion }: Terms) {
   function format(field: keyof Amounts) {
     const value = amounts[field];
     if (value === null || !formatter) return null;
-    // BigInt сохраняет целую часть во всех движках, дробь уже проверена по scale.
-    const [integer, fraction] = value.split(".");
-    return formatter.formatToParts(BigInt(integer)).map(part => part.type === "fraction" ? fraction : part.value).join("");
+    return formatDecimal(value, formatter);
   }
   const prepaymentBlock = message ?? (version === null ? "Версия условий не получена" : null);
   let paymentBlock = prepaymentBlock;

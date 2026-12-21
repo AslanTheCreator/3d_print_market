@@ -45,10 +45,11 @@ export { OrderStatusChip } from "./ui/OrderStatusChip";
 export { OrdersEmptyState } from "./ui/OrdersEmptyState";
 export { OrderProductThumbnail } from "./ui/OrderProductThumbnail";
 export { OrderCalculationSummary } from "./ui/OrderCalculationSummary";
+export { OrderPromotion } from "./ui/OrderPromotion";
 export { OrderDeliverySnapshot } from "./ui/OrderDeliverySnapshot";
 export { deliveryCarrierLabels, deliveryAddressMaxLength, getDeliveryFieldErrors, getOrderDeliveryAddress } from "./lib/orderDelivery";
 export type { DeliveryCarrier, OrderCreateModel } from "./model/types";
-export { getOrderPaymentBreakdown, orderMoneyUnits, hasOrderPrepayment } from "./lib/orderPaymentBreakdown";
+export { getOrderPaymentBreakdown, getOrderPromotion, orderMoneyUnits, hasOrderPrepayment } from "./lib/orderPaymentBreakdown";
 export { getOrderReviewState } from "./lib/orderReviewState";
 export type { OrderPaymentBreakdown } from "./lib/orderPaymentBreakdown";
 export {
@@ -87,7 +88,7 @@ export type {
   ResolveOrderCaseRequest,
   CreateOrderCaseRequest,
 } from "./model/orderCase";
-export type { ListOrdersDto, ListOrdersModel, OrderCalculationDto, OrderCancel, OrderStatus } from "./model/types";
+export type { ListOrdersDto, ListOrdersModel, OrderCalculationDto, OrderPromotionSnapshot, OrderCancel, OrderStatus } from "./model/types";
 export type { OrderProgressStep, OrderUserRole } from "./lib/orderStatusMeta";
 
 export { orderApi } from "./api/orderApi";

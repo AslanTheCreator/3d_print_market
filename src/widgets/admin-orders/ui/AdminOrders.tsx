@@ -12,6 +12,7 @@ import {
   hasCurrentDeliveryVersion,
   getOrderPaymentBreakdown,
   OrderDeliverySnapshot,
+  OrderPromotion,
   adminOrderStatuses,
   getOrderReviewState,
   getOrderStatusMeta,
@@ -236,6 +237,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
                   </TableCell>
                   <TableCell>
                     {getOrderPaymentBreakdown(order).totalLabel}
+                    <OrderPromotion order={order} compact />
                   </TableCell>
                   <TableCell>
                     <OrderStatusChip status={order.actualStatus} />
@@ -277,6 +279,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
                       {order.product.count} шт. ·{" "}
                       Итого с доставкой: {getOrderPaymentBreakdown(order).totalLabel}
                     </Typography>
+                    <OrderPromotion order={order} compact />
                     {getOrderReviewState(order, "admin") === "published" && (
                       <Typography variant="caption" color="text.secondary">Отзыв оставлен</Typography>
                     )}

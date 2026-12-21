@@ -1,8 +1,9 @@
 import { Button, Stack, Typography } from "@mui/material";
 import { getOrderPaymentBreakdown } from "../lib/orderPaymentBreakdown";
 import type { ListOrdersDto } from "../model/types";
+import { OrderPromotion } from "./OrderPromotion";
 
-type Order = Pick<ListOrdersDto, "calculation" | "termsVersion" | "totalPrice" | "prepaymentAmount"> & { product: Pick<ListOrdersDto["product"], "currency"> };
+type Order = Pick<ListOrdersDto, "calculation" | "promotion" | "termsVersion" | "totalPrice" | "prepaymentAmount"> & { product: Pick<ListOrdersDto["product"], "currency"> };
 
 export function OrderCalculationSummary({ order, onRefresh, refreshDisabled }: {
   order: Order;
@@ -10,12 +11,13 @@ export function OrderCalculationSummary({ order, onRefresh, refreshDisabled }: {
   refreshDisabled?: boolean;
 }) {
   const { message, format, legacy, showAmounts, deliveryLabel, prepaymentBlock } = getOrderPaymentBreakdown(order);
-  return <Stack spacing={0.5}>
+  return <Stack spacing={0.5} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
     {message && <Typography role="status">{message}</Typography>}
     {legacy && <>
       {Number.isFinite(order.totalPrice) && <Typography>Стоимость товаров за вычетом предоплаты по старым данным: {order.totalPrice} {order.product.currency}</Typography>}
       {Number.isFinite(order.prepaymentAmount) && <Typography>Предусмотренная предоплата по старым данным: {order.prepaymentAmount} {order.product.currency}</Typography>}
     </>}
+    <OrderPromotion order={order} />
     {showAmounts && <>
       <Typography>Товары: {format("goodsAmount") ?? "Нет данных"}</Typography>
       <Typography>Доставка: {deliveryLabel}</Typography>
