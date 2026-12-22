@@ -15,7 +15,7 @@ export const adminOrderApi = {
     const seen = new Set<number>();
     for (let page = 0; ; page++) {
       const orders = await adminOrderApi.list({ agentId, page }, signal);
-      const match = orders.find((order) => order.orderId === orderId);
+      const match = orders.find((order) => order.orderId === orderId && order.sellerId === agentId);
       if (match) return match;
       if (orders.length < 50) return null;
       if (orders.every((order) => seen.has(order.orderId))) throw new Error("Порядок страниц изменился. Повторите проверку результата.");

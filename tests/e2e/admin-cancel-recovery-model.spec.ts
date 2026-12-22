@@ -24,6 +24,29 @@ function capture(client: QueryClient, scope: ReturnType<typeof createPrivateScop
 }
 const role = (client: QueryClient, session: number, value: string) => client.setQueryData(["admin", session, "access"], { role: value });
 
+test("ADMIN role revoked during the control GET blocks CANCEL and retains the comment", async () => {
+  const client = new QueryClient(); const scope = createPrivateScope(1, () => true);
+  const original = { act: adminOrderApi.act, find: adminOrderApi.find };
+  let release!: (value: AdminOrderDto) => void;
+  const pending = new Promise<AdminOrderDto>(resolve => { release = resolve; });
+  let reads = 0, posts = 0;
+  adminOrderApi.find = () => { reads++; return pending; };
+  adminOrderApi.act = async () => { posts++; return 201; };
+  role(client, 1, "ADMIN");
+  try {
+    const submitted = capture(client, scope).submit("Причина до отзыва доступа");
+    expect(reads).toBe(1);
+    role(client, 1, "USER");
+    release(order());
+    expect(await submitted).toBe(false);
+    expect(posts).toBe(0);
+    role(client, 1, "ADMIN");
+    const state = capture(client, scope);
+    expect(state).toMatchObject({ busy: false, accepted: false, unknown: false, comment: "Причина до отзыва доступа" });
+    expect(state.error).toEqual(new Error("Доступ администратора не подтверждён. Повторите проверку доступа."));
+  } finally { adminOrderApi.act = original.act; adminOrderApi.find = original.find; client.clear(); scope.dispose(); }
+});
+
 test("actual CANCEL guard blocks concurrent consumers and USER; acceptance persists after the role cycle", async () => {
   const client = new QueryClient(); const scope = createPrivateScope(1, () => true);
   const original = { act: adminOrderApi.act, find: adminOrderApi.find };

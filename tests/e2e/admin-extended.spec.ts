@@ -105,10 +105,15 @@ for (const status of nonBookedStatuses) {
 for (const change of ["owner", "missing"] as const) test(`B4: ${change} order prevents CANCEL POST`, async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL);
   const dialog = await openAdminCancel(page);
+  const comment = change === "owner" ? "" : "Сохранить при исчезновении заказа";
+  await dialog.getByLabel("Комментарий", { exact: true }).fill(comment);
   if (change === "owner") state.orders[0].sellerId = 3;
   else state.orders = [];
   await dialog.getByRole("button", { name: "Отменить заказ", exact: true }).click();
   await expect(dialog.getByText(/Статус или владелец заказа изменился/)).toBeVisible();
+  await expect(dialog.getByLabel("Комментарий", { exact: true })).toHaveValue(comment);
+  await expect(dialog.getByRole("button", { name: "Отменить заказ", exact: true })).toBeDisabled();
+  expect(state.reads).toContain("/admin/actions/agents/2/orders?page=0&size=50");
   expect(state.writes).toEqual([]);
 });
 
@@ -173,6 +178,7 @@ test("B4: access verification failure during pre-submit GET prevents CANCEL POST
   await expect.poll(() => completed).toBe(true);
   const retainedDialog = page.getByRole("dialog", { includeHidden: true }).filter({ has: page.getByRole("heading", { name: "Отменить заказ", exact: true, includeHidden: true }) });
   await expect(retainedDialog.getByText("Доступ администратора не подтверждён. Повторите проверку доступа.", { exact: true })).toHaveCount(1);
+  expect(state.writes).toEqual([]);
   state.profileStatus = 200;
   await page.getByRole("button", { name: "Повторить", exact: true }).click();
   await expect(dialog.getByText("Доступ администратора не подтверждён. Повторите проверку доступа.", { exact: true })).toBeVisible();

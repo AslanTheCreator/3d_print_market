@@ -51,7 +51,7 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
   const needsAccounts = action === "CONFIRM" && !getOrderPaymentBreakdown(order).fullyCovered;
   const accounts = useQuery({ queryKey: ["admin", session, "agent", order.sellerId, "accounts"], queryFn: ({ signal }) => adminAccountsApi.list(order.sellerId, signal), enabled: needsAccounts, retry: false });
   useUnsavedChanges(hasUnsavedInput || closeBlocked);
-  useEffect(() => { lockPanel(closeBlocked || hasUnsavedInput); return () => lockPanel(false); }, [closeBlocked, hasUnsavedInput, lockPanel]);
+  useEffect(() => { lockPanel(closeBlocked || hasUnsavedInput || action === "CANCEL"); return () => lockPanel(false); }, [closeBlocked, hasUnsavedInput, action, lockPanel]);
   async function checkResult(checkCancel = action === "CANCEL") {
     if (checkCancel) {
       if (await cancel.checkResult() && action === "CANCEL") { form.reset(); setAction(null); }

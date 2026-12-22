@@ -21,7 +21,7 @@ const initialState: CancelState = {
 };
 
 export function useAdminCancelAction({ order, session, changed }: {
-  order: AdminOrderDto; session: number | null; changed: () => Promise<void>;
+  order: AdminOrderDto; session: number | null; changed: (preserveDraft?: boolean) => Promise<void>;
 }) {
   const scope = usePrivateScope();
   const client = useQueryClient();
@@ -52,9 +52,9 @@ export function useAdminCancelAction({ order, session, changed }: {
     const access = client.getQueryState<UserProfileModel>(["admin", session, "access"]);
     return scope.isCurrent() && access?.status === "success" && access.data?.role === "ADMIN";
   };
-  const refresh = async () => {
+  const refresh = async (preserveDraft = false) => {
     if (!isCurrent() || !hasAccess()) return false;
-    await changed();
+    await changed(preserveDraft);
     return isCurrent() && hasAccess();
   };
   const readResult = async () => {
@@ -97,7 +97,7 @@ export function useAdminCancelAction({ order, session, changed }: {
       }
       if (!fresh || fresh.orderId !== order.orderId || fresh.sellerId !== order.sellerId || !getAdminOrderActionFlags(fresh.actualStatus).canCancel || !getAdminOrderActionFlags(currentOrder.current.actualStatus).canCancel) {
         update({ error: new Error("Статус или владелец заказа изменился. Отмена недоступна; обновите список.") });
-        await refresh().catch(() => undefined);
+        await refresh(true).catch(() => undefined);
         return false;
       }
       attempted = true;
@@ -107,12 +107,16 @@ export function useAdminCancelAction({ order, session, changed }: {
       return await refresh();
     } catch (error) {
       if (!scope.isCurrent()) return false;
+      if (!attempted && !hasAccess()) {
+        update({ error: new Error("Доступ администратора не подтверждён. Повторите проверку доступа.") });
+        return false;
+      }
       update({ error });
       if (!attempted || written) return false;
       const rejected = error instanceof ApiError && !!error.statusCode && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
       if (rejected) {
         // Ошибка чтения отображается родительским списком; введённые данные сохраняются.
-        if (isCurrent() && hasAccess()) await changed().catch(() => undefined);
+        if (isCurrent() && hasAccess()) await changed(true).catch(() => undefined);
         return false;
       }
       update({ unknown: true });

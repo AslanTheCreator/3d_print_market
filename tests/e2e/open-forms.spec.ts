@@ -468,7 +468,7 @@ for (const role of ["purchase", "sales"] as const) {
     await dialog.getByLabel("Причина отмены").fill("Сохранить причину");
     orders[0].actualStatus = "AWAITING_PAYMENT";
     await reconnect(page);
-    await expect(dialog.getByText(role === "sales" ? /Статус заказа изменился/ : /Условия изменились/)).toBeVisible();
+    await expect(dialog.getByText(role === "sales" ? "Статус или условия заказа изменились. Прямая отмена недоступна." : /Условия изменились/)).toBeVisible();
     const submit = dialog.getByRole("button", { name: "Отменить заказ", exact: true });
     await expect(submit).toBeDisabled();
     await submit.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
