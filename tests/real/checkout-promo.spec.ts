@@ -7,25 +7,17 @@ type Line = { productId: number; count: number };
 let dev: Dev;
 
 test.beforeAll(async () => {
-  dev = await connectDev({ requireCheckout: true });
-  for (const role of ["seller", "admin"] as const) {
-    const transfers = await dev.request(role, "/transfer");
-    if (transfers.status === 404 && transfers.data?.code === "TRANSFER_NOT_FOUND") {
-      dev.success(await dev.request(role, "/transfer", { sending: "PRODUCT_PICKUP", price: 0, currency: "RUB" }));
-    } else {
-      dev.success(transfers);
-    }
-    const links = await dev.request(role, "/social-networks");
-    if (links.status === 404 && links.data?.code === "SOCIAL_NETWORK_NOT_FOUND") {
-      dev.success(await dev.request(role, "/social-networks", {
-        type: "TELEGRAM", login: "https://t.me/figurzilla_f15f16_fixture",
-      }));
-    } else {
-      dev.success(links);
-    }
-  }
+  dev = await connectDev({ requireCheckout: true, includeAgents: true });
+  dev.success(await dev.request("seller", "/transfer"));
+  dev.success(await dev.request("seller", "/social-networks"));
 });
 test.afterAll(async () => { if (dev) await dev.save(); });
+test.afterEach(async ({}, info) => {
+  if (dev) {
+    dev.manifest.checks.push({ scenario: info.title, result: info.status });
+    await dev.save();
+  }
+});
 
 const carrier = ({ productId, count }: Line) => ({
   productId, count, deliveryCarrier: "YANDEX", deliveryAddress: `Synthetic pickup ${dev.marker}`, comment: dev.marker,
@@ -55,10 +47,12 @@ async function remember(ids: number[]) {
 }
 
 async function promo(code: string, expiresAt = new Date(Date.now() + 600_000).toISOString()) {
-  return dev.success(await dev.request("admin", "/admin/promocodes", {
+  const created = dev.success(await dev.request("admin", "/admin/promocodes", {
     code, sellerId: dev.profiles.seller.id, currency: "RUB",
     minGoodsAmount: "4000.00", discountAmount: "500.00", expiresAt,
   }));
+  dev.manifest.promos.push(created.id); await dev.save();
+  return created;
 }
 
 test("plain legacy batch books a limited item and a preorder with one UUID", async () => {
@@ -71,21 +65,32 @@ test("plain legacy batch books a limited item and a preorder with one UUID", asy
   const body = items.map(item => ({ ...item, addressId: delivery.addresses[0].id,
     transferId: delivery.sellerTransfers[0].id, comment: dev.marker }));
   const before = await orderIds();
+  const beforeStock = await Promise.all(items.map(item => stock(item.productId)));
   const result = await preview(items);
   expect(result).toMatchObject({ code: null, sellerId: null, currency: null, eligibleGoodsAmount: null, discountAmount: "0.00" });
   expect(typeof result.quote).toBe("string");
   const key = randomUUID();
-  const ids = dev.success(await book(body, result.quote, key));
+  const ids: number[] = dev.success(await book(body, result.quote, key));
   await remember(ids);
+  expect(ids).toHaveLength(2);
+  const firstStock = await Promise.all(items.map(item => stock(item.productId)));
+  expect(firstStock[0]).toBe(beforeStock[0] - 2);
   expect(dev.success(await book(body, result.quote, key))).toEqual(ids);
-  expect(await stock(limited)).toBe(3);
+  const afterStock = await Promise.all(items.map(item => stock(item.productId)));
+  expect(afterStock).toEqual(firstStock);
+  const booked = await Promise.all(ids.map((id: number) => dev.readOrder(id)));
+  expect(booked.every(row => row.actualStatus === "BOOKED")).toBe(true);
+  expect(booked.map(row => [row.product.id, row.product.availability, row.product.count])).toEqual([[limited,"PURCHASABLE",2],[preorder,"PREORDER",1]]);
+  dev.manifest.checks.push({ scenario: "ordinary and preorder", ids, beforeStock, afterStock,
+    rows: booked.map(row => ({ orderId: row.orderId, productId: row.product.id, status: row.actualStatus, calculation: row.calculation })) });
   expect((await orderIds()).filter((id: number) => !before.includes(id)).sort()).toEqual([...ids].sort());
 });
 
 test("promo split, foreign seller, concurrent replay and disabled promo preserve exactly one booking", async () => {
   const first = await dev.product("PURCHASABLE", { count: 5, price: 2000 });
   const second = await dev.product("PURCHASABLE", { count: 5, price: 2500 });
-  const unrelated = await dev.product("PURCHASABLE", { count: 5, price: 700, currency: "USD" }, "admin");
+  const unrelated = await dev.product("EXTERNAL_PRODUCT", { count: null, price: 700, currency: "USD", externalUrl: "https://example.invalid/b2" }, "agent");
+  const unrelatedStock = await stock(unrelated);
   const items = [unrelated, second, first].map(productId => ({ productId, count: 1 }));
   const code = `F15-${randomUUID().slice(0, 12).toUpperCase()}`;
   const created = await promo(code);
@@ -101,7 +106,7 @@ test("promo split, foreign seller, concurrent replay and disabled promo preserve
   expect(result.items.map((line: { currency: string }) => line.currency)).toEqual(["RUB", "RUB", "USD"]);
   const key = randomUUID();
   const [a, b] = await Promise.all([book(body, result.quote, key, code), book(body, result.quote, key, code)]);
-  const ids = dev.success(a);
+  const ids: number[] = dev.success(a);
   await remember(ids);
   expect(dev.success(b)).toEqual(ids);
   expect(ids).toHaveLength(3);
@@ -109,10 +114,13 @@ test("promo split, foreign seller, concurrent replay and disabled promo preserve
     expect((await dev.readOrder(ids[index])).product.id).toBe(productId);
   }
   const readSelectedCart = async () => {
-    const cart = dev.success(await dev.request("buyer", "/basket/find", { page: 0, size: 100 }));
+    const cart = dev.success(await dev.request("buyer", "/basket/find", { pageable: { size: 100, sortBy: "DATE_DESC" } }));
     return cart.filter((row: { product: { id: number } }) => items.some(item => item.productId === row.product.id));
   };
   expect(await readSelectedCart()).toEqual([]);
+  const booked = await Promise.all(ids.map((id: number) => dev.readOrder(id)));
+  dev.manifest.checks.push({ scenario: "promo concurrent replay", ids, beforeStock: [unrelatedStock, 5, 5], afterStock: await Promise.all(items.map(item => stock(item.productId))),
+    rows: booked.map(row => ({ orderId: row.orderId, productId: row.product.id, status: row.actualStatus, promotion: row.promotion, calculation: row.calculation })) });
   dev.success(await dev.request("buyer", `/basket?productId=${first}&count=2`, undefined, "POST"));
   dev.success(await dev.request("admin", `/admin/promocodes/${created.id}/status`, { enabled: false }, "PATCH"));
   expect(dev.success(await book(body, result.quote, key, code))).toEqual(ids);
@@ -123,9 +131,11 @@ test("promo split, foreign seller, concurrent replay and disabled promo preserve
   expect(await book(changed, result.quote, key, code)).toMatchObject({
     status: 409, data: { code: "CHECKOUT_REQUEST_KEY_CONFLICT" },
   });
-  expect(await Promise.all(items.map(item => stock(item.productId)))).toEqual([4, 4, 4]);
+  expect(await Promise.all(items.map(item => stock(item.productId)))).toEqual([unrelatedStock, 4, 4]);
   expect(await readSelectedCart()).toMatchObject([{ product: { id: first }, count: 2 }]);
   expect((await orderIds()).filter((id: number) => !before.includes(id)).sort()).toEqual([...ids].sort());
+  dev.success(await dev.request("buyer", `/basket?productId=${first}`, undefined, "DELETE"));
+  expect(await readSelectedCart()).toEqual([]);
 });
 
 test("stale price and invalid second line reject the whole batch", async () => {
@@ -149,6 +159,16 @@ test("stale price and invalid second line reject the whole batch", async () => {
   });
   expect(await Promise.all(items.map(item => stock(item.productId)))).toEqual([5, 5]);
   expect(await orderIds()).toEqual(before);
+  const unavailable = dev.success(await dev.request(null, `/product/${second}`));
+  dev.success(await dev.request("seller", `/product/${second}`, {
+    name: unavailable.name, description: unavailable.description, price: unavailable.price, currency: "RUB", count: 0,
+    availability: "PURCHASABLE", originality: "TEST", categoryIds: [132], imageIds: unavailable.imageIds ?? [],
+  }, "PUT"));
+  const rejected = await book(items.map(carrier), current.quote, randomUUID());
+  expect(rejected).toMatchObject({ status: 400, data: { code: "OUT_OF_STOCK" } });
+  expect(await Promise.all(items.map(item => stock(item.productId)))).toEqual([5, 0]);
+  expect(await orderIds()).toEqual(before);
+  dev.manifest.checks.push({ scenario: "unavailable second item", beforeStock: [5,0], afterStock: [5,0], status: rejected.status, code: rejected.data?.code });
 });
 
 test("a promotion expiring after preview rejects a new booking", async () => {
@@ -165,4 +185,5 @@ test("a promotion expiring after preview rejects a new booking", async () => {
   });
   expect(await stock(productId)).toBe(2);
   expect(await orderIds()).toEqual(before);
+  dev.manifest.checks.push({ scenario: "expired promotion", productId, beforeStock: [2], afterStock: [2], createdOrders: 0 });
 });

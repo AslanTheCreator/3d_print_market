@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import net from "node:net";
 
 export const output = ".cache/backend-stage12";
-export async function connectDev({ requireCheckout = false } = {}) {
+export async function connectDev({ requireCheckout = false, includeAgents = false } = {}) {
   assert.equal(process.env.FIGURZILLA_DEV_INTEGRATION, "true", "Explicit DEV integration opt-in required");
   process.loadEnvFile(".env.local");
   const container = process.env.FIGURZILLA_DEV_BACKEND_CONTAINER ?? "3d_print_market-backend-1";
@@ -17,13 +17,30 @@ export async function connectDev({ requireCheckout = false } = {}) {
   const env = Object.fromEntries(runtime.map(value => value.split(/=(.*)/s).slice(0, 2)));
   if (requireCheckout) {
     const image = execFileSync("docker", ["inspect", container, "--format", "{{.Config.Image}}"], { encoding: "utf8" }).trim();
-    assert.equal(image, "ready555/model_store:v1.42");
-    assert.ok((env.SPRING_PROFILES_ACTIVE ?? "").split(",").includes("legacy"), "Expected explicit Java legacy profile");
+    const digest = execFileSync("docker", ["inspect", container, "--format", "{{.Image}}"], { encoding: "utf8" }).trim();
+    assert.equal(image, "ready555/model_store:v1.43");
+    assert.equal(digest, "sha256:a9f30c23d540dee13813b96e5c1c766eefaa1b400cd5a3c187e03a73c297d492");
+    assert.ok(["", "default", "legacy"].includes(env.SPRING_PROFILES_ACTIVE ?? ""), "Unexpected Java profile");
+    const response = await fetch(`${backend}/v3/api-docs`, { redirect: "error", signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200);
+    const contract = await response.json();
+    assert.ok(contract.paths?.["/order/promo/preview"]?.post && contract.paths?.["/admin/promocodes"]?.post);
+    const headers = contract.paths?.["/order/BOOKED"]?.post?.parameters ?? [];
+    for (const header of ["X-Checkout-Quote", "Idempotency-Key", "X-Promo-Code"]) {
+      assert.ok(headers.some(parameter => parameter.name === header && parameter.in === "header"), "Missing checkout header contract");
+    }
   }
   assert.equal(env.SPRING_MAIL_HOST, "host.docker.internal", "External SMTP must be disconnected");
   assert.equal(env.SPRING_MAIL_PORT, "2525");
   assert.ok(/^r2dbc:postgresql:\/\/db:5432\/model_store(?:\?|$)/.test(env.SPRING_R2DBC_URL ?? ""), "Expected local DEV database");
   assert.ok(env.S3_ENDPOINT === "http://minio:9000", "Expected local DEV storage");
+  if (requireCheckout) {
+    for (const key of ["SPRING_DATASOURCE_URL", "SPRING_FLYWAY_URL"]) {
+      assert.ok(/^jdbc:postgresql:\/\/db:5432\/model_store(?:\?|$)/.test(env[key] ?? ""), "Expected local DEV JDBC/Flyway");
+    }
+    assert.equal(env.SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH, "false");
+    assert.equal(env.SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE, "false");
+  }
   await new Promise((resolve, reject) => {
     const socket = net.createConnection({ host: "127.0.0.1", port: 2525 });
     socket.setTimeout(3000);
@@ -35,8 +52,8 @@ export async function connectDev({ requireCheckout = false } = {}) {
     });
   });
   const marker = `${requireCheckout ? "F15F16" : "S12"}-${Date.now()}`;
-  /** @type {{marker: string, products: number[], orders: number[], images: number[], cases: number[], transfers: number[], checks: object[]}} */
-  const manifest = { marker, products: [], orders: [], images: [], cases: [], transfers: [], checks: [] };
+  /** @type {{marker: string, products: number[], orders: number[], images: number[], cases: number[], transfers: number[], promos: number[], checks: object[]}} */
+  const manifest = { marker, products: [], orders: [], images: [], cases: [], transfers: [], promos: [], checks: [] };
   /** @type {Record<string, {access_token: string, refresh_token: string}>} */
   const sessions = {};
   async function request(role, path, body, method, multipart, requestHeaders = {}) {
@@ -63,7 +80,7 @@ export async function connectDev({ requireCheckout = false } = {}) {
     ["seller", "CODEX_TEST_BUYER_LOGIN", "CODEX_TEST_BUYER_PASSWORD"],
     ["buyer", "CODEX_TEST_SELLER_LOGIN", "CODEX_TEST_SELLER_PASSWORD"],
   ]) sessions[role] = success(await request(null, "/auth/login", { mail: process.env[login], password: process.env[password] }));
-  if (!requireCheckout) {
+  if (!requireCheckout || includeAgents) {
     for (const [role, agent] of [["agent", 2], ["outsider", 3]]) {
       const pair = success(await request("admin", `/admin/actions/agents/${agent}/token`, undefined, "POST"));
       sessions[role] = { access_token: pair.accessToken, refresh_token: pair.refreshToken };
@@ -77,6 +94,10 @@ export async function connectDev({ requireCheckout = false } = {}) {
     const actors = Object.values(profiles).map(profile => profile.id);
     assert.ok(actors.every(id => Number.isSafeInteger(id) && id > 0));
     assert.equal(new Set(actors).size, 3, "Checkout needs three distinct DEV accounts");
+    assert.equal((await request("admin", "/admin/promocodes")).status, 200);
+    const emptyPreview = await request("buyer", "/order/promo/preview", { items: [] });
+    assert.equal(emptyPreview.status, 400);
+    assert.equal(emptyPreview.data?.code, "COUNT_INVALID", "Checkout preview contract is not active");
   } else {
     assert.equal(profiles.seller.id, 18); assert.equal(profiles.buyer.id, 14);
   }
