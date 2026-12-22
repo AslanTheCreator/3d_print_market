@@ -460,6 +460,28 @@ for (const width of [1280, 393]) {
   });
 }
 
+test("QA-05 checkout shows loading instead of missing photo during API thumbnail read", async ({ page, baseURL }) => {
+  await mockSession(page, baseURL!, checkoutFixtureToken(11));
+  const cart = [{ product: { ...product, imageId: 77 }, count: 1, availableCount: product.count, enoughStock: true }];
+  await page.route(api + "/basket/find", route => fulfillJson(route, cart));
+  await page.route(api + "/images/metadata?*", route => fulfillJson(route, qaMetadata.slice(0, 1)));
+  await page.route(api + "/order/promo/preview", route => fulfillJson(route,
+    route.request().method() === "OPTIONS" ? null : checkoutPreviewResponse(route, cart)));
+  const gate = deferred(), started = deferred();
+  await page.route(api + "/images/77/thumbnail", async route => {
+    if (route.request().method() === "OPTIONS") return qaImageResponse(route);
+    started.release(); await gate.promise; return qaImageResponse(route);
+  });
+  await page.goto("/checkout");
+  const card = page.getByTestId(`checkout-cart-item-${product.id}`);
+  try {
+    await started.promise;
+    await expect(card.getByLabel("Загрузка изображения", { exact: true })).toBeVisible();
+    await expect(card.getByLabel("Нет фото", { exact: true })).toHaveCount(0);
+  } finally { gate.release(); }
+  await expect(card.getByRole("img", { name: protectedName, exact: true })).toHaveAttribute("src", /^blob:/);
+});
+
 test("QA-05 a static public image stays mounted on focus", async ({ page, baseURL }) => {
   await qaCatalog(page, baseURL!);
   await page.route(api + "/images/metadata?*", route => fulfillJson(route, [image]));

@@ -81,6 +81,31 @@ focus refetch публичного API-варианта с последующи�
 этого spec и `session-cross-tab.spec.ts`. Адресная регрессия на standalone включает
 также `core-images`, `image-identity`, `image-sizing` и `order-images`.
 
+`product-detail-access.spec.ts` также проверяет skeleton в checkout до ответа
+API thumbnail. Реальная приёмка QA-FINAL-B1 выполняется отдельно на изолированном
+v1.43 через `npm run test:integration:real -- qa-final-b1 --grep "real product ownership"`.
+Сценарий записывает обезличенный manifest своих товаров, изображений, HTTP-ответов
+и независимых результатов. Для проверки несовершеннолетнего используется отдельный
+сценарий с `--grep "registered minor"` и временными `B1_MINOR_LOGIN`,
+`B1_MINOR_PASSWORD`, `B1_MINOR_ID` подтверждённого локального аккаунта.
+Дополнительные сценарии `foreign image upload` и `real image transport failure`
+принимают `B1_PRODUCT_ID` ранее созданного маркированного товара совершеннолетнего
+пользователя; перед действиями проверяется владелец. Сетевой сбой моделируется
+CDP без подмены HTTP-ответов.
+Сценарий `ADMIN cannot use bot editor` принимает `B1_OWNER_PRODUCT_ID` ранее
+созданного обычного товара маркированной фикстуры продавца.
+Refresh CORS проверяется без создания заказов через `browser-cors --grep "refresh CORS"`.
+
+QA-FINAL-B1 принята со статусом ACCEPTED WITH LIMITATIONS: QA-03 и QA-05
+подтверждены на реальном backend v1.43. Для Launch Readiness Review остаются
+две проверки F12-R:
+
+- BLOCKED — проверить доступ к товару 18+ и всем вариантам его изображений
+  у ADMIN с подтверждённым совершеннолетием. На DEV возраст ADMIN не подтверждён.
+- NOT RUN — проверить отказ в выдаче ранее закэшированного изображения из
+  legacy `product-bucket` после перевода товара в 18+. Текущий proxy блокирует
+  старые URL до чтения кэша, а проверка уже прогретого legacy-кэша не выполнена.
+
 ## F14 — административные промокоды
 
 `tests/e2e/admin-promo-codes-model.spec.ts` проверяет денежные строки, код и МСК.

@@ -86,24 +86,29 @@ for (const mobile of [false, true]) test.describe(mobile ? "mobile without inter
     await testInfo.attach("backend-network-metadata", { body: JSON.stringify(network()), contentType: "application/json" });
   });
 
-  test("known backend refresh CORS 403 blocks the real interceptor and ends the session", async ({ page }, testInfo) => {
+  test("v1.43 refresh CORS permits the real interceptor to restore the session", async ({ page }, testInfo) => {
     const network = await observeBackend(page);
-    const id = await dev.order(await dev.product());
-    await login(page, "buyer", "/dashboard/purchase");
-    const details = page.getByTestId(mobile ? "mobile-orders" : "desktop-orders").getByRole("button", { name: `Подробнее о заказе №${id}`, exact: true }).first();
-    await expect(details).toBeVisible();
+    await login(page, "buyer", "/dashboard/products");
+    await expect.poll(() => network().some(entry => entry.path === "/products/my" && entry.method === "POST" && entry.status === 200)).toBe(true);
     const cookies = await page.context().cookies();
     expect(cookies.some(cookie => cookie.name === "refresh_token" && !!cookie.value)).toBe(true);
-    await page.context().addCookies([{ name: "access_token", value: "p2-invalid-access-token", url: "http://localhost:3000" }]);
-    await details.click();
-    await expect(page).toHaveURL("http://localhost:3000/auth/login");
-    expect(network()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: `/order/${id}/cases`, method: "GET", status: 401 }),
-      expect.objectContaining({ path: "/auth/refresh", method: "OPTIONS", origin: "http://localhost:3000", requestedMethod: "POST", requestedHeaders: "x-refresh-token", status: 403 }),
+    const access = cookies.find(cookie => cookie.name === "access_token")?.value;
+    expect(Boolean(access)).toBe(true);
+    const [header, payload, signature] = access!.split(".");
+    const invalid = `${header}.${payload}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+    await page.context().addCookies([{ name: "access_token", value: invalid, url: "http://localhost:3000" }]);
+    await page.reload();
+    await expect.poll(() => network()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 401 }),
+      expect.objectContaining({ path: "/auth/refresh", method: "OPTIONS", origin: "http://localhost:3000", requestedMethod: "POST", requestedHeaders: "x-refresh-token", status: 200 }),
+      expect.objectContaining({ path: "/auth/refresh", method: "POST", status: 200 }),
     ]));
-    expect(network().filter(entry => entry.path === "/auth/refresh" && entry.method === "POST" && entry.status !== undefined)).toEqual([]);
-    expect(network().filter(entry => entry.path === `/order/${id}/cases` && entry.method === "GET")).toHaveLength(1);
-    expect((await page.context().cookies()).some(cookie => ["access_token", "refresh_token"].includes(cookie.name))).toBe(false);
+    const failedIndex = network().findIndex(entry => entry.status === 401 && (entry.method === "GET" || entry.method === "POST"));
+    expect(failedIndex).toBeGreaterThanOrEqual(0);
+    const failed = network()[failedIndex];
+    await expect.poll(() => network().slice(failedIndex + 1).some(entry => entry.path === failed.path && entry.method === failed.method && entry.status === 200)).toBe(true);
+    await expect(page).toHaveURL("http://localhost:3000/dashboard/products");
+    await expect.poll(async () => (await page.context().cookies()).some(cookie => cookie.name === "access_token" && cookie.value !== invalid)).toBe(true);
     await testInfo.attach("backend-network-metadata", { body: JSON.stringify(network()), contentType: "application/json" });
   });
 });

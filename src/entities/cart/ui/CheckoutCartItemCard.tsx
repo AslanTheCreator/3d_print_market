@@ -49,7 +49,7 @@ export const CheckoutCartItemCard = ({
   const hasPrepayment = product.prepaymentAmount > 0;
   const isStockInsufficient = item.enoughStock === false;
   const productImage = image?.[0] ?? null;
-  const { src: productImageSrc, unoptimized } = useImageSource(getImageUrl(productImage, "thumbnail"));
+  const { src: productImageSrc, unoptimized, isLoading: isImageLoading } = useImageSource(getImageUrl(productImage, "thumbnail"));
   const imageSrc = productImageSrc && !hasImageError ? productImageSrc : null;
   const availableCount = item.availableCount;
 
@@ -169,7 +169,7 @@ export const CheckoutCartItemCard = ({
               />
             </>
           ) : (
-            <ImageFallback compact label="Нет фото" />
+            <ImageFallback compact label="Нет фото" loading={isImageLoading} />
           )}
         </Box>
       </Link>
