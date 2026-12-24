@@ -13,7 +13,7 @@ test("F08-D mobile payment appeal opens evidence without a payment proof ID", as
   await page.goto("/admin/order-cases");
   await page.getByRole("button", { name: "Открыть обращение #301" }).tap();
   const drawer = page.getByRole("dialog", { name: "Обращение №301", exact: true });
-  await expect(drawer.getByText("Подтверждение оплаты не указано в данных обращения.")).toBeVisible();
+  await expect(drawer.getByText("Подтверждение оплаты не указано в доступных данных.")).toBeVisible();
   const preview = drawer.getByRole("button", { name: "Открыть изображение 1 — Доказательства обращения" });
   await preview.tap();
   const viewer = page.getByRole("dialog", { name: "Полноэкранный просмотр — Доказательства обращения" });

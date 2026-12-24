@@ -14,7 +14,7 @@ import { PaymentReviewDialog } from "./PaymentReviewDialog";
 type Props = { order: ListOrdersModel | AdminOrderDto; available: boolean };
 type Review = ReturnType<typeof usePaymentReview>;
 
-export function SellerPaymentReview(props: { order: ListOrdersModel; available: boolean }) {
+export function SellerPaymentReview(props: { order: ListOrdersModel; available: boolean; blockedByCase?: boolean }) {
   const actor = useProfileUser().data?.id;
   const context = { role: "seller" } as const;
   const review = usePaymentReview(props.order, props.available, context, actor);
@@ -34,8 +34,8 @@ export function AdminPaymentReview({ order, available, session, filter, onOpen, 
     order={order} available={available} context={context} review={review} onOpen={onOpen} onDismiss={onDismiss} />;
 }
 
-function ReviewAction({ order, available, review, context, onOpen, onDismiss }: Props & {
-  review: Review; context: ReviewContext; onOpen?: (open: boolean) => void; onDismiss?: () => void;
+function ReviewAction({ order, available, review, context, onOpen, onDismiss, blockedByCase }: Props & {
+  review: Review; context: ReviewContext; onOpen?: (open: boolean) => void; onDismiss?: () => void; blockedByCase?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -45,6 +45,7 @@ function ReviewAction({ order, available, review, context, onOpen, onDismiss }: 
   const prepayment = order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL";
   const reviewing = prepayment || order.actualStatus === "AWAITING_PAYMENT_APPROVAL";
   const state = review.attempt;
+  if (blockedByCase && !state?.blocked && !open) return null;
   if (!review.current() || (context.role === "admin" && state?.blocked && state.actor !== review.actor)) {
     if (reviewing && context.role === "admin") return <Typography role="status">Обновите данные заказа и полномочия администратора.</Typography>;
     if (reviewing) return <Button disabled>{prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>;
@@ -52,8 +53,9 @@ function ReviewAction({ order, available, review, context, onOpen, onDismiss }: 
   }
   if (!reviewing && !state?.blocked && !open) return null;
   return <>
-    <Button variant="contained" disabled={!state?.blocked && (!available || review.otherBusy || !order.calculation?.known)}
+    {(!blockedByCase || state?.blocked) && <Button variant="contained" disabled={!state?.blocked && (!available || review.otherBusy || !order.calculation?.known)}
       onClick={() => setOpen(true)}>{state?.blocked ? "Проверить результат" : prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>
+    }
     {open && review.current() && <OpenReview context={context} order={order} review={review} close={() => { setOpen(false); onDismiss?.(); }} />}
   </>;
 }

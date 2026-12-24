@@ -32,6 +32,7 @@ import {
 import { SellerPaymentDetails } from "./SellerPaymentDetails";
 import { useCustomerPaymentAttempt } from "../model/useCustomerPaymentAttempt";
 import { DisputePaymentDialog, type DisputePaymentDialogProps } from "./DisputePaymentDialog";
+import { PaymentReturnNotice } from "./PaymentReturnNotice";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Типы
@@ -113,7 +114,9 @@ const NormalPaymentDialog = ({
       ? "AWAITING_PREPAYMENT"
       : "AWAITING_PAYMENT";
   const isExpectedOrderStatus = order.actualStatus === expectedOrderStatus;
-  const showPaymentInstructions = actionsAvailable && isExpectedOrderStatus && !paymentBlock && !unresolved && !sharedPending && attempt.canSubmit;
+  const showPaymentControls = actionsAvailable && isExpectedOrderStatus && !paymentBlock && !unresolved && !sharedPending && attempt.canSubmit;
+  const showPaymentInstructions = showPaymentControls && attempt.historyReady && !attempt.returned;
+  const showAccountSelection = showPaymentControls && !attempt.returned && (attempt.historyReady || attempt.historyError);
   const formId = useId();
   const fileInputId = formId + "-proof";
 
@@ -183,17 +186,19 @@ const NormalPaymentDialog = ({
   // ──────────────────────────────────────────────────────────────────────────
 
   const accountsArePending = isAccountsLoading || isAccountsFetching;
-  const accountsReady = paymentType === "prepayment" || (!!selectedAccountId && !accountsArePending && !isAccountsError &&
+  const accountsReady = paymentType === "prepayment" || !!attempt.returned || (!!selectedAccountId && !accountsArePending && !isAccountsError &&
     !!sellerAccounts?.some(account => account.id === selectedAccountId));
   const canConfirmPayment = (!!imageId || !!selectedImage) && accountsReady && attempt.canSubmit && !changed &&
     !sharedPending && !unresolved && !attempt.otherBlocked;
-  const latest = useRef(false);
-  useLayoutEffect(() => { latest.current = open && actionsAvailable && accountsReady && isExpectedOrderStatus && !changed; },
+  const latest = useRef({ active: false, accountsReady: false });
+  useLayoutEffect(() => { latest.current = { active: open && actionsAvailable && isExpectedOrderStatus && !changed, accountsReady }; },
     [open, actionsAvailable, accountsReady, isExpectedOrderStatus, changed]);
   const handleConfirmPayment = () => {
     if (!canConfirmPayment || !open) return;
     const generation = revision.current;
-    void attempt.submit(selectedImage, imageId, imageId ? state?.proofVersion : selection?.version, () => latest.current && revision.current === generation);
+    const replacement = paymentType === "payment" ? attempt.returned : undefined;
+    void attempt.submit(selectedImage, imageId, imageId ? state?.proofVersion : selection?.version,
+      () => latest.current.active && (replacement !== undefined || latest.current.accountsReady) && revision.current === generation, replacement);
   };
   const handleClose = () => {
     if (sharedPending) return;
@@ -293,7 +298,8 @@ const NormalPaymentDialog = ({
             Выберите реквизиты продавца и загрузите чек или скриншот перевода.
           </Typography>
 
-          {/* ── Реквизиты продавца (список с выбором) ── */}
+        </>)}
+        {showAccountSelection && paymentType === "payment" && (
           <SellerPaymentDetails
             accounts={sellerAccounts}
             isLoading={accountsArePending}
@@ -304,7 +310,7 @@ const NormalPaymentDialog = ({
               void refetchSellerAccounts();
             }}
           />
-        </>)}
+        )}
         {!unresolved && !(changed && state?.phase === "draft") && state?.message && state.phase !== "verified" && (
           <Alert severity="error" sx={{ mb: 2.5, borderRadius: 2 }}>
             {state.message}
@@ -318,7 +324,11 @@ const NormalPaymentDialog = ({
           </Alert>
         )}
 
-        {attempt.returned && <Alert severity="info">Причина возврата чека: {attempt.returned.reason}</Alert>}
+        {attempt.returned && <PaymentReturnNotice reason={attempt.returned.reason} />}
+        {!attempt.returned && isExpectedOrderStatus && !unresolved && !sharedPending && <Alert severity="info">
+          Если вы уже перевели деньги, повторно оплачивать заказ не нужно. Загрузите корректное подтверждение оплаты.
+          {attempt.historyError && <Typography>Не удалось прочитать историю оплаты. <Button onClick={attempt.refreshHistory}>Повторить чтение</Button></Typography>}
+        </Alert>}
         {changed && isExpectedOrderStatus && <Alert severity="warning" action={<Button disabled={sharedPending || unresolved}
           onClick={() => setSeenTerms(fingerprint)}>Чек соответствует новым условиям</Button>}>
           Условия заказа изменились. Проверьте новый расчёт и соответствие выбранного чека.

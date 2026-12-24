@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronRightRounded } from "@mui/icons-material";
 import { Box, Button, Paper, Stack, Typography } from "@mui/material";
 import { OrderStatusChip, orderNeedsAttention, type ListOrdersModel } from "@/entities/order";
-import { getOrderActionHint } from "../model/dashboardOrders";
+import { OrderActionHint } from "./OrderActionHint";
 import { getOrderPaymentBreakdown, OrderDeliverySnapshot, OrderPromotion } from "@/entities/order";
 import { formatOrderDate, type OrdersSortId, type OrdersUserRole } from "../model/dashboardOrders";
 import { filterMobileOrders, sortMobileOrders, type MobileOrdersFilterId } from "../model/mobileOrders";
@@ -54,7 +54,6 @@ export const MobileOrders = ({ orders, userRole, onOpenDetails }: MobileOrdersPr
         <Stack spacing={1.5}>
           {visibleOrders.map((order) => {
             const needsAttention = orderNeedsAttention(order.actualStatus, userRole);
-            const hint = getOrderActionHint(order, userRole);
             const details = (
               <Button onClick={() => onOpenDetails(order)} aria-label={`Подробнее о заказе №${order.orderId}`} endIcon={<ChevronRightRounded />} sx={{ ml: "auto" }}>Подробнее</Button>
             );
@@ -80,7 +79,7 @@ export const MobileOrders = ({ orders, userRole, onOpenDetails }: MobileOrdersPr
                     <Typography variant="body2" color="text.secondary">Итого с доставкой</Typography>
                     <Typography fontWeight={700} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>{getOrderPaymentBreakdown(order).totalLabel}</Typography>
                   </Stack>
-                  {hint && <Typography variant="body2" color={needsAttention ? "text.primary" : "text.secondary"}>{hint}</Typography>}
+                  <OrderActionHint order={order} role={userRole} />
                   <Box sx={{ "& .MuiButton-root": { minHeight: 44, textTransform: "none", fontSize: 14 }, "& .MuiButton-startIcon": { display: "none" } }}>
                     {isSeller ? <SellerActions order={order} secondaryAction={details} /> : <CustomerActions order={order} secondaryAction={details} />}
                   </Box>

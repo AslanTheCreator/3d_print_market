@@ -58,6 +58,46 @@ test("F08-D opens all three private image groups and restores focus on Escape", 
   expect(reads).toHaveLength(3);
 });
 
+test("C01-A ADMIN agent case classifies historical returned and accepted proofs", async ({ page, baseURL }) => {
+  const state = await setupAdmin(page, baseURL);
+  state.cases[0].orderImages = [77, 78, 80];
+  state.cases[0].caseImages = [78, 79];
+  state.reviewHistory[201] = [
+    { id: 1, actor_id: 10, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":78}' },
+    { id: 2, actor_id: 2, kind: "PAYMENT_RETURNED", payload: '{"request":{"expectedVersion":1,"reason":"Нечёткий чек"},"imageId":78,"confirmedPaidAmount":"0.00"}' },
+    { id: 3, actor_id: 10, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":2,"imageId":77}' },
+    { id: 4, actor_id: 2, kind: "PAYMENT_APPROVED", payload: '{"request":{"expectedVersion":3},"imageId":77,"confirmedPaidAmount":"8000.00"}' },
+  ];
+  await page.goto("/admin/order-cases");
+  await open(page);
+  await expect(drawer(page).getByText(/Чек возвращён · версия 1.*Нечёткий чек/)).toBeVisible();
+  await expect(drawer(page).getByText(/Чек принят · версия 3/)).toBeVisible();
+  await expect(drawer(page).getByRole("button", { name: /Открыть изображение 1 — Подтверждение оплаты/ })).toHaveCount(2);
+  expect(state.reads.filter(path => path.startsWith("/images?"))).toEqual(expect.arrayContaining(["/images?ids=77", "/images?ids=78", "/images?ids=80", "/images?ids=79"]));
+  expect(state.reads.filter(path => path.includes("terms-history"))).toEqual(["/admin/actions/agents/2/orders/201/terms-history"]);
+  expect(state.writes).toEqual([]);
+});
+
+test("C01-A ADMIN normal seller history failure retains known evidence and offers retry", async ({ page, baseURL }) => {
+  const state = await setupAdmin(page, baseURL);
+  state.cases[0].sellerId = 18;
+  let historyReads = 0;
+  await page.route("**/admin/actions/agents/18/orders/201/terms-history", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    historyReads++;
+    return fulfillJson(route, { code: "PARTICIPANT_NOT_FOUND" }, 404);
+  });
+  await page.goto("/admin/order-cases");
+  await open(page);
+  const caseDrawer = drawer(page);
+  await expect(caseDrawer.getByText(/История платёжных доказательств недоступна/)).toBeVisible();
+  await expect(caseDrawer.getByRole("button", { name: "Открыть изображение 1 — Подтверждение оплаты" })).toBeVisible();
+  await expect(caseDrawer.getByText(/Чек возвращён · версия|Чек принят · версия/)).toHaveCount(0);
+  await caseDrawer.getByRole("button", { name: "Повторить", exact: true }).click();
+  await expect.poll(() => historyReads).toBe(2);
+  expect(state.writes).toEqual([]);
+});
+
 test("F08-D does not open corrupt or inaccessible evidence", async ({ page, baseURL }) => {
   await setupAdmin(page, baseURL);
   await page.route("http://127.0.0.1:9/images?**", route => {

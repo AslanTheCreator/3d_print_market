@@ -1,5 +1,5 @@
 "use client";
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
   Dialog,
   DialogTitle,
@@ -18,13 +18,16 @@ import {
 import { Close, Cancel, Warning } from "@mui/icons-material";
 import {
   OrderCalculationSummary, getOrderStatusMeta, promoCancellationMode,
-  cancellationSnapshot, customerCancellation, useOrderCasesQuery, type CustomerCancellation, type OrderCaseDetail,
+  cancellationSnapshot, customerCancellation, useOrderCasesQuery, useOrderCaseEvidence, caseMatchesParty, OrderCasePartyConflict, type OrderCaseParty, type CustomerCancellation, type OrderCaseDetail,
   type ListOrdersModel,
 } from "@/entities/order";
 import { useBuyerCancellation, useOrderCancelAction } from "@/features/order-cancel";
 import { OrderRefreshWarning } from "./OrderRefreshWarning";
 import { useOrderActionsAvailable } from "../model/orderActionsContext";
 import { useOrderDialogLifecycle } from "../model/useOrderDialogLifecycle";
+import { OrderCaseInformation } from "./OrderCaseViewDialog";
+import { useOrderCaseParty } from "../model/useOrderCaseParty";
+import { usePrivateScope } from "@/shared/lib/query";
 type UserRole = "seller" | "customer";
 
 interface CancelOrderDialogProps {
@@ -57,14 +60,13 @@ export const CancelOrderDialog = (props: CancelOrderDialogProps) => props.userRo
 
 function BuyerCancelDialog(props: CancelOrderDialogProps) {
   const action = useBuyerCancellation(props.order, props.open);
-  const history = useOrderCasesQuery(props.open ? props.order.orderId : null);
-  const matchingParticipants = history.data?.every(detail =>
-    (detail.buyerId == null || detail.buyerId === action.buyerId) &&
-    (detail.sellerId == null || detail.sellerId === props.order.product.sellerId));
+  const party = useOrderCaseParty(props.order, props.userRole)!;
+  const history = useOrderCasesQuery(props.open ? props.order.orderId : null, party.buyerId != null, party);
+  const matchingParticipants = history.data?.every(detail => caseMatchesParty(detail, party));
   const mode = matchingParticipants === false || action.needsCaseSync ? "reconcile" : customerCancellation(props.order, history.data);
   return <CancelForm {...props} cancelOrderAction={action} mode={mode} ready={history.isSuccess && !history.isFetching}
     openCase={history.data?.find(d => d.orderCase?.state === "OPEN")}
-    historyError={history.isError} retryHistory={() => void Promise.all([history.refetch(), action.refreshOrder()])} />;
+    party={party} partyConflict={matchingParticipants === false || history.error instanceof OrderCasePartyConflict} historyError={history.isError} retryHistory={() => void Promise.all([history.refetch(), action.refreshOrder()])} />;
 }
 
 function SellerCancelWithAction(props: CancelOrderDialogProps) {
@@ -77,15 +79,36 @@ function SellerCancelWithAction(props: CancelOrderDialogProps) {
 type CancelAction = ReturnType<typeof useBuyerCancellation> | Omit<ReturnType<typeof useOrderCancelAction>, "caseBlocked">;
 
 export function SellerCancelDialog(props: CancelOrderDialogProps & { cancelOrderAction: CancelAction }) {
+  const party = useOrderCaseParty(props.order, props.userRole)!;
+  const history = useOrderCasesQuery(props.open ? props.order.orderId : null, party.buyerId != null, party);
   const mode = "proposal" in props.cancelOrderAction ? promoCancellationMode(props.order, "seller") :
     props.order.actualStatus === "BOOKED" ? "direct" : "unavailable";
-  return <CancelForm {...props} ready mode={mode} />;
+  return <CancelForm {...props} ready={history.isSuccess && !history.isFetching} mode={mode}
+    openCase={history.data?.find(detail => detail.orderCase?.state === "OPEN")}
+    party={party} partyConflict={history.error instanceof OrderCasePartyConflict || !!history.data?.some(row => !caseMatchesParty(row, party))}
+    historyError={history.isError} retryHistory={() => void history.refetch()} />;
 }
 
-const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancelOrderAction, ready, mode, openCase, historyError, retryHistory }:
+const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancelOrderAction, ready, mode, openCase, historyError, retryHistory, party, partyConflict }:
   CancelOrderDialogProps & { cancelOrderAction: CancelAction; ready: boolean; mode: CustomerCancellation;
-    openCase?: OrderCaseDetail; historyError?: boolean; retryHistory?: () => void }) => {
+    openCase?: OrderCaseDetail; historyError?: boolean; retryHistory?: () => void; party: OrderCaseParty; partyConflict: boolean }) => {
   const actionsAvailable = useOrderActionsAvailable(order.orderId);
+  const scope = usePrivateScope();
+  const evidence = useOrderCaseEvidence(order.orderId);
+  const detected = openCase ?? evidence?.open[0];
+  const viewKey = JSON.stringify([scope.id, order.orderId, open]);
+  const [view, setView] = useState<{ key: string; detail?: OrderCaseDetail }>({ key: viewKey });
+  if (view.key !== viewKey) {
+    setView({ key: viewKey });
+  } else if (open && detected && !view.detail && !partyConflict && caseMatchesParty(detected, party)) {
+    setView({ key: viewKey, detail: detected });
+  }
+  const viewCase = view.key === viewKey ? view.detail : undefined;
+  const viewed = viewCase && (evidence?.resolved.find(detail => detail.orderCase?.id === viewCase.orderCase?.id) ??
+    (openCase?.orderCase?.id === viewCase.orderCase?.id ? openCase : undefined) ?? viewCase);
+  const conflict = partyConflict || !party.buyerId || (!!detected && !caseMatchesParty(detected, party)) ||
+    (!!viewed && !caseMatchesParty(viewed, party));
+  const viewing = !!viewed || !!detected || conflict;
   const lock = useRef(false);
   const buyer = userRole === "customer";
   const promoAction = "proposal" in cancelOrderAction ? cancelOrderAction : undefined;
@@ -123,10 +146,10 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
   };
 
   const minimum = buyer ? 1 : 3;
-  const canCancel = !proposal && ready && consentCurrent && actionsAvailable && !cancelOrderAction.reviewBlocked && (mode === "direct" || request) && !cancelOrderAction.isAccepted && !cancelOrderAction.requiresCheck && reason.trim().length >= minimum && !cancelOrderAction.isPending;
+  const canCancel = !viewing && !proposal && ready && consentCurrent && actionsAvailable && !cancelOrderAction.reviewBlocked && (mode === "direct" || request) && !cancelOrderAction.isAccepted && !cancelOrderAction.requiresCheck && reason.trim().length >= minimum && !cancelOrderAction.isPending;
 
   const confirmGroup = async (kind: "direct" | "request") => {
-    if (!promoAction || !proposal || !open || !actionsAvailable || lock.current || cancelOrderAction.isPending ||
+    if (viewing || !promoAction || !proposal || !open || !actionsAvailable || lock.current || cancelOrderAction.isPending ||
         (kind === "direct" ? !proposal.canConfirm : !proposal.canRequest)) return;
     lock.current = true;
     const generation = lifecycle.generation;
@@ -164,7 +187,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
         >
           <Stack direction="row" alignItems="center" spacing={1}>
             <Cancel color="error" />
-            <Typography variant="h6">{mode === "open" ? "Открытое обращение" : request ? "Запрос отмены заказа" : "Отмена заказа"}</Typography>
+            <Typography variant="h6">{viewing || mode === "open" ? "Открытое обращение" : request ? "Запрос отмены заказа" : "Отмена заказа"}</Typography>
           </Stack>
           <IconButton
             onClick={handleClose}
@@ -177,19 +200,22 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
         </Stack>
       </DialogTitle>
 
-      <Box component="form" onSubmit={event => { event.preventDefault(); void handleCancel(); }}
+      <Box component={viewing ? "div" : "form"} onSubmit={(event: React.FormEvent) => { event.preventDefault(); void handleCancel(); }}
         sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
       <DialogContent>
         <OrderRefreshWarning orderId={order.orderId} />
         {!buyer && mode === "unavailable" && <Alert severity="warning" sx={{ mb: 2 }}>Статус или условия заказа изменились. Прямая отмена недоступна.</Alert>}
-        {buyer && !ready && <Alert severity="info">{historyError ? "Не удалось загрузить обращения." : "Проверяем обращения заказа…"}
+        {!ready && <Alert severity="info">{historyError ? "Не удалось загрузить обращения." : "Проверяем обращения заказа…"}
           {historyError && <Button onClick={retryHistory}>Повторить чтение</Button>}</Alert>}
-        {buyer && mode === "open" && <Alert severity="info">{openCase?.orderCase?.kind === "CANCELLATION_REQUEST"
+        {buyer && mode === "open" && !conflict && <Alert severity="info">{openCase?.orderCase?.kind === "CANCELLATION_REQUEST"
           ? "Запрос отмены открыт. Решение принимает администратор." : "По заказу открыто другое обращение."} {openCase?.orderCase?.openingComment}</Alert>}
         {buyer && mode === "reconcile" && <Alert severity="warning">Для отмены требуется сверка данных заказа. <Button onClick={retryHistory}>Обновить данные</Button></Alert>}
         {buyer && !consentCurrent && <Alert severity="info">Условия изменились.
           {(mode === "direct" || request) && <Button onClick={onConsent}>Принять новые условия</Button>}</Alert>}
         {cancelOrderAction.recoveryMessage && <Alert severity="warning" sx={{ mb: 2 }} action={cancelOrderAction.requiresCheck && <Button disabled={cancelOrderAction.isPending} onClick={handleCheckResult}>Проверить результат</Button>}>{cancelOrderAction.recoveryMessage}</Alert>}
+        {viewing ? <Stack spacing={2}>{conflict ? <Alert severity="warning">Участники или номер заказа в обращении требуют сверки.</Alert> :
+          viewed && <OrderCaseInformation order={order} detail={viewed} role={userRole} />}
+          <Button onClick={retryHistory}>Обновить обращение</Button></Stack> : <>
         {/* Информация о заказе */}
         <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: "grey.50" }}>
           <Typography variant="subtitle2" gutterBottom>
@@ -272,13 +298,14 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
           sx={{ mb: 1 }}
           disabled={cancelOrderAction.isPending || !!proposal}
         />
+        </>}
       </DialogContent>
 
       <DialogActions sx={{ px: 3, pb: 3 }}>
         <Button onClick={handleClose} disabled={cancelOrderAction.isPending}>
           Назад
         </Button>
-        {proposal ? <Button variant="contained" color="error" disabled={!proposal.canConfirm || !actionsAvailable || cancelOrderAction.isPending}
+        {!viewing && (proposal ? <Button variant="contained" color="error" disabled={!proposal.canConfirm || !actionsAvailable || cancelOrderAction.isPending}
           onClick={() => void confirmGroup("direct")}>Отменить всю группу</Button> : <Button
           type="submit"
           variant="contained"
@@ -287,7 +314,7 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
           startIcon={cancelOrderAction.isPending ? null : <Cancel />}
         >
           {cancelOrderAction.isPending ? "Отмена..." : request ? "Отправить запрос на отмену" : "Отменить заказ"}
-        </Button>}
+        </Button>)}
       </DialogActions>
       </Box>
     </Dialog>

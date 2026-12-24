@@ -5,9 +5,9 @@ import { cartKeys } from "@/entities/cart";
 import { productKeys } from "@/entities/product";
 import { useProfileUser } from "@/entities/user";
 import { adminOrderCaseKeys, adminOrderKeys, hasAdminOrderCaseAccess, cancellationSnapshot, competingOrderWrite, hasCurrentDeliveryVersion, hasTermsVersion, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, useOrderCaseEvidence,
-  orderQueryKeys, orderCaseEvidence, cancellationHistoryAgrees, postCustomerCancellation, promoCheckoutId, matchesPromoParty, promoCancellationMode,
+  orderQueryKeys, orderCaseEvidence, cancellationHistoryAgrees, postCustomerCancellation, promoCheckoutId, matchesPromoParty, promoCancellationMode, caseMatchesParty, OrderCasePartyConflict,
   canRequestPromoCancellation, promoGroupRows, promoGroupMember, promoGroupConfirmed, type CancellationRole, type PromoGroupMember, type PromoParty,
-  type ListOrdersDto, type ListOrdersModel, type OrderCancel } from "@/entities/order";
+  type ListOrdersDto, type ListOrdersModel, type OrderCancel, type OrderCaseDetail } from "@/entities/order";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { usePrivateScope } from "@/shared/lib/query";
 import { useNotification } from "@/shared/ui/notification";
@@ -78,12 +78,15 @@ export function useBuyerCancellation(order: ListOrdersModel, open: boolean, role
     cache.build(client, { queryKey: ownerKey, gcTime: Infinity });
     client.setQueryData<State>(ownerKey, next);
   };
+  const checkCaseParty = (orderId: number) => (rows: OrderCaseDetail[]) => {
+    if (rows.some(detail => !caseMatchesParty(detail, { orderId, buyerId: buyer, sellerId: seller }))) throw new OrderCasePartyConflict();
+  };
   async function read() {
     await Promise.all([listKey, casesKey].map(queryKey => client.cancelQueries({ queryKey, exact: true })));
     if (!scope.isCurrent()) throw Error();
     const [orders, cases] = await Promise.all([
       client.fetchQuery({ queryKey: listKey, staleTime: 0, retry: false, structuralSharing: shareOrderRows(client, scope, role), queryFn: ({ signal }) => readParticipantOrders(client, scope, role, signal, id) }),
-      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, structuralSharing: shareParticipantCases(client, scope, id), queryFn: ({ signal }) => readParticipantCases(client, scope, id, signal) }),
+      client.fetchQuery({ queryKey: casesKey, staleTime: 0, retry: false, structuralSharing: shareParticipantCases(client, scope, id), queryFn: ({ signal }) => readParticipantCases(client, scope, id, signal, false, checkCaseParty(id)) }),
     ]);
     if (!scope.isCurrent() || !validId(actor)) throw Error();
     const row = orders.find(item => item.orderId === id);
@@ -106,7 +109,7 @@ export function useBuyerCancellation(order: ListOrdersModel, open: boolean, role
   async function memberCases(row: ListOrdersDto) {
     const queryKey = scope.key(orderQueryKeys.cases(row.orderId));
     await client.cancelQueries({ queryKey, exact: true });
-    const cases = await readParticipantCases(client, scope, row.orderId, scope.signal);
+    const cases = await readParticipantCases(client, scope, row.orderId, scope.signal, false, checkCaseParty(row.orderId));
     if (!scope.isCurrent() || orderCaseEvidence(client, scope, row.orderId)?.incomplete ||
         cases.some(d => d.orderCase?.orderId !== row.orderId || !validId(d.orderCase.id) ||
           !["OPEN", "RESOLVED"].includes(d.orderCase.state ?? "") || (d.buyerId != null && d.buyerId !== buyer) ||

@@ -28,6 +28,7 @@ import {
 import {
   OrderCalculationSummary,
   getOrderDeliveryAddress,
+  useOrderCaseEvidence,
   type ListOrdersModel,
 } from "@/entities/order";
 import { useOrderShippingAction } from "@/features/order-shipping";
@@ -44,7 +45,9 @@ interface ShippingDialogProps {
 }
 
 const ShippingDialog = ({ open, onClose, order }: ShippingDialogProps) => {
-  const actionsAvailable = useOrderActionsAvailable(order.orderId);
+  const available = useOrderActionsAvailable(order.orderId);
+  const evidence = useOrderCaseEvidence(order.orderId);
+  const actionsAvailable = available && !evidence?.open.length && !evidence?.incomplete && !evidence?.cancelled;
   const [deliveryUrl, setDeliveryUrl] = useState("");
   const [comment, setComment] = useState("");
   const [deliveryService, setDeliveryService] = useState("");

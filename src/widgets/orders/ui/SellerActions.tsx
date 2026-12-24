@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Button, Stack, Box } from "@mui/material";
 import { CheckCircle, LocalShipping, Cancel } from "@mui/icons-material";
-import { ListOrdersModel, getSellerOrderActionFlags, promoCancellationMode } from "@/entities/order";
+import { ListOrdersModel, getSellerOrderActionFlags, promoCancellationMode, useOrderCaseEvidence } from "@/entities/order";
 import {
   ConfirmationDialog,
   useOrderConfirmationAction,
@@ -12,6 +12,7 @@ import { SellerPaymentReview } from "@/features/order-payment";
 import { useBuyerCancellation, useOrderCancelAction } from "@/features/order-cancel";
 import { SellerCancelDialog } from "./CancelOrderDialog";
 import ShippingDialog from "./ShippingDialog";
+import { OrderCaseViewDialog } from "./OrderCaseViewDialog";
 
 import { useOrderActionsRecovery } from "../model/orderActionsContext";
 
@@ -24,6 +25,10 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [viewCaseId, setViewCaseId] = useState<number | null>(null);
+  const evidence = useOrderCaseEvidence(order.orderId);
+  const knownOpen = evidence?.open[0]?.orderCase;
+  const conflicts = !!knownOpen || !!evidence?.incomplete || !!evidence?.cancelled;
 
   const cancelAction = useOrderCancelAction({ order, userRole: "seller" });
   const promoAction = useBuyerCancellation(order, cancelDialogOpen, "seller");
@@ -72,12 +77,14 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   return (
     <>
       <Stack spacing={0.75}>
-        {primaryAction}
-        <SellerPaymentReview order={order} available={actionsAvailable} />
+        {!conflicts && primaryAction}
+        <SellerPaymentReview order={order} available={actionsAvailable && !conflicts} blockedByCase={conflicts} />
+        {knownOpen?.id != null && <Button variant="outlined" color="warning" sx={{ minHeight: 44 }}
+          onClick={() => setViewCaseId(knownOpen.id!)}>{knownOpen.kind === "CANCELLATION_REQUEST" ? "Запрос отмены открыт" : "Открытое обращение"}</Button>}
 
         {(secondaryAction || canCancel) && (
           <Box sx={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
-            {canCancel && <Button
+            {canCancel && !conflicts && <Button
               variant="text"
               color="error"
               startIcon={<Cancel />}
@@ -94,7 +101,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
       </Stack>
 
       <ConfirmationDialog
-        actionsAvailable={actionsAvailable}
+        actionsAvailable={actionsAvailable && !conflicts}
         onRetry={retry}
         retryPending={retryPending}
         open={confirmationAction.isOpen}
@@ -115,6 +122,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
         order={order}
         userRole="seller"
       />
+      {viewCaseId !== null && <OrderCaseViewDialog order={order} caseId={viewCaseId} role="seller" onClose={() => setViewCaseId(null)} />}
     </>
   );
 };

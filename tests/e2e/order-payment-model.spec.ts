@@ -10,6 +10,69 @@ import {
 import { decodeOrderTermsEvents } from "@/entities/order/lib/orderTermsHistory";
 import { lastEventId, latestReturn, paymentEvidence, sameProofCycle } from "@/features/order-payment/model/paymentEvidence";
 import { orderCalculation } from "./helpers/orderCalculation";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { createPrivateScope, PrivateScopeContext } from "@/shared/lib/query";
+import { orderQueryKeys } from "@/entities/order";
+import { userKeys } from "@/entities/user";
+import { useLatestPaymentReturn } from "@/features/order-payment/model/useLatestPaymentReturn";
+import { useCustomerPaymentAttempt } from "@/features/order-payment/model/useCustomerPaymentAttempt";
+import { customerPaymentState } from "@/features/order-payment/model/customerPaymentState";
+import { changedVersionKey } from "@/entities/order/model/orderSnapshots";
+import { orderFixture } from "./helpers/mobileAccount";
+
+test("CR-C01-01 replacement is a current payment attempt without account state and remains blocked by OPEN", () => {
+  const client = new QueryClient();
+  const scope = createPrivateScope(43, () => true);
+  const order = { ...orderFixture(43, "AWAITING_PAYMENT", 1), termsVersion: 2 } as unknown as ListOrdersModel;
+  const events = decodeOrderTermsEvents(JSON.stringify([
+    { id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":77}' },
+    { id: 2, actor_id: 10, kind: "PAYMENT_RETURNED", payload: '{"request":{"expectedVersion":1,"reason":"Возврат"},"imageId":77,"confirmedPaidAmount":"1000.00"}' },
+  ]));
+  client.setQueryData(scope.key(userKeys.profile()), { id: 1, role: "USER" });
+  client.setQueryData(scope.key(orderQueryKeys.customerOrders()), [order]);
+  client.setQueryData(scope.key(orderQueryKeys.termsHistory(order.orderId)), events);
+  let observed!: ReturnType<typeof useCustomerPaymentAttempt>;
+  function Probe() { observed = useCustomerPaymentAttempt(order, "full", false, true); return null; }
+  const read = () => {
+    renderToString(createElement(QueryClientProvider, { client }, createElement(PrivateScopeContext.Provider, { value: scope }, createElement(Probe))));
+    return observed;
+  };
+  try {
+    expect(read()).toMatchObject({ historyReady: true, canSubmit: true, returned: { imageId: 77, expectedVersion: 1 } });
+    client.setQueryData(scope.key(orderQueryKeys.cases(order.orderId)), [{ orderCase: { orderId: order.orderId, state: "OPEN" } }]);
+    expect(read()).toMatchObject({ canSubmit: false, hasOpenCase: true });
+  } finally { client.clear(); }
+});
+
+test("CR-C01-03 actual return observer respects the existing payment and delivery version floors", () => {
+  const client = new QueryClient();
+  const scope = createPrivateScope(42, () => true);
+  const order = { ...orderFixture(42, "AWAITING_PAYMENT", 1), termsVersion: 2 } as unknown as ListOrdersModel;
+  const events = decodeOrderTermsEvents(JSON.stringify([
+    { id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":77}' },
+    { id: 2, actor_id: 10, kind: "PAYMENT_RETURNED", payload: '{"request":{"expectedVersion":1,"reason":"Возврат"},"imageId":77,"confirmedPaidAmount":"1000.00"}' },
+  ]));
+  client.setQueryData(scope.key(userKeys.profile()), { id: 1, role: "USER" });
+  client.setQueryData(scope.key(orderQueryKeys.customerOrders()), [order]);
+  client.setQueryData(scope.key(orderQueryKeys.termsHistory(order.orderId)), events);
+  let observed: ReturnType<typeof useLatestPaymentReturn>["returned"];
+  function Probe() { observed = useLatestPaymentReturn(order).returned; return null; }
+  const read = () => {
+    renderToString(createElement(QueryClientProvider, { client }, createElement(PrivateScopeContext.Provider, { value: scope }, createElement(Probe))));
+    return observed;
+  };
+  try {
+    expect(read()?.imageId).toBe(77);
+    customerPaymentState(client, scope, order.orderId, 10, 1, "full").confirmVersion(3);
+    expect(read()).toBeUndefined();
+    client.removeQueries({ queryKey: scope.key(["customerPaymentVersion", 10, order.orderId]) });
+    expect(read()?.imageId).toBe(77);
+    client.setQueryData(changedVersionKey(scope, order.orderId), 2);
+    expect(read()).toBeUndefined();
+  } finally { client.clear(); }
+});
 
 const scenarios = [
   { name: "regular order", availability: "PURCHASABLE", count: 3, prepaymentAmount: 0, totalPrice: 3_600 },

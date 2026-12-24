@@ -25,6 +25,8 @@ import {
 } from "@/entities/order";
 import {
   PaymentDialog,
+  PaymentReturnNotice,
+  useLatestPaymentReturn,
   useOrderPaymentAction,
 } from "@/features/order-payment";
 import { useOrderReceiptAction } from "@/features/order-receipt";
@@ -32,6 +34,7 @@ import { transformToApiError } from "@/shared/lib/errorHandler";
 import { CancelOrderDialog } from "./CancelOrderDialog";
 import { LeaveReviewDialog } from "./LeaveReviewDialog";
 import { OrderRefreshWarning } from "./OrderRefreshWarning";
+import { OrderCaseViewDialog } from "./OrderCaseViewDialog";
 
 import { useOrderActionsRecovery } from "../model/orderActionsContext";
 import { useLeaveReview } from "../model/useLeaveReview";
@@ -46,7 +49,10 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
   const [cancelConsent, setCancelConsent] = useState<string | null>(null);
   const cancelMode = customerCancellation(order);
   const evidence = useOrderCaseEvidence(order.orderId);
-  const knownOpen = actionsAvailable ? evidence?.open[0]?.orderCase : undefined;
+  const knownOpen = evidence?.open[0]?.orderCase;
+  const conflicts = !!knownOpen || !!evidence?.incomplete || !!evidence?.cancelled;
+  const [viewCaseId, setViewCaseId] = useState<number | null>(null);
+  const { returned } = useLatestPaymentReturn(order);
   const knownRequest = knownOpen?.kind === "CANCELLATION_REQUEST";
   const canCancel = !!knownOpen || cancelMode === "direct" || cancelMode === "request";
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
@@ -70,7 +76,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
   const coveredPaymentStage = (canPay || canPrePay) && calculation.fullyCovered;
 
   const handleConfirmReceipt = () => {
-    if (!actionsAvailable || receiptAction.mutation.isPending || !isReceiptStatusCurrent) {
+    if (!actionsAvailable || conflicts || receiptAction.mutation.isPending || !isReceiptStatusCurrent) {
       return;
     }
 
@@ -86,7 +92,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
     );
   };
 
-  const primaryAction = coveredPaymentStage ? null : canPay
+  const primaryAction = coveredPaymentStage || conflicts ? null : canPay
     ? (
         <Button
           variant="contained"
@@ -97,7 +103,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
           size="small"
           fullWidth={true}
         >
-          Подтвердить оплату
+          {returned ? "Загрузить новый чек" : "Подтвердить оплату"}
         </Button>
       )
     : canPrePay
@@ -111,7 +117,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
             size="small"
             fullWidth={true}
           >
-            Подтвердить предоплату
+            {returned ? "Загрузить новый чек" : "Подтвердить предоплату"}
           </Button>
         )
       : canConfirmReceipt
@@ -149,6 +155,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
   return (
     <>
       <Stack spacing={0.75}>
+        {returned && <PaymentReturnNotice reason={returned.reason} />}
         {primaryAction}
         {cancelMode === "reconcile" && <Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>}
         {paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
@@ -169,8 +176,8 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
                   variant="text"
                   color="error"
                   startIcon={<Cancel />}
-                  disabled={!actionsAvailable}
-                  onClick={() => setCancelConsent(cancellationSnapshot(order))}
+                  disabled={!knownOpen && !actionsAvailable}
+                  onClick={() => knownOpen?.id != null ? setViewCaseId(knownOpen.id) : setCancelConsent(cancellationSnapshot(order))}
                   size="small"
                   sx={{ px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}
                 >
@@ -185,7 +192,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
       </Stack>
 
       <PaymentDialog
-        actionsAvailable={actionsAvailable}
+        actionsAvailable={actionsAvailable && !conflicts}
         onRetry={retry}
         retryPending={retryPending}
         open={paymentAction.isOpen}
@@ -195,7 +202,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
       />
 
       <PaymentDialog
-        actionsAvailable={actionsAvailable}
+        actionsAvailable={actionsAvailable && !conflicts}
         onRetry={retry}
         retryPending={retryPending}
         open={prepaymentAction.isOpen}
@@ -260,7 +267,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
             variant="contained"
             color="success"
             disabled={
-              receiptAction.mutation.isPending || !actionsAvailable || !isReceiptStatusCurrent
+              receiptAction.mutation.isPending || !actionsAvailable || conflicts || !isReceiptStatusCurrent
             }
           >
             Подтвердить получение
@@ -282,6 +289,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
         product={order.product}
         review={review}
       />
+      {viewCaseId !== null && <OrderCaseViewDialog order={order} caseId={viewCaseId} role="customer" onClose={() => setViewCaseId(null)} />}
     </>
   );
 };

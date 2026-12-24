@@ -10,19 +10,252 @@ const open = async (page: Page, id = 1) => page.getByRole("button", { name: `П�
 const dialog = (page: Page) => page.getByRole("dialog").filter({ has: page.getByText(/Детали заказа №/) });
 const close = async (page: Page) => { await dialog(page).getByRole("button", { name: "Закрыть детали заказа", exact: true }).click(); await expect(dialog(page)).toBeHidden(); };
 
+test("CR-C01-02 buyer cancellation view rejects contradictory parties and permits a corrected read", async ({ page, baseURL }) => {
+  const state = await setupMobileAccount(page, baseURL);
+  state.customerOrders = [buyerOrderFixture(41, "BOOKED", 1)];
+  let rows: OrderCaseDetail[] = [{ ...detail(41, "BOOKED", "Чужая причина"), buyerId: 7, caseImages: [987] }];
+  const writes: string[] = [], images: string[] = [];
+  await page.route("**/order/41/cases", route => fulfillJson(route, rows));
+  page.on("request", r => {
+    if (r.method() === "POST" && r.url().includes("/order/41/")) writes.push(r.url());
+    if (r.method() === "GET" && new URL(r.url()).pathname === "/images") images.push(r.url());
+  });
+  await page.goto("/dashboard/purchase");
+  await page.getByRole("button", { name: "Отменить", exact: true }).first().click();
+  const view = page.getByRole("dialog");
+  await expect(view.getByText("Участники или номер заказа в обращении требуют сверки.", { exact: true }).first()).toBeVisible();
+  await expect(view.getByText(/Чужая причина/)).toHaveCount(0);
+  await expect(view.getByLabel("Причина отмены")).toHaveCount(0);
+  rows = [detail(41, "BOOKED", "Подтверждённое обращение")];
+  await view.getByRole("button", { name: "Обновить обращение", exact: true }).click();
+  await expect(view.getByText("Причина: Подтверждённое обращение")).toBeVisible();
+  await expect(view.getByRole("button", { name: "Отменить заказ" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(images.some(url => url.includes("987"))).toBe(false);
+});
+
+for (const role of ["purchase", "sales"] as const) test(`CR-C01-02 ${role} known OPEN is retained when a new read contradicts participants`, async ({ page, baseURL }) => {
+  const state = await setupMobileAccount(page, baseURL);
+  const order = orderFixture(41, "ASSEMBLING", 1);
+  if (role === "sales") order.product.sellerId = 1;
+  state[role === "sales" ? "sellerOrders" : "customerOrders"] = [order];
+  const valid = { ...detail(41, "ASSEMBLING", "Подтверждено"), buyerId: role === "sales" ? 10 : 1, sellerId: role === "sales" ? 1 : 10 };
+  let rows: OrderCaseDetail[] = [valid];
+  await page.route("**/order/41/cases", route => fulfillJson(route, rows));
+  await page.goto(`/dashboard/${role}`);
+  await open(page, 41);
+  await expect(dialog(page).getByText("Причина: Подтверждено")).toBeVisible();
+  await close(page);
+  rows = [{ ...valid, sellerId: role === "purchase" ? 999 : valid.sellerId,
+    orderCase: { ...valid.orderCase, orderId: role === "sales" ? 42 : 41, openingComment: "Чужое содержание" } }];
+  await page.getByRole("button", { name: "Запрос отмены открыт" }).first().click();
+  const view = page.getByRole("dialog");
+  await expect(view.getByText("Участники или номер заказа в обращении требуют сверки.", { exact: true }).first()).toBeVisible();
+  await expect(view.getByText(/Чужое содержание/)).toHaveCount(0);
+  await expect(view.getByTestId("order-case-card")).toHaveCount(0);
+  rows = [{ ...valid, orderCase: { ...valid.orderCase, state: "RESOLVED", outcome: "REJECTED", version: 1, resolvedAt: "2026-10-02T10:00:00Z" } }];
+  await view.getByRole("button", { name: "Обновить обращение" }).click();
+  await expect(view.getByText("Решение: Запрос отклонён")).toBeVisible();
+});
+
+test("CR-C01-04 details retain known proof but do not classify conflicting image IDs", async ({ page, baseURL }) => {
+  const state = await setupMobileAccount(page, baseURL);
+  state.customerOrders = [{ ...orderFixture(41, "AWAITING_PAYMENT_APPROVAL", 1), images: [55, 66, 77, 88], paymentProofImageId: 77 } as ReturnType<typeof orderFixture>];
+  const events = [66, 88].map(imageId => ({ id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: JSON.stringify({ expectedVersion: 0, imageId }) }));
+  await page.route("**/order/41/terms-history", route => fulfillJson(route, events));
+  await page.goto("/dashboard/purchase"); await open(page, 41);
+  const view = dialog(page);
+  await expect(view.getByText(/История условий неполна/)).toBeVisible();
+  await expect(view.getByTestId("payment-proof")).toHaveCount(1);
+  await expect(view.getByText("Файл #77", { exact: true })).toBeVisible();
+  await expect(view.getByText("Файл #66", { exact: true })).toHaveCount(0);
+  await expect(view.getByText("Файл #88", { exact: true })).toHaveCount(0);
+  await expect(view.getByText(/Чек предъявлен/)).toHaveCount(0);
+});
+
+for (const width of [1280, 393]) test(`C01-A seller shipment control and information view at ${width}px`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const state = await setupMobileAccount(page, baseURL);
+  const order = orderFixture(41, "ASSEMBLING", 1);
+  order.product.sellerId = 1;
+  state.sellerOrders = [order, { ...order, orderId: 42, actualStatus: "BOOKED" }];
+  const item = detail(41, "ASSEMBLING");
+  Object.assign(item, { sellerId: 1, buyerId: 10 });
+  let cases = [item], reads = 0, terms = 0, posts = 0;
+  await page.route("**/order/*/cases", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    reads++;
+    expect(new URL(route.request().url()).pathname).toBe("/order/41/cases");
+    return fulfillJson(route, cases);
+  });
+  await page.route("**/order/*/terms-history", route => { if (route.request().method() !== "OPTIONS") terms++; return fulfillJson(route, []); });
+  await page.route("**/order/41/ON_THE_WAY?*", route => { if (route.request().method() === "POST") posts++; return fulfillJson(route, 41); });
+  await page.goto("/dashboard/sales");
+  await expect(page.getByRole("button", { name: "Подробнее о заказе №41", exact: true }).first()).toBeVisible();
+  expect([reads, terms]).toEqual([0, 0]);
+  const view = width === 393 ? page.getByTestId("mobile-orders") : page.getByTestId("desktop-orders");
+  await view.getByRole("button", { name: "Отправить товар", exact: true }).first().click();
+  const shipping = page.getByRole("dialog");
+  await shipping.getByLabel("Ссылка для отслеживания").fill("https://example.test/track/41");
+  await shipping.getByRole("button", { name: "Отправить товар", exact: true }).click();
+  await expect.poll(() => reads).toBe(1);
+  await expect(shipping.getByText(/Не удалось отправить|Ошибка отправки|открыто обращение/).first()).toBeVisible();
+  expect(posts).toBe(0);
+  await shipping.getByRole("button", { name: "Закрыть окно отправки товара" }).click();
+  await view.getByRole("button", { name: "Запрос отмены открыт" }).first().click();
+  const caseView = page.getByRole("dialog");
+  await expect(caseView.getByText("Обращение открыто", { exact: true })).toBeVisible();
+  await expect(caseView.getByLabel("Причина отмены")).toHaveCount(0);
+  await expect(caseView.getByRole("button", { name: "Отменить заказ" })).toHaveCount(0);
+  cases = [{ ...item, orderCase: { ...item.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Отклонено", resolvedAt: "2026-10-02T10:00:00Z", version: 1 } }];
+  await caseView.getByRole("button", { name: "Обновить обращение" }).click();
+  await expect(caseView.getByText("Комментарий решения: Отклонено")).toBeVisible();
+  expect(posts).toBe(0);
+  expect(terms).toBe(0);
+});
+
+for (const width of [1280, 393]) test(`C01-A buyer return history and open case at ${width}px`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const state = await setupMobileAccount(page, baseURL);
+  const order = { ...orderFixture(41, "AWAITING_PAYMENT", 1), termsVersion: 2, images: [55, 66], paymentProofImageId: null };
+  state.customerOrders = [order, orderFixture(42, "BOOKED", 2)];
+  const events = [
+    { id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":66}' },
+    { id: 2, actor_id: 10, kind: "PAYMENT_RETURNED", payload: '{"request":{"expectedVersion":1,"reason":"Нечёткий чек"},"imageId":66,"confirmedPaidAmount":"1000.00"}' },
+  ];
+  let caseRows: OrderCaseDetail[] = [], termsReads = 0, caseReads = 0, posts = 0;
+  const imageReads: string[] = [];
+  await page.route("**/order/*/cases", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    caseReads++;
+    expect(new URL(route.request().url()).pathname).toBe("/order/41/cases");
+    return fulfillJson(route, caseRows);
+  });
+  await page.route("**/order/*/terms-history", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    termsReads++;
+    expect(new URL(route.request().url()).pathname).toBe("/order/41/terms-history");
+    return fulfillJson(route, events);
+  });
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (request.method() === "POST" && url.pathname.startsWith("/order/")) posts++;
+    if (request.method() === "GET" && url.pathname === "/images") imageReads.push(url.searchParams.getAll("ids").join(","));
+  });
+  await page.goto("/dashboard/purchase");
+  await expect(page.getByRole("button", { name: "Подробнее о заказе №41", exact: true }).first()).toBeVisible();
+  expect([termsReads, caseReads]).toEqual([0, 0]);
+  await open(page, 41);
+  const details = dialog(page);
+  await expect(details.getByTestId("payment-return-notice").getByText("Причина возврата чека: Нечёткий чек")).toBeVisible();
+  await expect(details.getByText("Если вы уже перевели деньги, повторно оплачивать заказ не нужно. Загрузите корректное подтверждение оплаты")).toBeVisible();
+  await expect(details.getByRole("button", { name: "Загрузить новый чек" })).toBeEnabled();
+  await expect(details.getByTestId("payment-proof")).toHaveCount(1);
+  await expect.poll(() => imageReads).toEqual(expect.arrayContaining(["55", "66"]));
+  expect(imageReads).not.toContain("55,66");
+  expect([termsReads, caseReads]).toEqual([1, 1]);
+  await close(page);
+  const view = width === 393 ? page.getByTestId("mobile-orders") : page.getByTestId("desktop-orders");
+  await expect(view.getByRole("button", { name: "Загрузить новый чек" }).first()).toBeVisible();
+  events.push({ id: 3, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":2,"imageId":77}' },
+    { id: 4, actor_id: 10, kind: "PAYMENT_APPROVED", payload: '{"request":{"expectedVersion":3},"imageId":77,"confirmedPaidAmount":"4500.00"}' });
+  Object.assign(order, { termsVersion: 4, actualStatus: "ASSEMBLING", paymentProofImageId: 77, images: [55, 66, 77] });
+  caseRows = [detail(41, "ASSEMBLING")];
+  await page.reload();
+  await open(page, 41);
+  await expect(details.getByTestId("order-case-card").getByText("Обращение открыто", { exact: true })).toBeVisible();
+  await expect(details.getByText(/Чек возвращён · версия 1/)).toBeVisible();
+  await expect(details.getByText(/Чек принят · версия 3/)).toBeVisible();
+  await expect(details.getByTestId("payment-proof")).toHaveCount(2);
+  await expect(details.getByTestId("payment-return-notice")).toHaveCount(0);
+  await close(page);
+  await view.getByRole("button", { name: "Запрос отмены открыт" }).first().click();
+  const info = page.getByRole("dialog");
+  await expect(info.getByTestId("order-case-card")).toBeVisible();
+  await expect(info.getByLabel("Причина отмены")).toHaveCount(0);
+  await expect(info.getByRole("button", { name: "Отправить запрос на отмену" })).toHaveCount(0);
+  expect(posts).toBe(0);
+});
+
+for (const conflict of [false, true]) test(`C01-A shipment ${conflict ? "server conflict after preflight" : "failed necessary GET"}`, async ({ page, baseURL }) => {
+  const state = await setupMobileAccount(page, baseURL);
+  const order = orderFixture(41, "ASSEMBLING", 1);
+  order.product.sellerId = 1;
+  state.sellerOrders = [order];
+  const item = detail(41, "ASSEMBLING");
+  Object.assign(item, { sellerId: 1, buyerId: 10 });
+  let reads = 0, posts = 0;
+  await page.route("**/order/41/cases", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    reads++;
+    return conflict ? fulfillJson(route, posts ? [item] : []) : fulfillJson(route, {}, 503);
+  });
+  await page.route("**/order/41/ON_THE_WAY?*", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    posts++;
+    return fulfillJson(route, { code: "ORDER_CASE_ALREADY_OPEN", message: "Открыто обращение" }, 409);
+  });
+  await page.goto("/dashboard/sales");
+  await page.getByRole("button", { name: "Отправить товар", exact: true }).first().click();
+  const shipping = page.getByRole("dialog");
+  await shipping.getByLabel("Ссылка для отслеживания").fill("https://example.test/track/41");
+  await shipping.getByRole("button", { name: "Отправить товар", exact: true }).click();
+  await expect(shipping.getByText(/Не удалось отправить данные о доставке/)).toBeVisible();
+  await expect.poll(() => reads).toBe(conflict ? 2 : 1);
+  expect(posts).toBe(conflict ? 1 : 0);
+  if (conflict) {
+    await expect(shipping.getByRole("button", { name: "Отправить товар", exact: true })).toBeDisabled();
+    await shipping.getByRole("button", { name: "Закрыть окно отправки товара" }).click();
+    await expect(page.getByRole("button", { name: "Запрос отмены открыт" }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Отправить товар", exact: true })).toHaveCount(0);
+  }
+});
+
+test("C01-A unavailable terms history preserves known proof and reclassifies after retry", async ({ page, baseURL }) => {
+  const state = await setupMobileAccount(page, baseURL);
+  state.customerOrders = [{ ...orderFixture(41, "AWAITING_PAYMENT_APPROVAL", 1), termsVersion: 3,
+    images: [55, 66, 77], paymentProofImageId: 77 } as ReturnType<typeof orderFixture>];
+  const events = [
+    { id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":66}' },
+    { id: 2, actor_id: 10, kind: "PAYMENT_RETURNED", payload: '{"request":{"expectedVersion":1,"reason":"Нечёткий чек"},"imageId":66,"confirmedPaidAmount":"1000.00"}' },
+    { id: 3, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":2,"imageId":77}' },
+  ];
+  let reads = 0;
+  await page.route("**/order/41/terms-history", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    return ++reads === 1 ? fulfillJson(route, {}, 503) : fulfillJson(route, events);
+  });
+  await page.goto("/dashboard/purchase");
+  await open(page, 41);
+  const details = dialog(page);
+  await expect(details.getByTestId("payment-proof")).toHaveCount(1);
+  await expect(details.getByText("На проверке (окончательная оплата)")).toBeVisible();
+  await expect(details.getByText(/Чек возвращён · версия/)).toHaveCount(0);
+  await details.getByRole("button", { name: "Повторить", exact: true }).click();
+  await expect(details.getByTestId("payment-proof")).toHaveCount(2);
+  await expect(details.getByText(/Чек возвращён · версия 1.*Нечёткий чек/)).toBeVisible();
+  await expect(details.getByTestId("payment-return-notice")).toHaveCount(0);
+  expect(reads).toBe(2);
+});
+
 for (const role of ["purchase", "sales"] as const) test(`${role}: cases load only in details, OPEN ignores status, resolved/LEGACY/unknown kind and Telegram are safe`, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: role === "purchase" ? 393 : 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
   state[role === "purchase" ? "customerOrders" : "sellerOrders"] = Array.from({ length: 10 }, (_, index) => orderFixture(index + 1, "AWAITING_PAYMENT", index + 1));
+  if (role === "sales") state.sellerOrders.forEach(order => {
+    order.product.sellerId = 1;
+    order.userInfo.login = "buyer";
+  });
   let reads = 0;
   await page.route("**/order/*/cases", route => {
     if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
     reads++; expect(route.request().headers().authorization).toMatch(/^Bearer /);
     const previousCase = detail();
+    if (role === "sales") Object.assign(previousCase, { buyerId: 10, sellerId: 1, orderCase: { ...previousCase.orderCase, openedBy: 1 } });
     return fulfillJson(route, [
       { ...previousCase, orderCase: { ...previousCase.orderCase, id: 11, createdAt: "2026-10-03T10:00:00Z" } },
       { ...previousCase, orderCase: { ...previousCase.orderCase, state: "RESOLVED", outcome: "REJECTED", resolutionComment: "Отмена отклонена", resolvedAt: "2026-10-02T10:00:00Z", telegramUrl: "https://t.me/order_discussion" } },
-      { ...detail(), orderCase: { id: 12, state: "RESOLVED", kind: "NEW_KIND", openedBy: 777, outcome: "LEGACY", telegramUrl: "https://t.me.evil.invalid/fake" } },
+      { ...previousCase, orderCase: { id: 12, state: "RESOLVED", kind: "NEW_KIND", openedBy: 777, outcome: "LEGACY", telegramUrl: "https://t.me.evil.invalid/fake" } },
     ]);
   });
   await page.goto(`/dashboard/${role}`);
@@ -159,11 +392,12 @@ for (const failure of [false, true]) test(`fresh case status refreshes the exist
   await expect(page.getByTestId("order-cases").getByText("Обращение открыто", { exact: true })).toBeVisible();
   await expect.poll(() => listReads).toBe(2);
   await close(page);
-  await expect(page.getByRole("button", { name: "Отменить", exact: true }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Отменить", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Запрос отмены открыт", exact: true }).first()).toBeEnabled();
   release();
   if (failure) {
     await expect(page.getByText("Не удалось обновить заказы. Действия недоступны до успешной загрузки.", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Отменить", exact: true }).first()).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Отменить", exact: true })).toHaveCount(0);
     state.ordersStatus = 200;
     await page.getByRole("button", { name: "Обновить заказ", exact: true }).click();
   }
@@ -189,13 +423,15 @@ test("a successful but inconsistent list read keeps actions locked without an au
   await expect(page.getByTestId("order-cases").getByText("Статусы заказа и обращений расходятся. Повторите обновление или откройте детали заново.", { exact: true })).toBeVisible();
   expect(listReads).toBe(2);
   await close(page);
-  await expect(page.getByRole("button", { name: "Отменить", exact: true }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Отменить", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Запрос отмены открыт", exact: true }).first()).toBeEnabled();
   expect(listReads).toBe(2);
   // Optional-поле старого ответа не подтверждает исчезновение уже замеченного расхождения.
   omitStatus = true; await open(page);
   await expect(page.getByTestId("order-cases").getByText("Обращение открыто", { exact: true })).toBeVisible();
   await close(page);
-  await expect(page.getByRole("button", { name: "Отменить", exact: true }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Отменить", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Запрос отмены открыт", exact: true }).first()).toBeEnabled();
   expect(listReads).toBe(2);
   omitStatus = false; caseStatus = "BOOKED"; await open(page);
   await expect(page.getByTestId("order-cases").getByText("Обращение открыто", { exact: true })).toBeVisible();

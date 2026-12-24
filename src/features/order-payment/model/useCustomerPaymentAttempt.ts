@@ -52,7 +52,8 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
   };
   const history = useQuery({ ...historyOptions, enabled: open && !!actor && scope.isCurrent() });
   const expectedStatus = stage === "prepayment" ? "AWAITING_PREPAYMENT" : "AWAITING_PAYMENT";
-  const returned = !staleVersion && order.actualStatus === expectedStatus ? latestReturn(history.data, order, stage, actor) : undefined;
+  const returned = !staleVersion && history.isSuccess && !history.isFetching && current() && termsMatch(order) &&
+    order.actualStatus === expectedStatus ? latestReturn(history.data, order, stage, actor) : undefined;
   const readHistory = async () => {
     await client.cancelQueries({ queryKey: historyKey, exact: true });
     if (!current()) throw Error("Сессия изменилась");
@@ -109,7 +110,8 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
       hasOpenCase: knownOpen(),
       attemptBlocked: otherBusy(),
     }).stage === stage;
-  const submit = async (file: File | null, reuse: number | undefined, proofVersion: number | undefined, active: () => boolean) => {
+  const submit = async (file: File | null, reuse: number | undefined, proofVersion: number | undefined, active: () => boolean,
+    replacement?: { imageId?: number; expectedVersion?: number }) => {
     if (!current() || !active() || !allowed(order) || protectedAttempt(read()) || order.termsVersion == null || !actor || !hasTermsVersion(proofVersion) || (!file && !reuse)) return;
     const fingerprint = paymentTerms(order);
     let attempt: Attempt = {
@@ -123,8 +125,9 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
       if (owned()) write({ ...attempt, phase: "draft", busy: false, message });
     };
     try {
-      const row = await readOrder();
+      const [row, cases] = await Promise.all([readOrder(), readDeliveryCases(client, scope, orderId)]);
       if (!owned()) return;
+      if (!casesAllowDelivery(cases, orderId)) return stop("По заказу открыто обращение.");
       if (!matches(row)) return stop(changedTerms);
       if (!attempt.imageId && file) {
         attempt = { ...attempt, phase: "uploading" };
@@ -135,10 +138,16 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
         write(attempt);
       }
       if (!active() || !allowed(order)) return stop(changedTerms);
-      const [fresh, events] = await Promise.all([readOrder(), readHistory().catch(() => undefined)]);
+      const [fresh, events, freshCases] = await Promise.all([
+        readOrder(), readHistory().catch(() => undefined), readDeliveryCases(client, scope, orderId),
+      ]);
       if (!owned()) return;
+      if (!casesAllowDelivery(freshCases, orderId)) return stop("По заказу открыто обращение.");
       if (!matches(fresh) || !attempt.imageId) return stop(changedTerms);
       const lastReturn = latestReturn(events, fresh, stage, actor);
+      if (replacement && (!lastReturn || lastReturn.imageId !== replacement.imageId || lastReturn.expectedVersion !== replacement.expectedVersion)) {
+        return stop("Не удалось подтвердить актуальный возврат чека. Обновите историю оплаты.");
+      }
       if (lastReturn && (lastReturn.imageId === attempt.imageId || lastReturn.expectedVersion! >= proofVersion)) {
         attempt = { ...attempt, imageId: undefined };
         return stop("Этот чек уже возвращён. Выберите новый файл.");
@@ -161,7 +170,8 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
     }
     await check(attempt);
   };
-  return { state, actor, staleVersion, hasOpenCase: knownOpen(), otherBlocked, returned, submit, canSubmit: allowed(order),
+  return { state, actor, staleVersion, hasOpenCase: knownOpen(), otherBlocked, returned,
+    historyReady: history.isSuccess && !history.isFetching, historyError: history.isError, submit, canSubmit: allowed(order),
     recheck: () => {
       const attempt = read();
       if (attempt && !attempt.busy && protectedAttempt(attempt)) void check(attempt);

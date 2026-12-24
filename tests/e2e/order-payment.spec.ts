@@ -243,6 +243,7 @@ const mockPaymentApi = async (
     await fulfillJson(route, orders);
   });
   await page.route("**/terms-history", route => fulfillJson(route, events));
+  await page.route("**/order/*/cases", route => fulfillJson(route, []));
   await page.route("**/order/seller", (route) => fulfillJson(route, []));
   await page.route("**/images/metadata?ids=*", (route) =>
     fulfillJson(route, []),
@@ -1164,14 +1165,21 @@ test("ORDER_CASE_ALREADY_OPEN перечитывает адресные обра
   await authenticate(context, baseURL);
   const order = createPreorder({ orderId: 622, status: "AWAITING_PREPAYMENT", sellerId: 99 });
   const tracker = await mockPaymentApi(page, { orders: [order], accounts: [], uploadImageId: 7622 });
-  let posts = 0, open = true, caseReads = 0;
+  let posts = 0, open = false, caseReads = 0;
   await page.route("**/order/622/payments/prepayment", route => {
-    if (route.request().method() === "POST") posts++;
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    posts++;
+    open = true;
     return fulfillJson(route, { code: "ORDER_CASE_ALREADY_OPEN", message: "Открыто обращение" }, 409);
   });
   await page.route("**/order/622/cases", route => {
-    if (route.request().method() === "GET") caseReads++;
-    return fulfillJson(route, [{ orderCase: { orderId: 622, state: open ? "OPEN" : "RESOLVED" } }]);
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    caseReads++;
+    return fulfillJson(route, posts === 0 ? [] : [{
+      orderStatus: "AWAITING_PREPAYMENT", buyerId: 1, sellerId: 99,
+      orderCase: { id: 6220, orderId: 622, state: open ? "OPEN" : "RESOLVED", kind: "CANCELLATION_REQUEST", version: open ? 0 : 1,
+        openedBy: 1, createdAt: "2026-10-01T10:00:00Z", ...(open ? {} : { outcome: "REJECTED", resolvedAt: "2026-10-02T10:00:00Z" }) }
+    }]);
   });
   await page.goto("/dashboard/purchase");
   const dialog = await openPaymentDialog(page, "Подтвердить предоплату");
@@ -1179,13 +1187,39 @@ test("ORDER_CASE_ALREADY_OPEN перечитывает адресные обра
   const submit = dialog.getByRole("button", { name: "Подтвердить предоплату", exact: true });
   await submit.click();
   await expect(dialog.getByText("Открыто обращение", { exact: true })).toBeVisible();
-  await expect.poll(() => caseReads).toBeGreaterThan(0);
+  await expect.poll(() => caseReads).toBe(3);
   await expect(submit).toBeDisabled();
   open = false;
   await dialog.getByRole("button", { name: "Проверить результат" }).click();
   await expect(submit).toBeEnabled();
   await expect(dialog.getByText("Изображение загружено")).toBeVisible();
   expect([tracker.uploads.length, posts]).toEqual([1, 1]);
+});
+
+for (const openAt of [1, 2]) test(`C01-A payment case preflight ${openAt}: OPEN blocks the monetary POST`, async ({ context, page, baseURL }) => {
+  await authenticate(context, baseURL);
+  const order = createPreorder({ orderId: 624, status: "AWAITING_PREPAYMENT", sellerId: 99 });
+  const tracker = await mockPaymentApi(page, { orders: [order], accounts: [], uploadImageId: 7624 });
+  let reads = 0;
+  await page.route("**/order/624/cases", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    reads++;
+    return fulfillJson(route, reads < openAt ? [] : [{
+      orderStatus: "AWAITING_PREPAYMENT", buyerId: 1, sellerId: 99,
+      orderCase: { id: 6240, orderId: 624, state: "OPEN", kind: "CANCELLATION_REQUEST", version: 0,
+        openedBy: 1, createdAt: "2026-10-01T10:00:00Z" }
+    }]);
+  });
+  await page.goto("/dashboard/purchase");
+  const dialog = await openPaymentDialog(page, "Подтвердить предоплату");
+  await uploadPaymentProof(dialog);
+  const submit = dialog.getByRole("button", { name: "Подтвердить предоплату", exact: true });
+  await submit.click();
+  await expect(dialog.getByText("По заказу открыто обращение.", { exact: true })).toBeVisible();
+  await expect(submit).toBeDisabled();
+  expect(reads).toBe(openAt);
+  expect(tracker.uploads).toHaveLength(openAt - 1);
+  expect(tracker.statusImageIds).toEqual([]);
 });
 
 for (const [status, code] of [[400, "BAD_REQUEST"], [400, "INVALID_REQUEST"], [403, "ACCESS_DENIED"], [404, "ORDER_NOT_FOUND"],
@@ -1225,6 +1259,103 @@ async function refreshPurchase(page: Page) {
 const reviewReturn = (id: number, expectedVersion: number, imageId: number) => ({
   id, actor_id: 99, kind: "PAYMENT_RETURNED",
   payload: JSON.stringify({ request: { expectedVersion, reason: "Возврат " + imageId }, imageId, confirmedPaidAmount: "0.00" }),
+});
+
+for (const width of [1280, 393]) test(`CR-C01-01 returned full proof can be replaced in a new session with multiple accounts at ${width}px`, async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await authenticate(context, baseURL);
+  const order = createPreorder({ orderId: 634, status: "AWAITING_PAYMENT", sellerId: 99, orderPrepaymentAmount: 0 });
+  order.termsVersion = 2;
+  const events = [{ id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":77}' }, reviewReturn(2, 1, 77)];
+  const tracker = await mockPaymentApi(page, { orders: [order], events, uploadImageId: 78, accounts: [
+    createAccount({ id: 901, participantId: 99, username: "Тестовый счёт 1", entityValue: "TEST-1" }),
+    createAccount({ id: 902, participantId: 99, username: "Тестовый счёт 2", entityValue: "TEST-2" }),
+  ] });
+  await page.goto("/dashboard/purchase");
+  const dialog = await openPaymentDialog(page, "Подтвердить оплату");
+  await expect(dialog.getByTestId("payment-return-notice")).toContainText("Возврат 77");
+  await expect(dialog.getByText(/повторно оплачивать заказ не нужно/)).toBeVisible();
+  await uploadPaymentProof(dialog);
+  const submit = dialog.getByRole("button", { name: "Подтвердить оплату", exact: true });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(tracker.uploads).toHaveLength(1);
+  expect(tracker.statusImageIds).toEqual([78]);
+});
+
+test("CR-C01-01 initial full payment account selector and retry remain available after history read failure", async ({ page, context, baseURL }) => {
+  await authenticate(context, baseURL);
+  const order = createPreorder({ orderId: 635, status: "AWAITING_PAYMENT", sellerId: 99, orderPrepaymentAmount: 0 });
+  const accounts = [
+    createAccount({ id: 901, participantId: 99, username: "Тестовый счёт 1", entityValue: "TEST-1" }),
+    createAccount({ id: 902, participantId: 99, username: "Тестовый счёт 2", entityValue: "TEST-2" }),
+  ];
+  const tracker = await mockPaymentApi(page, { orders: [order], accounts, uploadImageId: 78 });
+  let unavailable = true;
+  await page.route("**/order/635/terms-history", route => fulfillJson(route, {}, 503));
+  await page.route("**/accounts/participant/99", route => unavailable ? fulfillJson(route, {}, 503) : route.fallback());
+  await page.goto("/dashboard/purchase");
+  const dialog = await openPaymentDialog(page, "Подтвердить оплату");
+  await expect(dialog.getByText("Не удалось загрузить реквизиты продавца.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Повторить чтение" })).toBeVisible();
+  unavailable = false;
+  await dialog.getByRole("button", { name: "Повторить", exact: true }).click();
+  await dialog.getByText("Тестовый счёт 2", { exact: true }).first().click();
+  await expect(dialog.getByText("TEST-2", { exact: true })).toBeVisible();
+  await uploadPaymentProof(dialog);
+  await dialog.getByRole("button", { name: "Подтвердить оплату", exact: true }).click();
+  await expect.poll(() => tracker.statusImageIds).toEqual([78]);
+  expect(tracker.uploads).toHaveLength(1);
+});
+
+test("CR-C01-03 confirmed replacement floor suppresses old return when list and history regress together", async ({ page, context, baseURL }) => {
+  await authenticate(context, baseURL);
+  const order = createPreorder({ orderId: 636, status: "AWAITING_PAYMENT", sellerId: 99, orderPrepaymentAmount: 0 });
+  order.termsVersion = 2;
+  const events = [{ id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":77}' }, reviewReturn(2, 1, 77)];
+  const tracker = await mockPaymentApi(page, { orders: [order], events, accounts: [], uploadImageId: 78 });
+  await page.goto("/dashboard/purchase");
+  const dialog = await openPaymentDialog(page, "Подтвердить оплату");
+  await expect(dialog.getByTestId("payment-return-notice")).toBeVisible();
+  await uploadPaymentProof(dialog);
+  await dialog.getByRole("button", { name: "Подтвердить оплату", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(tracker.statusImageIds).toEqual([78]);
+  events.splice(2);
+  Object.assign(order, { termsVersion: 2, actualStatus: "AWAITING_PAYMENT", paymentProofImageId: null });
+  await refreshPurchase(page);
+  await expect(page.getByTestId("payment-return-notice")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Загрузить новый чек", exact: true })).toHaveCount(0);
+});
+
+test("CR-C01-01 replacement with unavailable accounts preserves uploaded proof when return verification fails", async ({ page, context, baseURL }) => {
+  await authenticate(context, baseURL);
+  const order = createPreorder({ orderId: 637, status: "AWAITING_PAYMENT", sellerId: 99, orderPrepaymentAmount: 0 });
+  order.termsVersion = 2;
+  const events = [{ id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":77}' }, reviewReturn(2, 1, 77)];
+  const tracker = await mockPaymentApi(page, { orders: [order], events, accounts: [], accountsStatus: 503, uploadImageId: 78 });
+  let unavailable = false;
+  await page.route("**/order/637/terms-history", route => unavailable ? fulfillJson(route, {}, 503) : route.fallback());
+  await page.goto("/dashboard/purchase");
+  const dialog = await openPaymentDialog(page, "Подтвердить оплату");
+  await expect(dialog.getByTestId("payment-return-notice")).toBeVisible();
+  await uploadPaymentProof(dialog);
+  unavailable = true;
+  const submit = dialog.getByRole("button", { name: "Подтвердить оплату", exact: true });
+  await submit.click();
+  await expect(dialog.getByText("Не удалось подтвердить актуальный возврат чека. Обновите историю оплаты.")).toBeVisible();
+  await expect(dialog.getByText("Изображение загружено", { exact: true })).toBeVisible();
+  expect(tracker.uploads).toHaveLength(1);
+  expect(tracker.statusImageIds).toEqual([]);
+  unavailable = false;
+  await dialog.getByRole("button", { name: "Повторить чтение" }).click();
+  await expect(dialog.getByTestId("payment-return-notice")).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(tracker.uploads).toHaveLength(1);
+  expect(tracker.statusImageIds).toEqual([78]);
 });
 
 test("после версии 1 устаревший GET не допускает upload и POST; версия 2 открывает следующий цикл", async ({ page, context, baseURL }) => {

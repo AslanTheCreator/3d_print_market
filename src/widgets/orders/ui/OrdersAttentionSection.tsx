@@ -17,12 +17,12 @@ import {
 } from "@/entities/order";
 import {
   formatOrderDate,
-  getOrderActionHint,
   type OrdersUserRole,
 } from "../model/dashboardOrders";
 import { CustomerActions } from "./CustomerActions";
 import { OrderProductPreview } from "./OrderProductPreview";
 import { SellerActions } from "./SellerActions";
+import { OrderActionHint } from "./OrderActionHint";
 
 interface OrdersAttentionSectionProps {
   orders: readonly ListOrdersModel[];
@@ -68,8 +68,6 @@ export const OrdersAttentionSection = ({
         }}
       >
         {orders.map((order) => {
-          const hint = getOrderActionHint(order, userRole);
-
           return (
             <Paper
               key={order.orderId}
@@ -115,14 +113,7 @@ export const OrdersAttentionSection = ({
                   imageSize={74}
                 />
 
-                {hint && (
-                  <Box sx={{ flexGrow: 1 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      Следующий шаг:
-                    </Typography>
-                    <Typography variant="body2">{hint}</Typography>
-                  </Box>
-                )}
+                <OrderActionHint order={order} role={userRole} desktop />
 
                 {userRole === "seller" ? (
                   <SellerActions order={order} />

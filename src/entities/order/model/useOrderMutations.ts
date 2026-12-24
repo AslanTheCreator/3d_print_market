@@ -1,5 +1,5 @@
 import { usePrivateScope, usePrivateMutation } from "@/shared/lib/query";
-import { serializeApiError } from "@/shared/lib/errorHandler";
+import { serializeApiError, transformToApiError } from "@/shared/lib/errorHandler";
 import { useQueryClient } from "@tanstack/react-query";
 import { type OrderCancel, type OrderStatus } from "../model/types";
 import { orderApi } from "../api/orderApi";
@@ -21,13 +21,21 @@ async function checkTransition(client: ReturnType<typeof useQueryClient>, scope:
   if (row?.actualStatus !== expected || cancellationReserved(client, scope, orderId)) throw new Error("Статус заказа изменился или выполняется другое действие");
   const financial = getOrderPaymentBreakdown(row);
   const free = financial.freeOrder;
-  if (free && !casesAllowDelivery(await readDeliveryCases(client, scope, orderId), orderId)) {
+  if (!casesAllowDelivery(await readDeliveryCases(client, scope, orderId), orderId)) {
     throw new Error("По заказу открыто обращение");
   }
   const current = client.getQueryData<typeof rows>(key)?.find(item => item.orderId === orderId);
   if (!scope.isCurrent() || current?.actualStatus !== expected || cancellationReserved(client, scope, orderId) ||
       (free && (!hasCurrentDeliveryVersion(client, scope, current) || getOrderPaymentBreakdown(current).fingerprint !== financial.fingerprint))) {
     throw new Error("Условия заказа изменились");
+  }
+}
+
+async function reconcileTransitionConflict(client: ReturnType<typeof useQueryClient>, scope: ReturnType<typeof usePrivateScope>,
+  orderId: number, error: unknown) {
+  const api = transformToApiError(error);
+  if (api.statusCode === 409 || api.code === "ORDER_CASE_ALREADY_OPEN" || api.code === "ORDER_CASE_INVALID_TRANSITION") {
+    try { await readDeliveryCases(client, scope, orderId); } catch { /* Исходная ошибка записи остаётся доступной пользователю. */ }
   }
 }
 
@@ -70,7 +78,10 @@ export const useConfirmOrderBySeller = () => {
       return orderApi.confirmOrderBySeller(orderId, comment, scope.signal);
     },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
-    onError: logMutationError("Ошибка подтверждения заказа продавцом:"),
+    onError: async (error, { orderId }) => {
+      logMutationError("Ошибка подтверждения заказа продавцом:")(error);
+      await reconcileTransitionConflict(queryClient, scope, orderId, error);
+    },
   });
 };
 
@@ -94,7 +105,10 @@ export const useConfirmReceiptByCustomer = () => {
       return orderApi.confirmReceiptByCustomer(orderId, comment, scope.signal);
     },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
-    onError: logMutationError("Ошибка подтверждения получения заказа:"),
+    onError: async (error, { orderId }) => {
+      logMutationError("Ошибка подтверждения получения заказа:")(error);
+      await reconcileTransitionConflict(queryClient, scope, orderId, error);
+    },
   });
 };
 
@@ -120,7 +134,10 @@ export const useSendOrderBySeller = () => {
       return orderApi.sendOrderBySeller(orderId, deliveryUrl, comment, scope.signal);
     },
     onSettled: () => invalidateOrdersLists(queryClient, scope),
-    onError: logMutationError("Ошибка отправки заказа:"),
+    onError: async (error, { orderId }) => {
+      logMutationError("Ошибка отправки заказа:")(error);
+      await reconcileTransitionConflict(queryClient, scope, orderId, error);
+    },
   });
 };
 

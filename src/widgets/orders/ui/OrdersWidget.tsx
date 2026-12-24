@@ -97,7 +97,7 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
           null),
     [ordersList, selectedOrderId],
   );
-  const casesState = useOrderCaseHistory(selectedOrder, query);
+  const casesState = useOrderCaseHistory(selectedOrder, query, userRole);
 
   if (isLoading && orders === undefined) {
     return <OrdersLoadingSkeleton title={title} icon={<Icon />} userRole={userRole} />;

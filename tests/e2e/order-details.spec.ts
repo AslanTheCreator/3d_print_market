@@ -784,8 +784,15 @@ for (const scenario of [
     });
     await mockDashboardApi(page, { sellerOrders: [order] });
     const mutations: string[] = [];
-    await page.route('**/order/901/**', async (route) => {
-      if (route.request().method() !== 'OPTIONS') {
+    let caseReads = 0;
+    await page.route('**/order/901/cases', route => {
+      if (route.request().method() === 'OPTIONS') return fulfillJson(route, null);
+      expect(route.request().method()).toBe('GET');
+      caseReads++;
+      return fulfillJson(route, []);
+    });
+    await page.route('**/order/901/AWAITING_PREPAYMENT?*', async (route) => {
+      if (route.request().method() === 'POST') {
         mutations.push(new URL(route.request().url()).pathname);
         order.actualStatus = scenario.nextStatus;
       }
@@ -799,6 +806,7 @@ for (const scenario of [
     await dialog.getByRole('button', { name: scenario.action, exact: true }).click();
     await expect(dialog).toBeHidden();
     expect(mutations).toEqual(['/order/901/AWAITING_PREPAYMENT']);
+    expect(caseReads).toBe(1);
     await expect(page.getByRole('button', { name: scenario.action, exact: true })).toHaveCount(0);
     await expect(page.getByText(scenario.prepaymentAmount > 0 ? 'Ожидает предоплату' : 'Ожидает оплату', { exact: true }).first()).toBeVisible();
   });

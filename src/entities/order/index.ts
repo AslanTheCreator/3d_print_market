@@ -10,6 +10,7 @@ export { checkDisputeOrderRows, readParticipantOrders, validateOrderRead, rememb
 export type { BookingObservation } from "./model/orderSnapshots";
 export { knownOpenAdminCase, hasCurrentDeliveryVersion, casesAllowDelivery, readAdminOrderPage, readLocatedOrder, readDeliveryOrder, readDeliveryCases, invalidateDeliveryReads } from "./model/orderTermsQueries";
 export { OrderDeliveryTermsHistory } from "./ui/OrderDeliveryTermsHistory";
+export { useOrderTermsHistory } from "./model/useOrderTermsHistory";
 export { editableDeliveryStatus, hasAgentId, hasTermsVersion, normalizeDeliveryAmount } from "./model/orderTerms";
 export type { DeliveryTermsContext, DeliveryTermsRequest, TermsOrder } from "./model/orderTerms";
 export { caseRejectionCode } from "./api/orderCaseFailure";
@@ -21,12 +22,14 @@ export { getAdminOrderCaseOutcomes } from "./lib/adminOrderCasePolicy";
 export { readParticipantCases, shareParticipantCases, orderCaseEvidence } from "./model/orderCaseEvidence";
 export { cancellationHistoryAgrees } from "./lib/cancellationHistory";
 export { useOrderCasesQuery, useOrderCaseEvidence } from "./model/useOrderCasesQuery";
+export { caseMatchesParty, OrderCasePartyConflict, type OrderCaseParty } from "./lib/orderCaseParty";
 export { useCreateOrderCase } from "./model/useCreateOrderCase";
 export { getAvailableOrderCaseKinds } from "./lib/orderCaseAvailability";
 export type { OrderCaseAccess } from "./lib/orderCaseAvailability";
 export { consistentDisputeCases, getDisputePaymentCase, hasDisputePaymentProof } from "./lib/disputePaymentAvailability";
 export { OrderCaseCard, getSafeCaseTelegramUrl } from "./ui/OrderCaseCard";
 export { getOrderCaseImageGroups } from "./lib/orderCaseImages";
+export { PaymentProofEvents } from "./ui/PaymentProofEvents";
 export {
   useOrderData,
   usePaymentTermsCheck,

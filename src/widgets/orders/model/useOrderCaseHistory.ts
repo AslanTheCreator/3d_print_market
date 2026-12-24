@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useOrderCasesQuery, type ListOrdersDto, type ListOrdersModel, type OrderStatus } from "@/entities/order";
+import { useOrderCasesQuery, type ListOrdersDto, type ListOrdersModel, type OrderStatus, type OrderUserRole } from "@/entities/order";
 import { usePrivateScope } from "@/shared/lib/query";
+import { useOrderCaseParty } from "./useOrderCaseParty";
 
 interface SyncIssue { orderId: number; statuses: OrderStatus[]; error?: unknown; syncing?: boolean }
 
-export function useOrderCaseHistory(order: ListOrdersModel | null, orders: UseQueryResult<ListOrdersDto[]>) {
+export function useOrderCaseHistory(order: ListOrdersModel | null, orders: UseQueryResult<ListOrdersDto[]>, role: OrderUserRole) {
   const scope = usePrivateScope();
-  const history = useOrderCasesQuery(order?.orderId ?? null);
+  const party = useOrderCaseParty(order, role);
+  const history = useOrderCasesQuery(order?.orderId ?? null, party?.buyerId != null, party);
   const [checks, setChecks] = useState<{ scopeId: number | null; issues: Record<number, SyncIssue> }>({ scopeId: scope.id, issues: {} });
   const issues = useMemo(() => checks.scopeId === scope.id ? checks.issues : {}, [checks, scope.id]);
   const attempted = useRef(new Map<string, string>());

@@ -2,6 +2,7 @@ import { authClient } from "@/shared/api";
 import { caseWriteConfig, decodeCaseList, readCaseReceipt } from "./orderCaseResponse";
 import { orderTextResponse } from "./orderTextResponse";
 import type { CreateOrderCaseRequest, OrderCaseDetail } from "../model/orderCase";
+import { OrderCasePartyConflict } from "../lib/orderCaseParty";
 
 export const orderCasesApi = {
   async create(request: CreateOrderCaseRequest, signal?: AbortSignal): Promise<number> {
@@ -25,7 +26,7 @@ export const orderCasesApi = {
     const { data: raw } = await authClient.get<string>(`/order/${orderId}/cases`, { ...orderTextResponse, signal });
     const data = decodeCaseList<OrderCaseDetail>(raw);
     if (data.some(detail => detail.orderCase?.orderId != null && detail.orderCase.orderId !== orderId)) {
-      throw new Error("Некорректный ответ истории обращений заказа");
+      throw new OrderCasePartyConflict("Некорректный ответ истории обращений заказа");
     }
     return data;
   },

@@ -78,10 +78,16 @@ test("F06: пропавшие OPEN №85 и №86 блокируют запис�
     await finished;
   };
   const close = async () => { await page.keyboard.press("Escape"); await expect(dialog(page)).toBeHidden(); };
+  const noWriteForm = async () => {
+    await expect(dialog(page).locator("form")).toHaveCount(0);
+    await expect(dialog(page).getByLabel("Причина отмены")).toHaveCount(0);
+    await expect(button(page, submitLabel.request)).toHaveCount(0);
+  };
   state.cases = [];
   await open();
-  await expect(dialog(page).getByText(/Решение принимает администратор/)).toContainText(reason);
-  await submitForm(page);
+  await expect(dialog(page).getByRole("heading", { name: "Запрос отмены №85" })).toBeVisible();
+  await expect(dialog(page).getByText("Причина: " + reason, { exact: true })).toBeVisible();
+  await noWriteForm();
   await close();
   const next = example(86, "OPEN", 10);
   next.orderCase!.openingComment = "Новый запрос продавца";
@@ -90,20 +96,28 @@ test("F06: пропавшие OPEN №85 и №86 блокируют запис�
   previous.orderCase!.resolvedAt = "2026-12-10T12:00:00Z";
   state.cases = [previous, next];
   await open();
-  await expect(dialog(page).getByText(/Решение принимает администратор/)).toContainText("Новый запрос продавца");
+  await expect(dialog(page).getByText("Решение: Запрос отклонён")).toBeVisible();
+  await noWriteForm();
+  await close();
+  await open();
+  await expect(dialog(page).getByText("Причина: Новый запрос продавца")).toBeVisible();
+  await noWriteForm();
   await close();
   state.cases.pop();
   await open();
-  await expect(dialog(page).getByText(/Решение принимает администратор/)).toContainText("Новый запрос продавца");
-  await submitForm(page);
+  await expect(dialog(page).getByText("Причина: Новый запрос продавца")).toBeVisible();
+  await noWriteForm();
   await close();
-  await expect(page.getByRole("button", { name: "Подтвердить оплату", exact: true }).first()).toBeDisabled();
-  await page.getByRole("button", { name: "Подтвердить оплату", exact: true }).first().dispatchEvent("click");
+  await expect(page.getByRole("button", { name: "Подтвердить оплату", exact: true })).toHaveCount(0);
   expect(competingWrites).toEqual([]);
   expect(state.writes).toHaveLength(1);
   const closed: OrderCaseDetail = { ...next, orderCase: { ...next.orderCase, state: "RESOLVED", outcome: "REJECTED" } };
   state.cases.push(closed);
   await open();
+  await expect(dialog(page).getByText("Решение: Запрос отклонён")).toBeVisible();
+  await noWriteForm();
+  await close();
+  await open(page.getByRole("button", { name: openLabel.request, exact: true }).first());
   await dialog(page).getByLabel("Причина отмены").fill(reason);
   await expect(button(page, submitLabel.request)).toBeEnabled();
   await close();
@@ -128,12 +142,16 @@ test("F06: после 409 только GET даже при пустой исто
   state.response = "already-open";
   await button(page, submitLabel.request).click();
   await expect(button(page, "Проверить результат")).toBeEnabled();
-  for (const cases of [[], [example(82, "RESOLVED")], [example(86, "OPEN")], [example(86, "RESOLVED")]]) {
+  for (const [index, cases] of [[], [example(82, "RESOLVED")], [example(86, "OPEN")], [example(86, "RESOLVED")]].entries()) {
     state.cases = cases;
     await button(page, "Проверить результат").click();
     await expect(dialog(page).getByText(/Его номер в ответе отсутствует/)).toBeVisible();
     await expect(button(page, "Проверить результат")).toBeEnabled();
-    await submitForm(page);
+    if (index < 2) await submitForm(page);
+    else {
+      await expect(dialog(page).locator("form")).toHaveCount(0);
+      await expect(button(page, submitLabel.request)).toHaveCount(0);
+    }
   }
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeHidden();
@@ -273,8 +291,10 @@ test("F06: подтверждение платежа после открытия
   await expect(dialog(page)).toBeHidden();
   expect(state.writes).toEqual(["/order/1/cancellation-request"]);
   await page.getByRole("button", { name: "Запрос отмены открыт", exact: true }).first().click();
-  await expect(dialog(page).getByText(/Запрос отмены открыт/)).toContainText(reason);
-  await expect(dialog(page).getByRole("button", { name: submitLabel.direct, exact: true })).toBeDisabled();
+  await expect(dialog(page).getByText("Причина: " + reason, { exact: true })).toBeVisible();
+  await expect(dialog(page).getByLabel("Причина отмены")).toHaveCount(0);
+  await expect(dialog(page).getByRole("button", { name: submitLabel.direct, exact: true })).toHaveCount(0);
+  expect(state.writes).toEqual(["/order/1/cancellation-request"]);
 });
 
 test("F06: пересмотр расчёта не превращает запрос в прямую отмену без согласия покупателя", async ({ page, baseURL }) => {
