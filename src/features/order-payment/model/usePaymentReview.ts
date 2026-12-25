@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import {
-  readAdminOrderPage, adminOrderKeys, adminCaseDetailOptions, adminOrderCasesApi, hasAdminOrderCaseAccess,
+  readAdminOrderPage, adminOrderKeys, adminCaseDetailOptions, adminOrderCasesApi, adminOpenConflictKey, hasAdminOrderCaseAccess, deliveryVersionKeys,
   hasCurrentDeliveryVersion, hasAgentId, knownOpenAdminCase, type AdminOrderDto, type AdminOrderFilter,
   cancellationReserved, orderCaseWriteBlocked, casesAllowDelivery, getOrderPaymentActions, rememberReviewedCalculation, hasTermsVersion, invalidateDeliveryReads, orderPaymentApi,
   orderQueryKeys, orderTermsApi, readDeliveryCases, readDeliveryOrder, usePaymentTermsCheck,
@@ -10,7 +10,7 @@ import {
 } from "@/entities/order";
 import { userKeys, type UserProfileModel } from "@/entities/user";
 import { transformToApiError } from "@/shared/lib/errorHandler";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
 import { protectedAttempt, type Attempt } from "./customerPaymentState";
 import { paymentAttemptStore } from "./paymentAttemptStore";
 import { lastEventId, reviewHistory } from "./paymentEvidence";
@@ -129,6 +129,18 @@ export function usePaymentReview(order: ReviewOrder, available: boolean, context
       hasOpenCase: admin ? !!openAdminCase() : !!cases && !casesAllowDelivery(cases, id), attemptBlocked: store.otherBusy(),
     });
   }
+  const subscribeReviewData = useMemo(() => (notify: () => void) => subscribeToCache(client, {
+    queries: [isAdmin ? ["admin", scope.id, "access"] : scope.key(userKeys.profile()),
+      admin ? adminOrderKeys.list(scope.id, admin.filter) : scope.key(orderQueryKeys.sellerOrders()),
+      scope.key(orderQueryKeys.cases(id)), ...deliveryVersionKeys(scope, id, agentId)],
+    ...(isAdmin && { prefixes: [adminOpenConflictKey(scope.id, id), ["admin", scope.id, "order-cases"]] }),
+  }, notify), [client, scope, id, agentId, isAdmin, admin]);
+  // Данные могут измениться при неизменном резерве, например при новой версии условий.
+  const readReviewSignal = () => {
+    const action = actions(order);
+    return JSON.stringify([current(), !!cachedRow(), action.stage, action.actions]);
+  };
+  useSyncExternalStore(subscribeReviewData, readReviewSignal, readReviewSignal);
   async function readOrder(valid = originalView, recovery = false) {
     if (!valid()) throw Error();
     let row = admin ? await readAdminOrderPage(client, scope, agentId, id, admin.filter, valid) : await readDeliveryOrder(client, scope, id);

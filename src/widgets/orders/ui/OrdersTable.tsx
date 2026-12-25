@@ -196,7 +196,7 @@ const OrderInfoItem = ({
   </Box>
 );
 
-const OrderCard = ({
+const OrderCard = React.memo(function OrderCard({
   order,
   userRole,
   onOpenDetails,
@@ -204,7 +204,7 @@ const OrderCard = ({
   order: ListOrdersModel;
   userRole: OrdersUserRole;
   onOpenDetails: (order: ListOrdersModel) => void;
-}) => {
+}) {
   const theme = useTheme();
 
   return (
@@ -324,14 +324,14 @@ const OrderCard = ({
       </Stack>
     </Paper>
   );
-};
+});
 
-export const OrdersTable = ({
+export const OrdersTable = React.memo(function OrdersTable({
   orders,
   totalCount,
   userRole,
   onOpenDetails,
-}: OrdersTableProps) => {
+}: OrdersTableProps) {
   const theme = useTheme();
   const title = userRole === "seller" ? "Все продажи" : "Все покупки";
 
@@ -393,4 +393,4 @@ export const OrdersTable = ({
       )}
     </Box>
   );
-};
+});

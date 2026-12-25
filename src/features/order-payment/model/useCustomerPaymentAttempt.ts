@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { hasTermsVersion, casesAllowDelivery, getOrderPaymentActions, readParticipantOrders, shareOrderRows, orderPaymentApi, orderQueryKeys, orderTermsApi,
+import { hasTermsVersion, casesAllowDelivery, getOrderPaymentActions, readParticipantOrders, shareOrderRows, orderPaymentApi, orderQueryKeys, orderTermsApi, type OrderTermsEvent,
   readDeliveryCases, usePaymentTermsCheck, type ListOrdersDto, type ListOrdersModel, type OrderCaseDetail,
   type PaymentStage } from "@/entities/order";
 import { useProfileUser, userKeys, type UserProfileModel } from "@/entities/user";
@@ -10,6 +10,7 @@ import { usePrivateScope } from "@/shared/lib/query";
 import { transformToApiError } from "@/shared/lib/errorHandler";
 import { lastEventId, latestReturn, paymentEvidence, paymentTerms, sameProofCycle } from "./paymentEvidence";
 import { customerPaymentState, protectedAttempt, type Attempt } from "./customerPaymentState";
+import { subscribeCustomerTerms } from "./customerTermsSubscription";
 
 const buyer = { role: "customer" } as const;
 const changedTerms = "Условия заказа изменились. Проверьте новый расчёт.";
@@ -52,8 +53,16 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
   };
   const history = useQuery({ ...historyOptions, enabled: open && !!actor && scope.isCurrent() });
   const expectedStatus = stage === "prepayment" ? "AWAITING_PREPAYMENT" : "AWAITING_PAYMENT";
-  const returned = !staleVersion && history.isSuccess && !history.isFetching && current() && termsMatch(order) &&
-    order.actualStatus === expectedStatus ? latestReturn(history.data, order, stage, actor) : undefined;
+  const stageCurrent = order.actualStatus === expectedStatus;
+  const subscribeTerms = useMemo(() => (notify: () => void) => stageCurrent
+    ? subscribeCustomerTerms(client, scope, orderId, agentId, notify) : () => {}, [client, scope, orderId, agentId, stageCurrent]);
+  const readReturned = () => {
+    if (!stageCurrent || !hasTermsVersion(order.termsVersion) || order.termsVersion < (store.minimumVersion() ?? 0) || !current()) return;
+    const liveHistory = client.getQueryState<OrderTermsEvent[]>(historyKey);
+    return liveHistory?.status === "success" && liveHistory.fetchStatus !== "fetching" && termsMatch(order)
+      ? latestReturn(liveHistory.data, order, stage, actor) : undefined;
+  };
+  const returned = useSyncExternalStore(subscribeTerms, readReturned, readReturned);
   const readHistory = async () => {
     await client.cancelQueries({ queryKey: historyKey, exact: true });
     if (!current()) throw Error("Сессия изменилась");
@@ -110,6 +119,13 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
       hasOpenCase: knownOpen(),
       attemptBlocked: otherBusy(),
     }).stage === stage;
+  const hasOpenCase = useSyncExternalStore(store.subscribe, knownOpen, knownOpen);
+  const subscribeAllowed = useMemo(() => (notify: () => void) => {
+    const unsubscribeTerms = subscribeTerms(notify);
+    const unsubscribeStore = store.subscribe(notify);
+    return () => { unsubscribeTerms(); unsubscribeStore(); };
+  }, [store, subscribeTerms]);
+  const canSubmit = useSyncExternalStore(subscribeAllowed, () => stageCurrent && allowed(order), () => stageCurrent && allowed(order));
   const submit = async (file: File | null, reuse: number | undefined, proofVersion: number | undefined, active: () => boolean,
     replacement?: { imageId?: number; expectedVersion?: number }) => {
     if (!current() || !active() || !allowed(order) || protectedAttempt(read()) || order.termsVersion == null || !actor || !hasTermsVersion(proofVersion) || (!file && !reuse)) return;
@@ -170,8 +186,8 @@ export function useCustomerPaymentAttempt(order: ListOrdersModel, stage: Payment
     }
     await check(attempt);
   };
-  return { state, actor, staleVersion, hasOpenCase: knownOpen(), otherBlocked, returned,
-    historyReady: history.isSuccess && !history.isFetching, historyError: history.isError, submit, canSubmit: allowed(order),
+  return { state, actor, staleVersion, hasOpenCase, otherBlocked, returned,
+    historyReady: history.isSuccess && !history.isFetching, historyError: history.isError, submit, canSubmit,
     recheck: () => {
       const attempt = read();
       if (attempt && !attempt.busy && protectedAttempt(attempt)) void check(attempt);

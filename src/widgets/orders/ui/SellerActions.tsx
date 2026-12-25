@@ -13,6 +13,7 @@ import { useBuyerCancellation, useOrderCancelAction } from "@/features/order-can
 import { SellerCancelDialog } from "./CancelOrderDialog";
 import ShippingDialog from "./ShippingDialog";
 import { OrderCaseViewDialog } from "./OrderCaseViewDialog";
+import { useRetainedMount } from "@/shared/hooks";
 
 import { useOrderActionsRecovery } from "../model/orderActionsContext";
 
@@ -34,6 +35,8 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   const promoAction = useBuyerCancellation(order, cancelDialogOpen, "seller");
   const cancelBlocked = cancelAction.caseBlocked && !cancelAction.requiresCheck;
   const confirmationAction = useOrderConfirmationAction();
+  const confirmationMounted = useRetainedMount(confirmationAction.isOpen);
+  const shippingMounted = useRetainedMount(shippingDialogOpen);
   const isPreorder = order.product.availability === "PREORDER";
   const { canConfirmOrder, canShipOrder, canCancel: canCancelBooking } =
     getSellerOrderActionFlags(order.actualStatus);
@@ -100,7 +103,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
         )}
       </Stack>
 
-      <ConfirmationDialog
+      {confirmationMounted && <ConfirmationDialog
         actionsAvailable={actionsAvailable && !conflicts}
         onRetry={retry}
         retryPending={retryPending}
@@ -108,13 +111,13 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
         onClose={confirmationAction.close}
         order={order}
         confirmationMutation={confirmationAction.mutation}
-      />
+      />}
 
-      <ShippingDialog
+      {shippingMounted && <ShippingDialog
         open={shippingDialogOpen}
         onClose={() => setShippingDialogOpen(false)}
         order={order}
-      />
+      />}
 
       <SellerCancelDialog cancelOrderAction={order.promotion || promoAction.hasPromoState || canCancelFree ? promoAction : cancelAction}
         open={cancelDialogOpen}

@@ -111,6 +111,11 @@ test("filters apply explicitly, cancel drafts, reset and show empty results", as
   const trigger = page.getByRole("button", { name: "Фильтры и сортировка", exact: true });
   await page.getByRole("button", { name: /Активные 2/ }).click();
   await expect(page.getByRole("article")).toHaveCount(2);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.getByTestId("desktop-orders")).toBeVisible();
+  await page.setViewportSize({ width: 393, height: 873 });
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(page.getByRole("article")).toHaveCount(2);
   await trigger.click();
   await page.getByRole("radio", { name: /Заверш/ }).check();
   await page.getByRole("button", { name: "Закрыть фильтры" }).click();

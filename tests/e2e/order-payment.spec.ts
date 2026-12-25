@@ -376,6 +376,32 @@ const uploadPaymentProof = async (dialog: Locator) => {
   ).toBeVisible();
 };
 
+test("PERF-01: первое переключение responsive сохраняет файл и показывает общий recovery без повторной записи", async ({ context, page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await authenticate(context, baseURL);
+  const order = createPreorder({ orderId: 620, status: "AWAITING_PREPAYMENT", sellerId: 99 });
+  const tracker = await mockPaymentApi(page, { orders: [order], accounts: [], uploadImageId: 7620, mutationFailure: "network" });
+  await page.goto("/dashboard/purchase");
+  await expect(page.getByTestId("desktop-orders")).toBeVisible();
+  await expect(page.getByTestId("mobile-orders")).toHaveCount(0);
+  const dialog = await openPaymentDialog(page, "Подтвердить предоплату");
+  await uploadPaymentProof(dialog);
+  await page.setViewportSize({ width: 393, height: 873 });
+  await expect(dialog.getByText("Файл выбран", { exact: true })).toBeVisible();
+  const submit = dialog.getByRole("button", { name: "Подтвердить предоплату", exact: true });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(dialog.getByText(/Результат отправки чека неизвестен/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Проверить результат" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const card = page.getByRole("article", { name: "Заказ №620", exact: true });
+  await expect(card.getByRole("button", { name: "Проверить результат" })).toBeVisible();
+  await card.getByRole("button", { name: "Подтвердить предоплату", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Подтвердить предоплату", exact: true })).toBeDisabled();
+  expect([tracker.uploads.length, tracker.statusImageIds.length]).toEqual([1, 1]);
+});
+
 test.describe("order payment flow", () => {
   test("empty and invalid upload cannot enter payment payload; the same file can be retried", async ({ context, page, baseURL }) => {
     await authenticate(context, baseURL);

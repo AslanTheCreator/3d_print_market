@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Alert, Box, Button, Stack } from "@mui/material";
 import { Receipt, Storefront } from "@mui/icons-material";
 import { UseQueryResult } from "@tanstack/react-query";
-import { ListOrdersDto, OrdersEmptyState } from "@/entities/order";
+import { ListOrdersDto, OrdersEmptyState, type ListOrdersModel } from "@/entities/order";
 import { ImageMetadataFeedback, mapImageMetadata, useImageMetadataQuery } from "@/entities/image";
 import { PageHeader } from "@/shared/ui/page-header";
 import {
@@ -28,6 +28,7 @@ import { OrderDetailsDialog } from "./OrderDetailsDialog";
 import { MobileOrders } from "./MobileOrders";
 import { OrderActionsContext } from "../model/orderActionsContext";
 import { useOrderCaseHistory } from "../model/useOrderCaseHistory";
+import { useOrdersLayouts } from "../model/useOrdersLayouts";
 
 interface OrdersWidgetProps {
   query: UseQueryResult<ListOrdersDto[]>;
@@ -98,8 +99,15 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
     [ordersList, selectedOrderId],
   );
   const casesState = useOrderCaseHistory(selectedOrder, query, userRole);
+  const { ready, desktopMounted, mobileMounted } = useOrdersLayouts(ordersList.length > 0);
+  const openDetails = useCallback((order: ListOrdersModel) => setSelectedOrderId(order.orderId), []);
+  const { forOrder } = casesState;
+  const orderActions = useCallback((orderId: number) => {
+    const recovery = forOrder(orderId);
+    return { actionsAvailable: !error && !recovery.blocked, retry: recovery.retryOrders, retryPending: isFetching || recovery.syncing };
+  }, [forOrder, error, isFetching]);
 
-  if (isLoading && orders === undefined) {
+  if ((isLoading && orders === undefined) || (ordersList.length > 0 && !ready)) {
     return <OrdersLoadingSkeleton title={title} icon={<Icon />} userRole={userRole} />;
   }
 
@@ -123,17 +131,14 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
           <OrdersEmptyState userRole={userRole} />
         </Box>
         <Box sx={{ display: { xs: "block", md: "none" } }}>
-          <MobileOrders orders={ordersList} userRole={userRole} onOpenDetails={(order) => setSelectedOrderId(order.orderId)} />
+          <MobileOrders orders={ordersList} userRole={userRole} onOpenDetails={openDetails} />
         </Box>
       </Box>
     );
   }
 
   return (
-    <OrderActionsContext.Provider value={orderId => {
-      const recovery = casesState.forOrder(orderId);
-      return { actionsAvailable: !error && !recovery.blocked, retry: recovery.retryOrders, retryPending: isFetching || recovery.syncing };
-    }}>
+    <OrderActionsContext.Provider value={orderActions}>
     <Box sx={{ width: "100%", py: { xs: 2, sm: 3 } }}>
       {refreshWarning}
       {(selectedOrder ? (casesState.blocked ? [selectedOrder.orderId] : []) : casesState.blockedOrderIds).map(orderId => {
@@ -144,7 +149,7 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
       })}
       <ImageMetadataFeedback query={imageQuery} />
       <Box sx={{ display: { xs: "none", md: "block" } }}><PageHeader title={title} icon={<Icon />} /></Box>
-      <Stack data-testid="desktop-orders" spacing={{ xs: 2, sm: 3 }} sx={{ display: { xs: "none", md: "flex" } }}>
+      {desktopMounted && <Stack data-testid="desktop-orders" spacing={{ xs: 2, sm: 3 }} sx={{ display: { xs: "none", md: "flex" } }}>
         <OrdersSummaryCards stats={stats} userRole={userRole} />
 
         <OrdersControls
@@ -159,20 +164,20 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
         <OrdersAttentionSection
           orders={attentionOrders}
           userRole={userRole}
-          onOpenDetails={(order) => setSelectedOrderId(order.orderId)}
+          onOpenDetails={openDetails}
         />
 
         <OrdersTable
           orders={visibleOrders}
           totalCount={ordersList.length}
           userRole={userRole}
-          onOpenDetails={(order) => setSelectedOrderId(order.orderId)}
+          onOpenDetails={openDetails}
         />
-      </Stack>
+      </Stack>}
 
-      <Box sx={{ display: { xs: "block", md: "none" } }}>
-        <MobileOrders orders={ordersList} userRole={userRole} onOpenDetails={(order) => setSelectedOrderId(order.orderId)} />
-      </Box>
+      {mobileMounted && <Box sx={{ display: { xs: "block", md: "none" } }}>
+        <MobileOrders orders={ordersList} userRole={userRole} onOpenDetails={openDetails} />
+      </Box>}
 
       {selectedOrder && (
         <OrderDetailsDialog

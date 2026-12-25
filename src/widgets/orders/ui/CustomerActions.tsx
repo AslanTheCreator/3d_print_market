@@ -38,6 +38,7 @@ import { OrderCaseViewDialog } from "./OrderCaseViewDialog";
 
 import { useOrderActionsRecovery } from "../model/orderActionsContext";
 import { useLeaveReview } from "../model/useLeaveReview";
+import { useRetainedMount } from "@/shared/hooks";
 
 interface CustomerActionsProps {
   order: ListOrdersModel;
@@ -61,6 +62,8 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
   const paymentAction = useOrderPaymentAction();
   const prepaymentAction = useOrderPaymentAction();
   const receiptAction = useOrderReceiptAction();
+  const receiptMounted = useRetainedMount(receiptAction.isOpen);
+  const reviewMounted = useRetainedMount(reviewDialogOpen);
   const receiptErrorMessage = receiptAction.mutation.error
     ? transformToApiError(receiptAction.mutation.error).message
     : null;
@@ -211,7 +214,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
         paymentType="prepayment"
       />
 
-      <Dialog
+      {receiptMounted && <Dialog
         open={receiptAction.isOpen}
         onClose={() => {
           if (!receiptAction.mutation.isPending) {
@@ -273,7 +276,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
             Подтвердить получение
           </Button>
         </DialogActions>
-      </Dialog>
+      </Dialog>}
 
       <CancelOrderDialog
         open={cancelConsent !== null}
@@ -284,11 +287,11 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
         userRole="customer"
       />
 
-      <LeaveReviewDialog
+      {reviewMounted && <LeaveReviewDialog
         orderId={order.orderId}
         product={order.product}
         review={review}
-      />
+      />}
       {viewCaseId !== null && <OrderCaseViewDialog order={order} caseId={viewCaseId} role="customer" onClose={() => setViewCaseId(null)} />}
     </>
   );

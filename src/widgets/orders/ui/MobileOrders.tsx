@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRightRounded } from "@mui/icons-material";
 import { Box, Button, Paper, Stack, Typography } from "@mui/material";
@@ -20,7 +20,7 @@ interface MobileOrdersProps {
   onOpenDetails: (order: ListOrdersModel) => void;
 }
 
-export const MobileOrders = ({ orders, userRole, onOpenDetails }: MobileOrdersProps) => {
+export const MobileOrders = memo(function MobileOrders({ orders, userRole, onOpenDetails }: MobileOrdersProps) {
   const [filter, setFilter] = useState<MobileOrdersFilterId>("all");
   const [sort, setSort] = useState<OrdersSortId>("attention");
   const visibleOrders = useMemo(() => sortMobileOrders(filterMobileOrders(orders, filter, userRole), sort, userRole), [orders, filter, sort, userRole]);
@@ -91,4 +91,4 @@ export const MobileOrders = ({ orders, userRole, onOpenDetails }: MobileOrdersPr
       )}
     </Box>
   );
-};
+});

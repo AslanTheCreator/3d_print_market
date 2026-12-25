@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { PrivateScope } from "@/shared/lib/query";
+import type { CacheDependencies, PrivateScope } from "@/shared/lib/query";
 import type { OrderCaseKind } from "./orderCase";
 import { orderCaseEvidence } from "./orderCaseEvidence";
 import { orderQueryKeys } from "./queryKeys";
@@ -61,6 +61,31 @@ export function cancellationReserved(client: QueryClient, scope: PrivateScope, i
   if (orderCaseWriteBlocked(client, scope, id, context)) return true;
   const job = client.getQueryData<{ busy: boolean; accepted?: boolean; recovery: string }>(scope.key(orderQueryKeys.cancelAttempt(id)));
   return !!job && (job.busy || job.recovery !== "none" || (!context.allowAfterCancellation && !!job.accepted));
+}
+
+export function cancellationReservationKeys(scope: PrivateScope, id: number) {
+  return [orderQueryKeys.cancelAttempt(id), orderQueryKeys.caseEvidence(id), ["disputePayment", id], ["orderCaseCreate", id]].map(scope.key);
+}
+
+// Должны совпадать с чтениями competingOrderWrite, включая pending mutations.
+export function competingOrderWriteDependencies(scope: PrivateScope, id: number, seller: number | undefined, buyer: number | undefined): CacheDependencies {
+  return {
+    queries: [
+      orderQueryKeys.reviewAttempt(id),
+      ...(seller == null ? [] : [orderQueryKeys.adminReviewAttempt(seller, id)]),
+      ["customerPaymentAttempt", id, buyer, "prepayment"],
+      ["customerPaymentAttempt", id, buyer, "full"],
+      ["deliveryAttempt", "seller", id],
+      ["deliveryAttempt", "admin", seller, id],
+      ["adminOrderCancel", seller, id],
+      ["disputePayment", id],
+      ["orderCaseCreate", id],
+    ].map(scope.key),
+    mutations: [orderQueryKeys.sellerConfirmation("order"), orderQueryKeys.participantTransition()].map(key => ({
+      key: scope.key(key),
+      predicate: mutation => (mutation.state.variables as { orderId?: number } | undefined)?.orderId === id,
+    })),
+  };
 }
 
 export function competingOrderWrite(client: QueryClient, scope: PrivateScope, id: number, seller: number | undefined, buyer: number | undefined, own?: { create?: OrderCaseKind | null; evidenceOwner?: EvidenceOwner }) {

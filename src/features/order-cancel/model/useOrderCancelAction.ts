@@ -1,9 +1,9 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { hashKey, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { orderCaseWriteBlocked, getOrderStatusMeta, hasTermsVersion, readParticipantOrders, shareOrderRows, orderQueryKeys, useCancelOrder } from "@/entities/order";
+import { orderCaseWriteBlocked, cancellationReservationKeys, getOrderStatusMeta, hasTermsVersion, readParticipantOrders, shareOrderRows, orderQueryKeys, useCancelOrder } from "@/entities/order";
 import type { ListOrdersDto, OrderCancel, OrderStatus } from "@/entities/order";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { useNotification } from "@/shared/ui/notification";
 
@@ -56,13 +56,13 @@ export const useOrderCancelAction = ({
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // Общий guard и ввод живут до завершения приватного scope, а не до unmount формы.
   const actionKey = scope.key(orderQueryKeys.cancelAttempt(order.orderId));
-  const actionHash = hashKey(actionKey);
   const reviewKey = scope.key(orderQueryKeys.reviewAttempt(order.orderId));
   const adminReviewKey = scope.key(orderQueryKeys.adminReviewAttempt(order.product.sellerId, order.orderId));
-  const hashes = [actionHash, hashKey(scope.key(["disputePayment", order.orderId])), hashKey(scope.key(["orderCaseCreate", order.orderId])), hashKey(reviewKey), hashKey(adminReviewKey), hashKey(scope.key(orderQueryKeys.caseEvidence(order.orderId)))];
-  const subscribe = (notify: () => void) => queryClient.getQueryCache().subscribe(event => {
-    if (hashes.includes(event.query.queryHash)) notify();
-  });
+  const orderId = order.orderId, sellerId = order.product.sellerId;
+  const subscribe = useMemo(() => (notify: () => void) => subscribeToCache(queryClient, {
+    queries: [...cancellationReservationKeys(scope, orderId), scope.key(orderQueryKeys.reviewAttempt(orderId)),
+      scope.key(orderQueryKeys.adminReviewAttempt(sellerId, orderId))],
+  }, notify), [queryClient, scope, orderId, sellerId]);
   const getState = () => queryClient.getQueryData<CancelActionState>(actionKey) ?? initialState;
   const caseBlocked = () => orderCaseWriteBlocked(queryClient, scope, order.orderId);
   const caseRestriction = useSyncExternalStore(subscribe, caseBlocked, caseBlocked);

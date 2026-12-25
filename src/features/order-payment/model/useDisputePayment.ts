@@ -1,13 +1,13 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import {
-  adminOrderCaseKeys, adminOrderKeys, readParticipantOrders, shareOrderRows, cancellationReserved, caseRejectionCode, competingOrderWrite,
+  adminOrderCaseKeys, adminOrderKeys, readParticipantOrders, shareOrderRows, cancellationReserved, cancellationReservationKeys, caseRejectionCode, competingOrderWrite, competingOrderWriteDependencies, deliveryVersionKeys,
   getDisputePaymentCase, getOrderPaymentBreakdown, hasAdminOrderCaseAccess, hasCurrentDeliveryVersion, hasTermsVersion, orderCaseEvidence, orderPaymentApi, orderQueryKeys,
   orderTermsApi, readParticipantCases, shareParticipantCases, rememberReviewedCalculation, type ListOrdersDto, type OrderCaseDetail, type OrderUserRole,
 } from "@/entities/order";
 import { imageApi } from "@/entities/image";
 import { useProfileUser, userKeys } from "@/entities/user";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
 import { paymentAttemptStore } from "./paymentAttemptStore";
 import { confirmedDisputeEvidence, evidenceCandidates, type EvidenceIntent } from "./disputeEvidenceResult";
 
@@ -46,8 +46,8 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
   latest.current = { available, userId, orderId, role, profileReady: profile.isSuccess };
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const key = scope.key(["disputePayment", orderId]);
-  const cache = client.getQueryCache();
-  const subscribe = cache.subscribe.bind(cache);
+  const subscribe = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, { queries: [scope.key(["disputePayment", orderId])] }, notify), [client, scope, orderId]);
   const get = () => client.getQueryData<DisputePaymentState>(key) ?? initial;
   const state = useSyncExternalStore(subscribe, get, get);
   const current = () => scope.isCurrent() && latest.current.userId === userId &&
@@ -64,11 +64,21 @@ export function useDisputePayment(order: ListOrdersDto, cases: readonly OrderCas
       competingOrderWrite(client, scope, orderId, seller, userId ?? undefined, { evidenceOwner });
   }
   const unavailable = () => !candidate?.orderCase?.id || !!blocked(candidate.orderCase.id);
-  const incompatible = useSyncExternalStore(subscribe, unavailable, unavailable);
+  const subscribeBlocked = useMemo(() => (notify: () => void) => {
+    const competing = competingOrderWriteDependencies(scope, orderId, seller, userId ?? undefined);
+    return subscribeToCache(client, {
+      queries: [...cancellationReservationKeys(scope, orderId), ...(competing.queries ?? []), scope.key(orderQueryKeys.cases(orderId))],
+      mutations: competing.mutations,
+    }, notify);
+  }, [client, scope, orderId, seller, userId]);
+  const incompatible = useSyncExternalStore(subscribeBlocked, unavailable, unavailable);
   const store = paymentAttemptStore(client, scope, orderId, seller, key, [], protectedAttempt, unavailable, Infinity);
   const currentVersion = (row: ListOrdersDto) => hasTermsVersion(row.termsVersion) &&
     row.termsVersion >= (store.minimumVersion() ?? 0) && hasCurrentDeliveryVersion(client, scope, row);
-  const target = available && profile.isSuccess && !incompatible && currentVersion(order) ? candidate : null;
+  const subscribeVersion = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, { queries: deliveryVersionKeys(scope, orderId, seller) }, notify), [client, scope, orderId, seller]);
+  const versionCurrent = useSyncExternalStore(subscribeVersion, () => currentVersion(order), () => currentVersion(order));
+  const target = available && profile.isSuccess && !incompatible && versionCurrent ? candidate : null;
   const patch = (changes: Partial<DisputePaymentState>, token = get().token) => {
     if (current()) store.update({ ...get(), ...changes, token });
   };

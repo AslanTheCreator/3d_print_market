@@ -3,9 +3,21 @@ import { useOrderCaseEvidence, type ListOrdersModel } from "@/entities/order";
 import { useLatestPaymentReturn } from "@/features/order-payment";
 import { getOrderActionHint, type OrdersUserRole } from "../model/dashboardOrders";
 
-export function OrderActionHint({ order, role, desktop }: { order: ListOrdersModel; role: OrdersUserRole; desktop?: boolean }) {
+interface HintProps { order: ListOrdersModel; role: OrdersUserRole; desktop?: boolean }
+
+export function OrderActionHint(props: HintProps) {
+  const { order, role } = props;
+  return role === "customer" && (order.actualStatus === "AWAITING_PAYMENT" || order.actualStatus === "AWAITING_PREPAYMENT")
+    ? <CustomerReturnHint {...props} /> : <Hint {...props} />;
+}
+
+function CustomerReturnHint(props: HintProps) {
+  const { returned } = useLatestPaymentReturn(props.order);
+  return <Hint {...props} returned={!!returned} />;
+}
+
+function Hint({ order, role, desktop, returned }: HintProps & { returned?: boolean }) {
   const evidence = useOrderCaseEvidence(order.orderId);
-  const { returned } = useLatestPaymentReturn(order);
   const hint = evidence?.open.length ? "Ожидайте решения по обращению." :
     evidence?.incomplete || evidence?.cancelled ? "Проверьте актуальные данные заказа." :
       role === "customer" && returned ? "Загрузите новый чек." : getOrderActionHint(order, role);
