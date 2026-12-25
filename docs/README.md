@@ -1,30 +1,18 @@
-# Документация
+# Документация Figurzilla
 
-## Актуальные документы
+| Документ | Назначение |
+| --- | --- |
+| [README](../README.md) | Проект и быстрый старт |
+| [AGENTS](../AGENTS.md) | Правила работы разработчиков и Codex |
+| [Architecture](./architecture.md) | FSD, размещение, UI, SSR, технические соглашения |
+| [API и auth](./api-and-auth.md) | HTTP, сессия, приватный кэш, recovery и конкурентность |
+| [Backend integration contracts](./backend-integration-contracts.md) | Подтверждённые DTO/API, финансовые правила и ограничения |
+| [Core flows](./core-flows.md) | Действующие пользовательские и административные сценарии |
+| [Testing](./testing.md) | Команды, стратегия, окружение, регрессии и приёмка |
+| [Deployment](./deployment.md) | Env, CI/CD, сборка, релиз и откат |
+| [Backend backlog](./backend-backlog.md) | Требования и предложения к backend |
+| [Frontend backlog](./frontend-backlog.md) | План v1.30.0, актуальные задачи и долг |
+| [Production readiness](./production-readiness.md) | Блокеры и критерии публичного запуска |
+| [CHANGELOG](../CHANGELOG.md) | Опубликованные релизы |
 
-- [architecture.md](./architecture.md) — структура и FSD-границы.
-- [api-and-auth.md](./api-and-auth.md) — текущая HTTP- и auth-реализация.
-- [core-flows.md](./core-flows.md) — основные пользовательские сценарии.
-- [testing.md](./testing.md) — команды и выбор проверок.
-- [deployment.md](./deployment.md) — env, standalone, Docker, выпуск версий и CI.
-- [CHANGELOG.md](../CHANGELOG.md) — значимые изменения между production-релизами.
-
-## Согласование с backend
-
-- [backend-plan.md](./backend-plan.md) — единый план доработок, проверок и предложений backend по приоритетам P0–P2.
-- [backend-integration-contracts.md](./backend-integration-contracts.md) — подтверждённые контракты интеграции обращений и розыгрышей.
-
-## Предложения и исходные заметки
-
-- [plans/auth-security-requirements.md](./plans/auth-security-requirements.md) — предложения по целевой безопасности auth; не описание реализованного контракта.
-- [plans/ui-notes.md](./plans/ui-notes.md) — предложения по UI.
-- [archive/README.md](./archive/README.md) — исходный план интеграции, старые задачи и размеры хедера с указанием статуса.
-
-## Аудиты
-
-- [production-readiness-audit-2026-06-17.md](./production-readiness-audit-2026-06-17.md) — актуальная на 2026-07-23 оценка MVP/public production и release gates.
-- [frontend-audit/00-final-backlog.md](./frontend-audit/00-final-backlog.md) — итоговый backlog frontend-аудита; тематические отчёты находятся в той же папке.
-- [audits/frontend-tests-audit.md](./audits/frontend-tests-audit.md) — аудит тестов frontend.
-- [audits/frontend-tests-refactoring-plan.md](./audits/frontend-tests-refactoring-plan.md) — план упорядочивания тестов.
-
-Для текущего поведения источником истины остаются код, конфигурация и `package.json`.
+Код, конфигурация и `package.json` — основания для утверждений о текущем frontend; контракты backend подтверждаются отдельно. Исторические планы и диагностические журналы доступны через Git. Актуальные сведения обновляются в одном тематическом документе.

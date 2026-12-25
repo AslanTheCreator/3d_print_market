@@ -1,68 +1,57 @@
-# Контракты обращений и розыгрышей: этапы 1–11
+# Контракты интеграции backend
 
-22.10.2026 выполнены реальные DEV API/browser-проверки на v1.36. Их результаты,
-object-level доступ ORDER, серверные переходы/коды и CORS/logging-ограничения
-перечислены в [отчёте этапа 12](./backend-plan/stage12-results.md).
-CORS refresh и приватное HTTP-логирование отложены и переданы на сторону backend
-решением владельца проекта: frontend-работы завершены, FAIL/BLOCKED сохранены,
-итог Astra, переданный владельцем 29.10.2026: frontend этапов 1–12 и оба P2 —
-PASS, новых findings P0–P3 нет. Полная серверная приёмка и production readiness
-не подтверждены; оба backend-требования остаются OPEN.
-Повтор real-harness без interception: 36 PASS / 1 FAIL; исторические browser
-PASS до P2-2 не подтверждали preflight. Подробнее — раздел 8 отчёта.
-Диагностика 27.10.2026 подтвердила
-BACKEND CORS BUG v1.36 на штатной цепочке frontend: 401 → OPTIONS refresh 403 →
-завершение сессии. Контракт X-Refresh-Token не меняется. Два открытых требования
-серверной приёмки и проверка после исправлений — в
-[BACKEND_REQUIRED_FIXES.md](./backend-plan/BACKEND_REQUIRED_FIXES.md).
-Ниже сохранены датированные источники контрактов этапов 1–11.
+Текущий frontend — 1.29.0, HEAD `690c9e6`; целевой DEV v1.43, Java `legacy`, принятие Kotlin `modern` не подтверждено. Backend находится в отдельном репозитории. Пути ниже относительно настроенного API_BASE (внешний префикс может включать `/internal-api/v1`); HTTP/сессии/кэш описаны в [API и auth](./api-and-auth.md), сценарии — в [Core flows](./core-flows.md).
 
-Источники: [backend-требования](./backend-plan/plan_2_formatted.md), окончательные
-[ответы backend B1–B4/N1–N2](./backend-plan/FRONTEND_BACKEND_ANSWERS.md)
-для master на 15.10.2026 и `GET http://localhost:8081/v3/api-docs`, прочитанный 15.10.2026
-(`info.title=Your API`, `info.version=1.0`). Проверена схема, без изменяющих
-запросов и без проверки серверных переходов или полномочий.
+Доказательства различаются по силе:
 
-16.10.2026 повторно прочитаны параметры трёх POST создания обращений из работающей
-OpenAPI: пути, обязательный query comment, необязательные imageIds для DISPUTE /
-PAYMENT_APPEAL и отсутствие requestBody совпадают с таблицей ниже.
-Java v1.39 принимает доказательство покупателя через `POST /order/{orderId}/dispute/payment-evidence`. JSON содержит expectedVersion, imageId и необязательный reason. Ответ — ID заказа. Запись увеличивает версию и связывает ORDER-файл с открытым DISPUTE.
-Для этапа 7 повторно сверены оба административных GET, PUT telegram-url и POST
-resolve: параметры совпадают с таблицей ниже, version не передаётся. GET возвращают
-summary[]/detail, PUT — integer int64; у resolve подтверждены ошибки 400/409,
-контроллеры Java v1.39 возвращают ID обращения для обоих методов. F08-A проверяет HTTP 200 и совпадение ID с адресом запроса. Реальных изменений не выполнялось.
+- B1–B4/N1–N2 — ответы backend 15.10.2026 и OpenAPI/JAR v1.36; отдельные параметры повторно прочитаны 16–20.10.2026. Схема не доказывает business validation, rights или atomicity.
+- F01–F10/F05/F06/F08 — контракт Java v1.39, контроллеры, JAR/код и OpenAPI. При устаревшем описании используются подтверждённые более поздние изменения.
+- QA-FINAL-B1/B2/B3/C01-A — адресные реальные проверки DEV v1.43, digest `sha256:a9f30c23d540dee13813b96e5c1c766eefaa1b400cd5a3c187e03a73c297d492`. Результаты и пределы проверки — [Testing](./testing.md#интеграционная-приёмка). Fixture-прогоны подтверждают frontend, а не права backend.
+- Неподтверждённые гарантии и предлагаемые контрактные изменения, включая C01-B, хранятся в [Backend backlog](./backend-backlog.md). Номер Docker-версии и OpenAPI info.version (версия схемы 1.0) не взаимозаменяемы.
 
-В `OrderCaseDetail.orderCase` поля `id`, `orderId` и `version` имеют Java-тип `Long`. Миграция `V1.23__order_cases.sql` задаёт первичный ключ, обязательный `order_id` и обязательную `version` с начальным значением 0. Столбцы `opened_by` и `resolved_by` допускают null.
+## Заказы
 
-Этап 1 добавляет модели и минимальную поддержку новых enum в существующем UI.
-Этап 2 подключает пользовательский POST /order/{orderId}/CANCELLED и разделяет
-пользовательскую и административную политику отмены. B4 подтверждает для ADMIN
-только BOOKED → CANCELLED; отдельный endpoint сохранён. OpenAPI подтверждает
-его параметры, бизнес-матрица взята из окончательного ответа backend.
-Этап 4 подключает чтение истории обращений в деталях заказа; этап 5 — три
-пользовательские формы создания по B1/B2 и обработку N1. Этап 7 подключает очередь,
-Telegram и решения ADMIN на `/admin/order-cases`; этап 8 подключает только публичные
-GET розыгрышей. Этап 9 подключает ADMIN history/detail/settings PUT; этап 10 —
-создание собственного розыгрыша через POST /products. Этап 11 подключает преобразование
-и повторное редактирование товара бота через существующий административный PUT.
-Этап 6 добавляет подтверждение оплаты в открытый
-спор через dispute/payment-evidence; lifecycle и recovery описаны в
-[api-and-auth.md](./api-and-auth.md#подтверждение-оплаты-в-споре-этап-6).
-20.10.2026 повторно прочитаны оба `/giveaways` GET и GiveawayResponse работающей
-OpenAPI: пути, productId int64, status и поля совпадают с таблицей ниже.
-Правила 404, дат и статусов взяты из backend-требований и B3; реальные розыгрыши
-не создавались и не изменялись. Публичный lifecycle описан в
-[api-and-auth.md](./api-and-auth.md#публичные-розыгрыши-этап-8).
-Для этапа 9 20.10.2026 повторно прочитаны ADMIN history/detail/PUT и
-GiveawaySettingsRequest работающей OpenAPI: page=0/size=50, массив Product,
-wrapper деталей и непосредственное тело PUT совпадают с таблицей ниже.
-Реальных записей не выполнялось; validation/N1 взяты из подтверждённых требований.
-Этап 3 подключает защищённое чтение изображений заказа и ORDER-upload с entityId,
-исключает DELETE ORDER и отделяет локальный выбор чека от отправки.
-Порядок дальнейшей реализации и вопросы B1–B4/N1–N2 находятся в
-[плане интеграции](./plans/backend-integration.md#backend-questions).
+| Запрос | Контракт |
+| --- | --- |
+| `GET /order/customer`, `GET /order/seller` | FindOrderResponse[] текущего участника |
+| `GET /admin/actions/agent-orders?page=0&size=50&status=...` | FindOrderResponse[] всех агентов, ADMIN |
+| `GET /admin/actions/agents/{agentId}/orders?page=0&size=50` | FindOrderResponse[] конкретного агента, ADMIN |
 
-## Подтверждено OpenAPI
+Отдельный участнический GET одного заказа не подтверждён; контрольное чтение использует соответствующий список и ID. ADMIN списка заказов использует root sellerId для агента. Массивы без content/totalPages; конец страницы по числу исходных строк, не по отфильтрованным UI-строкам.
+
+| Поле FindOrderResponse | Семантика |
+| --- | --- |
+| orderId, actualStatus, sellerId/sellerLogin | Фактический статус, продавец/агент; login может отсутствовать |
+| product | Снимок товара: название, единичная цена, currency, availability и заказанное количество count; product.imageId — главное фото (nullable), не mainImageId |
+| transfer, deliveryCarrier, deliveryAddress, deliveryUrl | Снимок доставки и совместимые поля; nullable, tracking только абсолютный HTTP(S) |
+| totalPrice, prepaymentAmount | Старые суммы, не определяют точный платёж; готовые суммы за всё количество, не повторно умножать |
+| termsVersion, calculation | Версия условий от 0, серверный расчёт: goods/delivery/total/paid/remaining отдельно, currency+scale |
+| canCancel, hasConfirmedPayment | Разрешение прямой отмены и признак подтверждённых денег (может быть null) |
+| images, paymentProofImageId, histories | ID файлов заказа, ID текущего чека (null до предъявления, отсутствие = неизвестно), история status/comment/changedAt |
+| canLeaveReview, reviewId | Серверное состояние отзыва, nullable ID |
+| promotion | Исторический снимок скидки, nullable checkoutId; не lookup текущего промокода |
+
+Статусы: BOOKED, AWAITING_PREPAYMENT, AWAITING_PREPAYMENT_APPROVAL, AWAITING_PAYMENT, AWAITING_PAYMENT_APPROVAL, ASSEMBLING, ON_THE_WAY, DISPUTED, COMPLETED, CANCELLED, FAILED. CANCELLED не тождествен FAILED (спор в пользу покупателя), последний не доказывает возврат денег. Старые POST /order/{id}/FAILED и /order/orders/{id}/dispute/COMPLETED не используются; не заменять новые API историческим /order/{id}/ASSEMBLING для чека в споре. Даты истории допускают ISO и legacy `dd.MM.yyyy HH:mm:ss` (Europe/Moscow); курсор каталога сохраняется исходной строкой.
+
+### Расчёт, доставка и платёжные операции
+
+- `calculation` — отдельные decimal goodsAmount, deliveryAmount, totalAmount, confirmedPaidAmount, remainingAmount, currency, scale, known. Неизвестная доставка null, бесплатная 0. Не выводить недостающую сумму из исторических полей. Проверять точность, валюту, paid + remaining = total, непротиворечивость и актуальную termsVersion. Плановая предоплата старого Float не задаёт точный перевод. В v1.39 OpenAPI number против Java STRING; клиент сохраняет decimal string или исходную JSON-лексему без округления.
+- `PUT /order/{id}/delivery` (seller), `PUT /admin/actions/agents/{agentId}/orders/{id}/delivery` (ADMIN) принимают expectedVersion (0 допустим), carrier, address, decimal string deliveryAmount или null, optional reason; допустимые стадии BOOKED/AWAITING_PREPAYMENT/AWAITING_PAYMENT. Ответ ID заказа. `GET .../{id}/terms-history` возвращает общую историю, DELIVERY_CHANGED — payload.before/after.
+- Покупатель: `POST /order/{id}/payments/prepayment`, `POST /order/{id}/payments/full` с JSON imageId/expectedVersion. Seller: `POST /order/{id}/payments/review/{approve|return}`; ADMIN: `/admin/actions/agents/{agentId}/orders/{id}/payments/review/{approve|return}`. Approve только expectedVersion; return также reason 1–500 trimmed. HTTP 200 и точный целочисленный ID заказа. payment submit/review, изменение доставки — versioned. Старые status endpoint для платежа не заменяют эти операции.
+- PAYMENT_SUBMITTED: payload expectedVersion и imageId в корне; PAYMENT_APPROVED/RETURNED: `request.expectedVersion`, `imageId`, `confirmedPaidAmount` в корне; reason в request. ID события/автора/чека/версия — исходные целочисленные лексемы. Неоднозначные ID/версии/владельцы файла не подтверждают его назначение; отсутствие отдельной стадии в историческом событии не восполняют предположением.
+- `POST /order/{id}/dispute/payment-evidence`: expectedVersion, imageId, optional reason; HTTP 200 с ID заказа. Связывает ORDER-файл с исходным OPEN DISPUTE, увеличивает termsVersion, заказ остаётся DISPUTED; проверка и результат решения отдельны.
+- Обычное подтверждение seller вызывает `POST /order/{id}/AWAITING_PREPAYMENT`; actualStatus приходит из GET. В v1.43 (B3) при предоплате/изменении доставки/resolve с покрытым итогом известной доставки сервер может перейти непосредственно в ASSEMBLING. При известном нулевом остатке в AWAITING_PAYMENT frontend не требует повторный чек, предлагает сверку. Для бесплатного ASSEMBLING нужны известные согласованные нули total/paid/remaining и версия.
+- Отзывы (F07, Java v1.38+): POST /reviews, целая оценка 1–5, optional comment до 500. Заполненный reviewId означает «Отзыв оставлен»; reviewId:null + canLeaveReview:true — buyer COMPLETED/FAILED. Legacy без обоих полей — buyer COMPLETED, отсутствие сведений не доказывает отсутствие отзыва. REVIEW_ALREADY_EXIST/ORDER_NOT_TERMINATED вызывают контрольное чтение; не дублировать POST.
+
+### Изображения и приватность ORDER
+
+`GET /images/metadata?ids=...` для обычных product/avatar возвращает id, originalUrl, mediumUrl, thumbnailUrl, width, height, contentType; сопоставлять по id, не по позиции. F01 использует снимок product.imageId; не подставлять чек вместо фото. Отсутствие ID/файла — placeholder, остальные данные доступны.
+
+OpenAPI v1.36: `GET /images?ids=...` — ImageResponse (fileName/contentType/imageData base64), без ID. Для ORDER обязателен authClient даже при optional Authorization общего API. `POST /images?tag=ORDER&entityId={orderId}` с multipart files и bearer; entityId обязателен для ORDER по business rule. TEMPORARY ID читается как ACTIVE после привязки. Generic API/DELETE не допускают ORDER, хотя OpenAPI перечисляет tag; очистка непривязанных файлов — backend. Отдельный известный proof ID читается адресно; orderImages/caseImages/чек/товар — разные группы.
+
+Реальные v1.36 проверки: участники и ADMIN читают разрешённые ORDER, foreign USER и anonymous получают 200 [] для недоступного ID, ограниченный AGENT — 403; public metadata не раскрывает ORDER, DELETE отклонён. Это свидетельство конкретной версии, не универсальная гарантия storage. v1.43 продуктовые варианты описаны ниже.
+
+## Схема обращений и розыгрышей (OpenAPI v1.36)
 
 `OrderStatus` включает `CANCELLED`; `FAILED` остаётся отдельным значением.
 `ProductAvailabilityType`: `PURCHASABLE`, `PREORDER`, `EXTERNAL_PRODUCT`, `GIVEAWAY`.
@@ -90,7 +79,7 @@ OpenAPI не уточняет nullable, и эта терпимость не ут
 В `FindOrderResponse` добавлено `paymentProofImageId`: integer int64, с описанием
 null до заявления оплаты; поле есть в списках обеих пользовательских ролей и ADMIN.
 Оба поля подключены в читаемых frontend DTO на этапе 4, optional/null для старых
-ответов. Признака OPEN в списке нет, нужен `/cases`.
+ответов. Признак OPEN в текущих списках отсутствует; см. C01-B.
 
 | Запрос | Подтверждённая структура |
 |---|---|
@@ -134,7 +123,7 @@ string. `giveawayEnabled` не выводится из `status`.
 
 `AdminGiveawayProductRequest` — отдельный структурный вариант последней схемы
 с `availability=GIVEAWAY`. Остальные поля optional согласно OpenAPI: это не
-утверждение о минимальном валидном запросе; правила B3 ниже подтверждены отдельно.
+утверждение о минимальном валидном запросе; правила B3 ниже подтверждены отдельным ответом.
 Он подключён к POST /products только административной формой этапа 10.
 `ProductCreateModel` и `EditableAvailability` допускают только
 `PURCHASABLE | PREORDER`; runtime seller mapper отклоняет также `GIVEAWAY`.
@@ -153,90 +142,12 @@ wire-моделях розыгрыша; общий `Currency` и вариант�
 Назначение `CREATE` и влияние поля `used` backend-документ не объясняет:
 новая бизнес-логика для них не добавлена.
 
-## Только backend-документ: бизнес-правила
-
-Эти ограничения не следуют из `required`, enum или validators OpenAPI.
-Реализованные правила отмены этапа 2 описаны в
-[api-and-auth.md](./api-and-auth.md#отмена-заказа-этап-2); остальные правила
-ниже остаются требованиями последующих этапов, кроме работы с ORDER-изображениями
-этапа 3, создания обращений этапа 5, подтверждения оплаты в споре этапа 6
-и административного рассмотрения этапа 7, публичных розыгрышей этапа 8:
-
-- В прежнем контракте прямая пользовательская отмена доступна только из BOOKED. Для покупателя v1.39 действует F06 ниже. Используется `comment`.
-  FAILED — итог спора покупателю. Для DISPUTED обычные действия блокируются;
-  подтверждение оплаты из прежнего AWAITING_PAYMENT дополняет спор без выхода
-  из DISPUTED. Старое пользовательское завершение спора в текущем src отсутствует.
-- Одновременно одно открытое обращение; обязательный содержательный комментарий.
-  Спор требует заявленной оплаты и подтверждения; payment appeal доступен
-  только покупателю отменённого заказа. Подтверждённая матрица B1/B2 приведена ниже.
-  Доказательства сначала загружаются через `POST /images?tag=ORDER&entityId={orderId}`;
-  полученные ID передаются как imageIds. После создания или решения перечитываются
-  заказ и обращения.
-- Решения cancellation request: CANCELLED/REJECTED; dispute: BUYER либо SELLER
-  только при previousOrderStatus=ON_THE_WAY; payment appeal: BUYER/SELLER,
-  оба возвращают заказ в CANCELLED. LEGACY предназначен только для чтения.
-- Для очереди обращений limit от 1 до 100. Ссылки обсуждения — HTTPS t.me или
-  telegram.me. Возврат средств проводится вручную; API возврата нет.
-- ORDER-изображения читаются авторизованно, metadata их не возвращает,
-  удаление загруженных ORDER-файлов запрещено. Реализация этапа 3 описана в
-  [api-and-auth.md](./api-and-auth.md#изображения-заказа-этап-3).
-- Розыгрыш создаёт ADMIN; обычный `/product/{id}` не возвращает GIVEAWAY.
-  `/giveaways/active` может вернуть ближайший запланированный розыгрыш;
-  отсутствие, отключение или окончание дают 404. API участия и выбора победителя нет.
-  Данные перечитываются при открытии и на границах startAt/endAt, без частого polling.
-- В форме настроек этапа 9 проверяются даты с timezone, startAt < endAt,
-  положительное число победителей, заполненные тексты и Telegram URL. Включённые периоды
-  не пересекаются; повторное включение требует будущего endAt.
-
-## Контракт images, повторная сверка 15.10.2026
-
-OpenAPI подтверждает `GET /images` с required query `ids`: integer int64[];
-Authorization помечен optional для общего endpoint. Для ORDER обязательную
-авторизацию требует backend-документ. Ответ ImageResponse содержит только
-`fileName`, `contentType`, `imageData` (byte), без идентификатора.
-`POST /images` требует Authorization, query tag и multipart `files` (binary[]);
-query entityId имеет тип integer int64 и помечен optional для общего endpoint.
-Для ORDER связь с заказом обязательна по backend-документу, поэтому отдельный
-frontend API требует orderId. DELETE-схема всё ещё перечисляет ORDER среди tag,
-но документ явно запрещает такое удаление: frontend исключает его из типов
-и отклоняет попытку до запроса. Успешных изменяющих запросов на реальный backend
-при этой сверке не выполнялось.
-
-## Окончательные ответы B1–B4 и N1–N2 (15.10.2026)
-
-Все шесть вопросов документально закрыты указанным выше ответом backend.
-Это снимает контрактные блокировки; чтение истории этапа 4 и создание обращений
-этапа 5, подтверждение оплаты в споре этапа 6, рассмотрение ADMIN этапа 7 и публичные
-розыгрыши этапа 8 подключены. Административные функции этапов 9–11 пока не реализованы.
-
-### B1/B2: обращения и подтверждение оплаты
-
-Матрица подключена в пользовательских формах этапа 5. Правила контрольного чтения,
-upload/recovery и приватного guard описаны в
-[api-and-auth.md](./api-and-auth.md#создание-обращений-этап-5).
-
-Участник может создавать обращения только по своему заказу; одновременно не более
-одного OPEN. Непустой comment обязателен. Дополнительно действуют условия:
-
-| Действие | Роль и условия | Результат |
-|---|---|---|
-| CANCELLATION_REQUEST | Для покупателя действует F06 ниже. Для продавца — AWAITING_PREPAYMENT без paymentProofImageId, либо AWAITING_PAYMENT без paymentProofImageId и prepaymentAmount null/0 | OPEN, статус заказа сохраняется; imageIds не принимает |
-| DISPUTE | Покупатель/продавец; AWAITING_PREPAYMENT_APPROVAL, AWAITING_PAYMENT, AWAITING_PAYMENT_APPROVAL, ASSEMBLING или ON_THE_WAY и paymentProofImageId != null | OPEN, заказ DISPUTED; imageIds optional |
-| PAYMENT_APPEAL | Только покупатель; CANCELLED, нет OPEN, ранее не было PAYMENT_APPEAL даже в RESOLVED | OPEN, заказ DISPUTED; imageIds optional |
-
-`paymentProofImageId=null` означает отсутствие зарегистрированного чека в самом
-заказе, но не отсутствие оплаты или доказательств в caseImages после appeal.
-В AWAITING_PAYMENT ID может относиться к предоплате и не доказывает полную оплату.
-Отсутствующее поле старого ответа не равно null. `images` не заменяет этот ID;
-пустой `/cases` не мешает проверить наличие чека по FindOrderResponse.
-После действий перечитываются заказ и `/cases`; одно actualStatus не выявляет OPEN.
-
-### B3: создание GIVEAWAY (этап 10)
+### B3 — создание и правила GIVEAWAY
 
 20.10.2026 повторно прочитаны POST /products и CreateOrUpdateProductRequest работающей
 OpenAPI: обязательная Authorization, JSON с вложенным GiveawaySettingsRequest,
 400 GIVEAWAY_WINDOW_OVERLAP. Успешный response body не описан и UI не извлекает из него ID.
-Правила минимального payload ниже подтверждены B3; реальные записи не выполнялись.
+Правила минимального payload подтверждены ответом B3; при сверке схемы реальные записи не выполнялись. Последующий real DEV v1.36 подтвердил сценарий создания.
 
 ADMIN создаёт через POST /products с availability=GIVEAWAY и вложенным giveaway;
 продавцу приходит 403 ACCESS_DENIED. Продавецкие реквизиты/соцсеть не требуются.
@@ -255,137 +166,79 @@ ADMIN создаёт через POST /products с availability=GIVEAWAY и вл�
 
 Периоды включённых розыгрышей не пересекаются; отключение скрывает выдачу,
 но не отменяет проверку корректности настроек. Плановый статус AWAITING_GIVEAWAY,
-начавшийся ACTIVE. Минимальный пример — в исходном ответе B3.
+начавшийся ACTIVE.
 
-### B4: ADMIN CANCEL (реализованная часть этапа 2)
+## Матрица обращений и отмены
 
-POST /admin/actions/agents/{agentId}/orders/{orderId}/CANCEL?comment=...
-доступен только ADMIN для заказа указанного бота и только BOOKED → CANCELLED.
-Сервер проверяет принадлежность боту и пишет административную историю.
-Покупатель заказа бота сохраняет пользовательский POST /order/{orderId}/CANCELLED
-из BOOKED; бот не управляет заказом через этот пользовательский endpoint.
-CONFIRM и SHIP сохраняют отдельные правила. Подтверждение и возврат чека ADMIN используют API проверки платежа, описанный в `api-and-auth.md`.
-Frontend перед ADMIN CANCEL перечитывает заказ бота; ошибка чтения, смена
-владельца/статуса, заказа или scope не разрешают POST. Итог читается с сервера.
+Согласованы B1/B2/B4/N1/N2 15.10.2026, существенные расширения F06/F19 применены позднее.
 
-### N1: ошибки новых операций
+| Действие | Условия и ответ |
+| --- | --- |
+| Прямая отмена buyer | canCancel=true, hasConfirmedPayment=false, согласованный нулевой paid; POST /order/{id}/CANCELLED JSON {comment}; ответ ID заказа. Для бесплатного ASSEMBLING подтверждены права обеих сторон F19. |
+| Прямая отмена seller | BOOKED или подтверждённый бесплатный ASSEMBLING по F19; JSON CloseOrderRequest {closureReason, comment} для обычной seller отмены, действующий групповой payload — ниже. |
+| CANCELLATION_REQUEST | Buyer — подтверждённые деньги, canCancel=false, допустимый статус; seller — AWAITING_PREPAYMENT без proof или AWAITING_PAYMENT без proof и prepaymentAmount null/0. F18 допускает индивидуальный запрос при отказе групповой отмены, включая BOOKED; F19 — бесплатный допустимый заказ. OPEN, статус сохраняется, imageIds отсутствует. |
+| DISPUTE | Buyer/seller своего заказа; платные: AWAITING_PREPAYMENT_APPROVAL, AWAITING_PAYMENT, AWAITING_PAYMENT_APPROVAL, ASSEMBLING, ON_THE_WAY и paymentProofImageId не null. Бесплатный согласованный ASSEMBLING/ON_THE_WAY — без чека. OPEN, DISPUTED; optional imageIds. |
+| PAYMENT_APPEAL | Только buyer CANCELLED, нет OPEN, никогда ранее PAYMENT_APPEAL даже RESOLVED. OPEN, DISPUTED; optional imageIds. |
+| ADMIN resolve | Только OPEN, непустой comment; cancellation CANCELLED/REJECTED, dispute BUYER всегда для допустимого OPEN, SELLER только при previousOrderStatus=ON_THE_WAY, appeal BUYER/SELLER возвращает CANCELLED. LEGACY исключительно чтение. |
+| ADMIN CANCEL | `POST /admin/actions/agents/{agentId}/orders/{orderId}/CANCEL?comment=...` для агента, исходный BOOKED → CANCELLED. CONFIRM/SHIP отдельные (BOOKED/ASSEMBLING). Human ADMIN bearer, не agent token. |
 
-Коды создания пользовательских обращений обрабатываются на этапе 5.
-Административное рассмотрение подключено на этапе 7; настройки розыгрышей — на этапе 9.
+Один OPEN на заказ, непустой comment в действующем контракте, ответ create cancellation request — ID обращения, endpoints dispute/appeal — проверять подтверждённый wire response. Свежие GET заказа и cases после записи; при 409 OPEN нет ID конфликтующего обращения. Автор, версия и связь с заказом/агентом проверяются, одинаковые попытки одной роли в разных вкладках могут неразличимы. Не утверждать возврат денег: UI не выполняет финансовый refund, отдельного API нет. Backend atomicity и новые разрешения — [backlog](./backend-backlog.md).
 
-Формат ApiErrorResponse: `{ code, message, status, timestamp, details }`.
-Классификация по code, message — текст пользователю; HTTP сам по себе недостаточен.
-Актуальная OpenAPI также содержит descriptions 400/409 для создания обращений,
-resolve и GIVEAWAY_WINDOW_OVERLAP для создания/настроек розыгрыша. Enum поля code
-и полный перечень ошибок каждого endpoint в ней не заданы; Telegram описывает
-только успешный ответ. Ниже используются окончательные ответы N1 целиком.
+В реальном B3 v1.43 F19 проверены paid/preorder/free переходы, scheduler и конкуренция. Склад: обычный reserve уменьшается при BOOKED; отмена free ASSEMBLING и CANCELLED cancellation request восстанавливают, REJECTED нет. DISPUTE BUYER из ASSEMBLING восстанавливает; из ON_THE_WAY BUYER/SELLER не восстанавливают. PREORDER при проверенных данных не резервирует; count=null не уменьшается. Повтор resolve 409 не даёт повторного stock effect. Это подтверждено на конкретной матрице, не полная спецификация всех складских переходов.
 
-| HTTP | code | Ситуация |
-|---|---|---|
-| 409 | ORDER_CASE_ALREADY_OPEN | Уже есть OPEN; перечитать заказ и /cases |
-| 409 | PAYMENT_APPEAL_ALREADY_EXISTS | Ранее был PAYMENT_APPEAL, в том числе завершённый |
-| 409 | ORDER_CASE_ALREADY_RESOLVED | Повторное/конкурентное решение или Telegram-ссылка завершённого обращения |
-| 400 | ORDER_CASE_INVALID_TRANSITION | Недопустимый статус/наличие чека/состояние, возможен конфликт версии |
-| 400 | ORDER_CASE_INVALID_OUTCOME | Недопустимый исход для вида/previousOrderStatus; LEGACY запрещён |
-| 400 | GIVEAWAY_WINDOW_OVERLAP | Пересечение включённых периодов; подсветить даты |
-| 400 | BAD_REQUEST / INVALID_REQUEST | Пустой comment — BAD_REQUEST; часть общей валидации — INVALID_REQUEST |
+## Checkout и промокоды (F15–F18)
 
-В Java v1.39 создание DISPUTE и PAYMENT_APPEAL, resolve и изменение Telegram-ссылки
-выполняются в транзакциях. Обе записи ADMIN требуют OPEN. Для создания учитывается
-ORDER_CASE_ALREADY_OPEN, для апелляции дополнительно PAYMENT_APPEAL_ALREADY_EXISTS.
-Для записей ADMIN используется ORDER_CASE_ALREADY_RESOLVED, для resolve также
-ORDER_CASE_INVALID_OUTCOME. Общие подтверждённые отказы включают 400 BAD_REQUEST,
-INVALID_REQUEST, ORDER_CASE_INVALID_TRANSITION и 403 ACCESS_DENIED. На клиенте
-401 TOKEN_INVALID_OR_EXPIRED учитывается после успешного refresh той же сессии.
-Привязка 404 ORDER_NOT_FOUND и IMAGE_NOT_FOUND к этим четырём операциям не подтверждена.
-Неизвестные пары сохраняют необходимость сверки.
+- `POST /order/promo/preview`: {items:[{productId,count}], code?}, все выбранные позиции включая иных продавцов. code optional, одна строка; scope quote — товар/количество, не доставка. Сервер объединяет повторные позиции, сортирует по productId. Сопоставлять по productId, использовать normalized code и quote исходного набора.
+- `POST /order/BOOKED`: JSON массив с addressId + transferId или deliveryCarrier (OZON/YANDEX/RUSSIAN_POST) и deliveryAddress, товары/количество и комментарий в подтверждённом payload; `X-Checkout-Quote`, `Idempotency-Key` UUID, optional `X-Promo-Code`. HTTP успех — массив уникальных положительных integer ID на позицию в порядке productId. Retry точного тела/ключа после неизвестного исхода только по явной команде, не новый UUID. Серверный legacy contract требует миграцию V1.35.
+- Preview: eligibleGoodsAmount — стоимость применимых товаров до скидки, при отсутствии кода null; discountAmount — суммарная скидка, строки по позициям с originalGoodsAmount/discountAmount/goodsAmount в currency/decimal. Доставка отдельно. Не применять скидку к другой валюте, доставке или ещё раз к серверному goodsAmount. Preview не устанавливает окончательную предоплату.
+- Исторический promotion у buyer/seller/ADMIN: код, исходная стоимость и скидка, checkoutId UUID/null; после отключения/удаления промокода сохранён. Отображение только с согласованным расчётом goods = original - discount. Группа F18 определяется UUID и сторонами. `409 ORDER_PROMO_GROUP_REQUIRED` требует явного согласия после сверки всей группы. `POST /order/{id}/CANCELLED` с JSON {comment,cancelPromoGroup:true}, HTTP 200 с ID исходного заказа. `ORDER_PROMO_GROUP_CANNOT_CANCEL` → индивидуальный запрос отмены, если доступен. Для групп: исключать CANCELLED/FAILED и DISPUTED с OPEN PAYMENT_APPEAL; не считать отсутствующую строку отменённой. В v1.43 B2 подтверждены реальные группы, сохранность скидки и независимых заказов. Внутренний rollback и потеря ответа после записи не подтверждены.
+- Бюджет доставки checkout рассчитывается один раз на выбранного продавца, не является серверным расчётом каждого заказа. Backend обязательства BE-P1-03.
 
-У 409 создания отсутствует ID блокирующего обращения. У resolve отсутствует
-expectedVersion, у Telegram-ссылки — автор последнего изменения. Без ID операции
-одинаковые попытки одного аккаунта из разных вкладок могут быть неразличимы.
-Транзакции и конкуренция на работающем профиле legacy требуют интеграционной приёмки.
+### Административные промокоды
 
-Допустимые исходы решения сохраняются из бизнес-правил выше. N2 закрыт полем
-currency в OrderCaseDetail; его отсутствие в старом ответе не разрешает угадывать валюту.
+| Запрос | Данные |
+| --- | --- |
+| GET /admin/promocodes | page zero-based, size 1–100, фильтры sellerId/status, массив без total |
+| GET /admin/promocodes/{id} | Карточка |
+| POST /admin/promocodes | code, sellerId, currency, minGoodsAmount, discountAmount, expiresAt; HTTP 201 |
+| PATCH /admin/promocodes/{id}/status | JSON {enabled:boolean} |
+| DELETE /admin/promocodes/{id} | HTTP 204 |
 
-В JAR Java v1.39 для `legacy` вызов восстановления резерва в ADMIN resolve
-есть только у `CANCELLATION_REQUEST/CANCELLED` после перехода из ожидаемого
-статуса. `DISPUTE/BUYER`, `DISPUTE/SELLER`, оба исхода `PAYMENT_APPEAL` и
-`CANCELLATION_REQUEST/REJECTED` его не вызывают. Повторный resolve завершённого
-обращения отклоняется. `OrderStockRestoration` учитывает признак резерва и
-сохранённую доступность товара, пропускает товар с `count=null`. DTO обращения
-не сообщает складской эффект отдельного решения. Фактическое применение
-транзакции и конкуренцию проверяют на изолированном Java-стенде.
+code 1–64 латинские буквы/цифры/underscore/hyphen, minGoodsAmount ≥0, discountAmount >0, decimal strings до двух знаков, RUB/USD/EUR/GBP/JPY/CNY, expiresAt ISO с timezone. Эффективный status, не только enabled: ACTIVE можно отключить, DISABLED включить, EXPIRED нельзя включить. PROMO_CODE_DUPLICATE 409 отображается у кода. Проверять роль и actual response, не угадывать итог.
 
-## Сверка используемого backend
+## Каталог, цены и 18+
 
-15.10.2026 после запуска пользователем проверен работающий
-`3d_print_market-backend-1`, образ `ready555/model_store:v1.36`, digest
-`sha256:d2864829404d893ecd623e539c0b789abf93e688cf767772e780fa4c6a31b3bb`.
-OpenAPI доступен, info.version=1.0 — версия схемы API, а не Docker-тег.
-FindOrderResponse.paymentProofImageId и OrderCaseDetail.currency присутствуют.
-Параметры ADMIN action, пользовательских обращений и giveaway соответствуют
-документу. В JAR того же образа дополнительно проверены вызов closureOrder
-из ADMIN CANCEL и ограничение BOOKED с результатом CANCELLED. Расхождения
-образа с этими уточнениями не обнаружены; связь образа с конкретным Git SHA master
-не опубликована в metadata, вся бизнес-логика реальными запросами не проверялась.
+- ProductAvailabilityType PURCHASABLE/PREORDER/EXTERNAL_PRODUCT/GIVEAWAY; ProductStatus ACTIVE/AWAITING_GIVEAWAY/TIME_EXPIRED/BLOCKED/DELETED. EXTERNAL_PRODUCT: count=null неограниченный, count=0 нет доступного остатка; externalUrl в публичном ответе null. Seller create/edit модели только PURCHASABLE/PREORDER, admin/import отдельно.
+- `POST /products/find` шесть сортировок DATE_ASC/DESC, PRICE_ASC/DESC, SELLER_RATING_ASC/DESC, независимо от справочника SORT_BY. Первая page size/sortBy; следующая lastId и ровно lastCreatedAt/lastPrice/lastSellerRating по выбранному режиму. lastCreatedAt исходная строка, 0/null cursor сохраняются. Не сортировать отдельные порции клиентом; серверный порядок и фильтры обязательны. `/products/names/find?name=...` авторизованным передаётся bearer; includeAdult отсутствует.
+- Product detail гостевой SSR `GET /product/{id}`; при 403 ADULT_CONTENT_RESTRICTED только нейтральное metadata/noindex, клиент после восстановления сессии проверяет через authClient. Возраст решает backend, не cookie локального gate.
+- v1.43: public metadata id, originalUrl/mediumUrl/thumbnailUrl, width/height/contentType. Варианты `/images/{id}/{variant}` на точном origin API, отдельно проверяют JWT, no-store, без redirect; недоступный metadata/images ID отсутствует в массиве, GET variant 404. Публичный GET использует guest, authClient — подтверждённую сессию. Старые product-bucket paths блокируются до optimizer cache; warmed legacy cache и 18+ adult ADMIN остаются непроверенными (B1). Для редактора ADMIN обычный товар F13 имеет отдельный сценарий, права зависят от типа/доступа; полная protected relations гарантия — BE-P1-05.
 
-OpenAPI по-прежнему не задаёт бизнес-матрицы B1/B3/B4 и полный required/nullable;
-описания кодов N1 частичны. У ряда новых POST/PUT указаны только 400/409 без
-успешной схемы. Сохраняются широкие enum LEGACY в resolve, ORDER в DELETE images
-и optional Authorization общего GET images; ограничения берутся из документов.
-Техническое CREATE и назначение used отдельно не разъяснены. Реальных изменяющих
-запросов к backend при сверке не выполнялось.
+## Ошибки
 
-## Платежи F05, Java v1.39
+Структурированная форма `{code,message,status,timestamp,details}`; нормализовать и не-JSON/network errors. Логика использует подтверждённую пару code/status, message — безопасное пояснение. Не любую 400/409 считать одним бизнес-кодом. Точный ID из response и контрольный GET для write, неизвестный результат не равен отказу. Полнота кодов OpenAPI не доказана.
 
-| Вопрос | Контракт и последствие | Защита клиента | Что требуется от backend | Влияние на выпуск |
-|---|---|---|---|---|
-| Плановая предоплата | В Java сумма десятичная. Клиенту доступен старый Float, который непригоден для точной подсказки. | Покупатель предъявляет готовый чек согласованной суммы. | Выдать плановую сумму десятичной строкой с валютой и точностью. | Допустимо при согласованном временном сценарии. |
-| Заказ агента | ADMIN получает страницы списка. Заказ может исчезнуть при смене статуса. | Сверка на текущей и первой странице агента, ручной переход к странице заказа. | Адресный GET заказа с проверкой прав ADMIN и принадлежности агенту. | Есть ручной обход. |
-| Обращение после 409 | Отказ ORDER_CASE_ALREADY_OPEN не идентифицирует обращение. Если оно закрыто до получения ID, проверка в этой вкладке остаётся заблокированной. | Адресный GET по известному caseId и проверка заказа и агента. Пустая страница OPEN и произвольное RESOLVED недостаточны. | Вернуть ID именно блокирующего обращения в отказе либо дать авторизованный GET по агенту и заказу с достоверным текущим состоянием и привязкой к конфликту. | Major для восстановления ADMIN. |
-| Идентификатор операции | История содержит автора, чек и версию. Одинаковые действия одного аккаунта из разных вкладок неразличимы. | Сопоставление автора, чека, версии и денег. | Провести ID операции из запроса в результат и историю. | Нужен для точного установления авторства отдельной попытки. |
-| Идемпотентность | Контракт ключа и результата повтора отсутствует. После потери ответа ручной повтор из другой сессии рискован. | Резерв в памяти, expectedVersion и контрольные GET. | Определить область и срок действия ключа, результат повтора и конфликт параметров. | Требуется для гарантии безопасного межсессионного повтора. |
-| Нулевой остаток | В AWAITING_PAYMENT при нулевой доплате дальнейший переход не определён. | Полная оплата доступна только при положительном известном остатке. | Определить статус и необходимость чека, в том числе после изменения доставки. | Блокирует завершение затронутого заказа. |
-| Денежные поля ответа | OpenAPI описывает confirmedPaidAmount как number. В Java денежные поля OrderCalculation помечены @JsonFormat(shape = STRING). Авторизованный ответ legacy не проверен. | Десятичные строки, проверка валюты, точности и баланса. При неподходящем формате действие блокируется. | Согласовать схему с фактической сериализацией и предоставить контрольный ответ legacy. | Условие интеграционной приёмки. |
-| Атомарность | В Java найдены блокировка строки и транзакционная аннотация. Одновременная запись на изолированной БД не проверена. | Клиент передаёт expectedVersion и сверяет заказ, расчёт и историю. | На legacy подтвердить один принятый переход, один конфликт и совместную фиксацию денег, версии и события. | Условие интеграционной приёмки. |
+| Код или статус | Обработка |
+| --- | --- |
+| 401 TOKEN_INVALID_OR_EXPIRED, 403 ACCESS_DENIED | Сессия/права, чувствительные mutations без replay |
+| 404 ORDER_NOT_FOUND/PRODUCT_NOT_FOUND/IMAGE_NOT_FOUND | Актуализировать данные, image placeholder; привязка кодов к отдельным case операциям требует подтверждения |
+| 400 BAD_REQUEST/INVALID_REQUEST/ORDER_PAYMENT_INVALID/INVALID_TRANSFER/COUNT_INVALID | Поле/этап/правило, непустой comment, повтор чтения по сценарию |
+| OUT_OF_STOCK/NOT_ENOUGH_STOCK/PRODUCT_NOT_PURCHASABLE | Перечитать корзину/остаток/товар, блокировать неизвестный stock |
+| 409 ORDER_TERMS_STALE, ORDER_LEGACY_RECONCILIATION_REQUIRED | Свежие условия, ручное согласие; legacy сверка ADMIN |
+| 409 ORDER_CASE_ALREADY_OPEN | Сверка существующего OPEN, конфликт не содержит caseId |
+| 409 PAYMENT_APPEAL_ALREADY_EXISTS, ORDER_CASE_ALREADY_RESOLVED | Не дублировать, читать историю/решение |
+| 400 ORDER_CASE_INVALID_TRANSITION, ORDER_CASE_INVALID_OUTCOME | Проверить статус/вид/previousOrderStatus, сохранить ввод |
+| 400 GIVEAWAY_WINDOW_OVERLAP | Ошибка дат |
+| REVIEW_ALREADY_EXIST, ORDER_NOT_TERMINATED | Закрыть форму, читать заказы/отзывы |
+| PARTICIPANT_ALREADY_EXISTS, VERIFICATION_COOLDOWN, VERIFICATION_DAILY_LIMIT | Email-specific ошибка; cooldown с подтверждённым retryAfterSec, limit отдельно |
+| PROMO_CODE_INVALID/NOT_FOUND/DISABLED/EXPIRED/NOT_APPLICABLE/MINIMUM_NOT_MET/DISCOUNT_TOO_HIGH | Сохранить code/экран, предложить проверить/убрать; порог из message |
+| CHECKOUT_QUOTE_REQUIRED (400), CHECKOUT_QUOTE_STALE (409) | Новый расчёт и явное подтверждение |
+| CHECKOUT_REQUEST_KEY_REQUIRED (400), CHECKOUT_REQUEST_KEY_CONFLICT (409) | UUID и при конфликте ручная сверка прежней попытки |
+| ORDER_PROMO_GROUP_REQUIRED/CANNOT_CANCEL (409) | Группа или разрешённая индивидуальная отмена |
 
-## Самостоятельная отмена F06, Java v1.39
+## Ограничения C01-B
 
-Положительный confirmedPaidAmount и допустимый статус разрешают создать обращение. Описание OpenAPI упоминает только неоплаченный заказ и документирует 400/409. Контроллер и реализация Java возвращают Long с ID нового обращения. Прямая отмена возвращает ID заказа. Успешный запрос отмены сохраняет статус заказа. Прежняя ветка для неоплаченного заказа сохраняется у продавца.
+v1.43 GET списков покупок/продаж содержит actualStatus, termsVersion, paymentProofImageId, histories, images, но не summary OPEN/актуального возврата. Даже при OPEN и неизменном ASSEMBLING отсутствие поля не доказывает отсутствие обращения; отказ записи 409 ORDER_CASE_ALREADY_OPEN наблюдался. Новая сессия использует адресные чтения и scoped наблюдения. Полноценные подсказки в строке до открытия деталей без N+1 требуют [C01-B](./backend-backlog.md#c01-b--списки-и-история-заказов).
 
-OPEN блокирует запись. При отсутствии подтверждённых признаков оплаты frontend предлагает сверку. У обоих POST отсутствуют expectedVersion и идентификатор попытки. Защита между последним чтением и записью, атомарное восстановление остатков и интеграционная проверка на профиле legacy остаются на стороне backend.
+ADMIN v1.43 для обычного продавца: agent terms-history 404 PARTICIPANT_NOT_FOUND, participant terms-history под ADMIN 403 ACCESS_DENIED. Для ранее созданного заказа агента 200 с пустой history. До авторизованного обычного route ADMIN может отображать известные изображения с предупреждением и повторным чтением, но полную классификацию истории гарантировать нельзя. Непустая история ADMIN проверена отдельно на fixture.
 
-В v1.39 ответ `409 ORDER_CASE_ALREADY_OPEN` подтверждает отказ записи и наличие OPEN без идентификатора конфликтующего обращения. Участнический GET возвращает историю без связи с конкретным отказом. Пустая выдача, чужое решение или последовательно увиденные OPEN и RESOLVED сами по себе такой связи не доказывают. До появления идентификатора конфликта или эквивалентного серверного подтверждения frontend оставляет для этой покупки в текущей сессии проверку через GET и блокирует повторную запись.
-
-## C01-B
-
-DEV v1.43 в `GET /order/customer` и `GET /order/seller` возвращает
-actualStatus, termsVersion, paymentProofImageId, histories и images,
-но не содержит summary OPEN или актуального возврата чека. C01-A использует
-адресные GET и приватный кэш. До соответствующего чтения отсутствие сведений
-в списке является неизвестным состоянием.
-
-Минимальный предлагаемый контракт C01-B (требует согласования backend):
-
-- nullable `openCase` с ID и типом актуального OPEN;
-- nullable `latestPaymentReturn` с ID возвращённого изображения, причиной,
-  версией условий и стадией (предоплата/окончательная оплата).
-
-Backend должен вычислять summary и actualStatus на одном согласованном
-снимке. Явное null в расширенном DTO означает отсутствие соответствующего
-актуального объекта. Пропущенное поле при старом контракте означает неизвестность.
-Нужны одинаковые правила для обоих списков, в том числе при неизменном
-actualStatus, повторном imageId, новой подаче чека, принятии, завершении
-обращения и смене стадии. Адресные истории и контроль перед POST сохраняются.
-Только после C01-B можно гарантировать корректные признаки и следующие шаги
-в списках до открытия деталей в новой вкладке или сессии без N+1.
-
-Отдельное ограничение ADMIN v1.43 подтверждено на заказе №301 обычного
-продавца (ID 18): агентский terms-history возвращает 404 PARTICIPANT_NOT_FOUND,
-участнический terms-history под ADMIN — 403 ACCESS_DENIED. Для полной истории
-в общей очереди обращений нужен авторизованный серверный способ чтения
-terms-history обычных заказов ADMIN с проверкой доступа к заказу.
-Для ранее созданного синтетического заказа агента №188 маршрут агента №2
-вернул 200 и пустую историю. Классификация непустой истории ADMIN проверяется
-отдельно на fixture.
+Согласованные B1–B4/N1–N2 и их историческое происхождение сохранены в реестре. Дополнительные ограничения OpenAPI v1.36/v1.39: missing required/nullable, для некоторых успешных POST/PUT не задана схема, enum LEGACY и ORDER DELETE шире business rules, CREATE/used не объясняют бизнес-семантику. Использовать текущие DTO и не угадывать значения. Для атомарности/идемпотентности платежей, case ID при 409, точной плановой предоплаты и legacy money — [Backend backlog](./backend-backlog.md).

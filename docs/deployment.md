@@ -166,97 +166,33 @@ Digest локального image ID не заменяет registry manifest/ind
 хранится в PR/журнале доставки: версия, SHA/tag, CI URL, image@digest, API env,
 smoke, предыдущий image@digest. Отдельный GitHub Release для этого не требуется.
 
-## Откат и предыдущие публикации
+## Откат и история публикаций
 
-Перед обновлением DevOps сохраняет фактически запущенный image@digest и runtime
-конфигурацию. Откат: вернуть этот digest в конфигурации deployment, пересоздать
-frontend тем же штатным способом, проверить `/`, static и `/api/config`.
-Backend обновляется отдельно; откат frontend не откатывает backend или данные.
-Совместимость предыдущего frontend с текущим backend нужно учитывать отдельно.
+Перед обновлением DevOps фиксирует фактически запущенный image@digest и runtime конфигурацию. Откат: вернуть этот digest, пересоздать frontend штатным способом, проверить /, static, /api/config и критичные пользовательские маршруты. Backend обновляется и откатывается отдельно; совместимость предыдущего frontend с новой серверной версией проверяется отдельно.
 
-Проверенные публикации `atupenov/frontend_app`, `linux/amd64`, от 18.09.2026:
-
-- `v1.26.0`: ревизия `cca45978f0413f61e4d966bd7b42ac918578559d`, digest
-  `sha256:8d2b877e75062d68166da50412c8644301e481d6e46654946198a38c36a6c131`.
-- `v1.27.0`: OCI version `1.27.0`, ревизия
-  `7f8382d5a087ba255842a847146366528cc9e599-dirty`, registry index digest
-  `sha256:b726288c921b1285006723e1646e4b7d8b4bc16ac1d7c1fac967e5b4cee40e59`.
-  Доступность тега и digest повторно подтверждена 29.10.2026. Это исходный
-  вариант отката для v1.28.0, если DevOps подтвердит, что он сейчас развёрнут.
-
-`v1.27.0` включал незакоммиченные версию, changelog и отступ мобильного поиска.
-Git-коммит/тег и GitHub Release не создавались; build и 15 HTTP smoke прошли,
-полный standalone E2E и staging acceptance не выполнялись. Новый процесс устраняет
-неопределённость исходников; исторический тег не изменять.
-`v1.24` — исторический Docker-тег версии `1.24.0`; двухкомпонентный формат
-сохранён только для той публикации.
+Проверенные исторические registry tags/digests от 18.09.2026 (linux/amd64) сохранены в Git: v1.26.0 — ревизия cca45978f0413f61e4d966bd7b42ac918578559d, sha256:8d2b877e75062d68166da50412c8644301e481d6e46654946198a38c36a6c131; v1.27.0 — VCS 7f8382d5a087ba255842a847146366528cc9e599-dirty, registry digest sha256:b726288c921b1285006723e1646e4b7d8b4bc16ac1d7c1fac967e5b4cee40e59. v1.27.0 собран с незакоммиченным diff, не образец нового release workflow. Не выбирать исторический digest для rollback без подтверждения реально развёрнутого образа. v1.24 — историческое двухкомпонентное имя Docker-тега. История релизов в [CHANGELOG](../CHANGELOG.md).
 
 ## CI
 
-`.github/workflows/frontend-ci.yml` запускается для PR и push в `master`/`main`:
+Workflow .github/workflows/frontend-ci.yml для PR и push master/main:
 
-1. `checks`: `npm ci`, runtime audit, typecheck, lint, architecture check,
-   production build, upload standalone artifact, Docker build с OCI version/SHA.
-2. Четыре `E2E shard N/4`: скачивают одну standalone-сборку, выполняют HTTP smoke
-   и `npm run test:standalone -- --shard=N/4` для обоих Playwright-проектов.
-3. Итоговый `Typecheck, lint, build` (`ci-result`) требует успеха `checks` и
-   всех shard. Проверки не отключаются.
+1. checks: Node из .nvmrc, npm ci, runtime audit, typecheck/lint/architecture, production build, standalone artifact, Docker build c OCI version/SHA и npm run test:docker runtime smoke того image.
+2. Четыре изолированных E2E shard N/4 используют ту же standalone сборку, выполняют HTTP smoke и оба Chromium projects.
+3. Итоговый Typecheck, lint, build (ci-result) успешен только если прошли checks и все shards; standalone artifact 1 день, report/test-results по 7 дней.
 
-Standalone artifact хранится 1 день; Playwright reports и test-results каждого
-shard — 7 дней. CI собирает Docker, но не публикует и не запускает image.
-Container smoke выполняется отдельно. Real-backend acceptance, CD,
-post-deploy checks и rollback CI не подтверждает. Подробности — [testing.md](./testing.md#ci-sharding).
+CI не публикует образ и не выполняет реальные интеграционные test/deploy. Изменение финального SHA после merge требует проверки этого SHA. Release image проверяется отдельно по точному digest; CI runtime smoke промежуточного image не доказывает registry artifact. Подробности — [Testing](./testing.md#ci-sharding).
 
-## Известные риски и будущий production
+## Известные ограничения и публичный production
 
 ### Ограничения frontend 1.29.0
 
-- v1.29.0 подготовлен для текущего тестового стенда. F17–F19 остаются
-  за рамками релиза. Для F15–F16 deployed backend должен поддерживать preview
-  и идемпотентный BOOKED, включая миграцию V1.35. Для защищённого контента
-  F12-R рассчитан на правила доступа v1.43. Версию, профиль и миграции
-  устанавливаемого backend проверяют отдельно.
-- Checkout требует Web Locks и доступного IndexedDB. При утрате снимка или
-  конфликте UUID нужна сверка с поддержкой перед новой попыткой.
-- Standalone E2E используют фикстуры. Интеграция с фактическим backend стенда,
-  включая проверку прав доступа и полный платёжный цикл, требует
-  отдельной приёмки. Условия BE-12-01 и BE-12-02 ниже остаются открытыми.
+Этот якорь используется CHANGELOG опубликованного v1.29.0. Для того выпуска F17–F19 обозначались вне scope; в текущем master их реализация и адресная приёмка уже есть, будущий v1.30.0 сохраняет отдельный план [Frontend backlog](./frontend-backlog.md#план-релиза-v1300). Предыдущий release snapshot не меняется новым документационным срезом.
 
-### Открытые проблемы
+- F15–F16 требуют checkout preview, idempotent BOOKED и совместимых миграций (V1.35, в локальном v1.43 acceptance Flyway 1.36). F12-R рассчитан на правила доступа v1.43. При выпуске подтвердить backend профиль, version/digest и миграции.
+- Для checkout нужны Web Locks и доступный IndexedDB; при утрате тела и конфликте UUID — support recovery, новая покупка блокируется.
+- Fixture CI отделён от real DEV. QA-FINAL-B1/B3/C01-A ACCEPTED WITH LIMITATIONS; C01-B, PERF-01 и текущие release gates — [Production readiness](./production-readiness.md). BE-12-01 локально v1.43 прошёл preflight/refresh/retry, но оставшуюся проверку целевой среды требуется подтвердить; BE-12-02 redaction и credentials rotation остаются открытыми/неподтверждёнными (см. [Backend backlog](./backend-backlog.md)).
 
-Сохраняются **OPEN**:
-
-- **BE-12-01:** backend CORS не разрешает `X-Refresh-Token`; успешный cross-origin
-  browser refresh/retry заблокирован на проверенном DEV backend.
-- **BE-12-02:** backend HTTP-диагностика требует redaction чувствительных данных.
-- Ранее tracked Compose содержал plaintext SMTP credential. Удаление файла из
-  frontend не отзывает секрет и не удаляет историю; ротация/отзыв, очистка истории
-  и secret scan остаются необходимыми действиями владельца/DevOps.
-
-Воспроизведение и границы доказательств —
-[BACKEND_REQUIRED_FIXES.md](./backend-plan/BACKEND_REQUIRED_FIXES.md),
-[результаты этапа 12](./backend-plan/stage12-results.md).
-Проверки другого backend image не подтверждены. Тестовый frontend-релиз не
-объявляет эти дефекты исправленными.
-
-До полноценного production с реальными пользователями отложены:
-
-- security hardening, HTTPS/fail-fast env validation, закрытие backend-дефектов;
-- secret storage, подтверждённая ротация раскрытых credentials и secret scanning;
-- deployment health/readiness с различением живого процесса и готовности API;
-- error tracking с redaction, structured logs, release correlation, uptime,
-  observability, alerting, SLO и ответственный за инциденты;
-- staging acceptance с реальным совместимым backend, расширенная browser-матрица
-  из [testing.md](./testing.md#release-acceptance-на-staging);
-- расширенные release gates, rollout/canary, post-deploy smoke и проверенный
-  автоматический либо документированный rollback;
-- backup/restore и disaster recovery зависимых backend/storage систем;
-- юридическое подтверждение документов и analytics consent flow.
-
-Историческая оценка production readiness —
-[production-readiness-audit-2026-06-17.md](./production-readiness-audit-2026-06-17.md).
-Она относится к полноценному production, а не к go/no-go текущего тестового релиза.
-Внешние deployment/runbooks при появлении связываются с точной версией документации.
+Для публичного запуска с реальными пользователями также требуются: HTTPS/fail-fast env, secret storage/scan, health/readiness API/DB/storage и liveness, safe structured logs/error tracking/uptime/alerting/release correlation/SLO, ответственный за инциденты, staging real acceptance, canary/post-deploy smoke, проверенный rollback, backup/restore/disaster recovery, legal/analytics consent. Единый текущий реестр release gates — [Production readiness](./production-readiness.md); внешний runbook связывать с точным SHA/image digest.
 
 ## Локальный Docker Compose
 

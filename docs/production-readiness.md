@@ -1,0 +1,36 @@
+# Production readiness
+
+Срез — frontend HEAD `690c9e6`, версия package 1.29.0, целевой тестовый выпуск v1.30.0, последние известные DEV-проверки v1.43. Исходная оценка от 17.06/28.07.2026 (1.25.0) пересмотрена по опубликованным коммитам, текущим контрактам и документированным QA. Здесь отражены текущие release gates, без повторного запуска интеграции.
+
+## Решение
+
+| Контур | Состояние |
+| --- | --- |
+| Локальная демонстрация / закрытый тестовый стенд | Условно готов в рамках согласованных тестовых данных и известных ограничений; выпуск по [Deployment](./deployment.md). |
+| Релиз frontend v1.30.0 | В подготовке; C01-A принят, независимые frontend-задачи продолжаются, C01-B ожидает backend. Полная программа и финальная приёмка — [Frontend backlog](./frontend-backlog.md#план-релиза-v1300). |
+| Публичный MVP и production с реальными пользователями | **NO-GO** до подтверждения изложенных ниже security, integrity, product/performance, operations и юридических gates. |
+
+Кодовая готовность, прохождение fixture regression, реальная локальная DEV приёмка и готовность продакшена оцениваются отдельно. C01-A, QA-FINAL-B1/B3 приняты с ограничениями, QA-FINAL-B2 подтвердил адресные сценарии скидок/групповой отмены. CI проверяет build, strict TS/FSD/lint, Docker runtime и standalone Chromium; последующий полный публичный gate не доказан.
+
+## Блокеры и условия публичного запуска
+
+| Область | Текущее доказательство / ограничение | Gate и ответственная область |
+| --- | --- | --- |
+| Сессии, чувствительные данные | Client JS-readable access/refresh cookies, logout клиента, предварительные route guards. Гонки поколения, cross-tab cache, безопасная frontend-диагностика исправлялись и имеют regressions. Централизованная серверная redaction подтверждённо отсутствовала v1.36 (BE-12-02); свежая проверка не установлена. | P0 BE-P0-01/02/04, BE-12-02, BE-P1-02/07. Согласовать server session/HttpOnly/revocation, CSRF, password body/reset/rate limits, safe logs, реквизиты/object access; доказать logout, stolen old refresh, forbidden scopes. |
+| CORS и инфраструктура секретов | BE-12-01 v1.36/v1.42 FAIL, локальный v1.43 QA-01 реальный OPTIONS/refresh/retry 200 desktop/mobile; полная матрица целевого origin ещё не подтверждена. Исторический plaintext SMTP credential — закрытие ротации/истории не подтверждено. | BE-12-01 и BE-P0-12: target-origin preflight, concurrent 401/invalid origin/refresh и сохранение ввода, revoke/rotate credentials, secure storage, secret scan и ограничение доступа. |
+| 18+, ownership и приватные файлы | F12-R и QA-FINAL-B1 v1.43 заменили старую локальную age-only схему на bearer policy, защищённые API variants/no-store и scoped cache. Проверка 18+ у подтверждённо взрослого ADMIN BLOCKED; warmed legacy product-bucket после смены категории NOT RUN. Реальные ORDER access доказаны на v1.36, current v1.43 имеет адресные proof flows. | P0 BE-P0-03/05/06: F12-R, полный guest/minor/adult/admin/foreign/agent matrix, direct storage, object ACL, original/medium/thumbnail и stale cache, forged availability и ID, seller ownership. C02/C04/C07 сохраняют доступ. |
+| Целостность денег и заказов | F15/F16 quote/idempotency/recovery, F17/F18 promo snapshots/группа, F19 real v1.43; F08-C/C01-A frontend подтверждения. Не установлены все crash/parallel/retention guarantees, rollback внутри group и lost response real. C01-B summary и ADMIN terms-history обычного заказа отсутствуют. | BE-P0-07–11, BE-P1-03/04/16/17, C01-B. Проверить точную server calculation/stock/history/roles, races, operation identity, old-version/quote, rollback, timeout/recovery, финансовые последствия и support; не обещать refund по FAILED. C01-B нужен для полной согласованной видимости без N+1, отдельно принять известные ограничения при тестовом выпуске. |
+| Скорость интерфейса | **PERF-01 (P1, OPEN)**: DEV v1.43 production build, 218 продаж UI 14,41 с и 237 покупок UI 73,92 с, long task до 72,74 с, GET менее 0,6 с. Причина и связь с C01-A не установлены. | До public launch выполнить отдельную диагностику, согласованные бюджеты, повторные замеры, фактическое открытие деталей и отсутствие регрессий. [Данные PERF-01](./frontend-backlog.md#perf-01--большие-списки-заказов-p1-open). Не считать старые B34 Lab measurements field readiness. |
+| Пользовательские сценарии | Действующие flows в Core Flows; C02–C08 — согласованный план QA-FINAL-C. Остались риски QA-04/HOTFIX-01 NEEDS VERIFICATION; временные seller description и review count подтверждены кодом (FE-PUBLIC-01); SEO soft-404, settings и review risks требуют целевой сверки. | [Frontend backlog](./frontend-backlog.md), BE-P1-15/BE-P2-05. Согласовать дизайны C06–C08, завершить действующий release scope и устранить подтверждённые блокеры; старые B/FTA не открывать без актуальных доказательств. |
+| Release quality | Local/CI Chromium и subset реальных v1.43. Не подтверждены текущий целевой WebKit/Safari, общий automated a11y, field CWV и full release staging. | [Release acceptance](./testing.md#release-acceptance-на-staging): связанная SHA+digest staging матрица, desktop/mobile Chromium, Safari/WebKit, keyboard+a11y, performance, negative roles/stock, отдельные реальные API. |
+| Deployment и эксплуатация | Есть воспроизводимый build/Docker CI и smoke, ручная доставка образа, документированная процедура отката. Production CD/health, SLO, post-deploy, rollback drill, storage backup/restore и DR не подтверждены. | BE-P1-14, DevOps: HTTPS/fail-fast env, readiness API/DB/storage и liveness, safe structured logs/error tracking/release correlation/uptime/alerts/SLO и владелец инцидентов, canary/post-deploy smoke, verified rollback и backup/restore/DR. Точные версии и инструкции — [Deployment](./deployment.md). |
+| Юридическая готовность | Legal pages и два обязательных consent registration есть; server consent record не подтверждён. Метрика/Webvisor включаются только production storefront без технического consent gate (ADMIN branch без счётчика), правила real payments/adult content не проверены юридически. | FE-LEGAL-01, BE-P1-13: подтвердить оператора/реквизиты, privacy/обработку платёжных данных, marketplace rules/refunds/disputes, adult content, Метрику/Webvisor/cookie consent и время фиксации версий. |
+
+## Следующие контрольные этапы
+
+1. Передать backend единый [реестр требований](./backend-backlog.md), выполнять независимые frontend-задачи по v1.30.0.
+2. Устранить PERF-01 и подтверждённые блокирующие дефекты; отдельно согласовать C01-B и совместимый backend release. По историческим неподтверждённым вопросам проверить доказательства при плановой приёмке, не расширять каждую задачу.
+3. Подтвердить security/privacy/financial gates, согласовать обязательные продуктовые/юридические требования, подготовить deployment, эксплуатацию/rollback.
+4. Финальная интеграционная и ручная приёмка на точном staging release candidate. Зафиксировать результаты/непройденные условия, принять решение владельца для тестового релиза, public MVP и production отдельно.
+
+Полная release readiness не следует из номера версии backend, наличия тестового тега или прохождения одного сценария. Неизвестные сценарии остаются в backlog либо явно принятых ограничениях с доказательствами. Ранее закрытые frontend-дефекты (redirect, logout cache/draft, refresh subscriber, diagnostics, CWV Lab, mobile a11y, CI runtime) не являются автоматически новыми blockers.

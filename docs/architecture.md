@@ -1,94 +1,5 @@
 # Архитектура
 
-## Административная панель
-
-Детали заказа продавца и Drawer агента используют общую feature `order-delivery-terms`.
-Она хранит черновик формы и резервирует попытку в памяти QueryClient по сессии, роли, агенту и заказу.
-Ролевые API, чтение обращений и история условий принадлежат `entities/order`.
-
-`app/admin` содержит `/orders`, `/order-cases`, `/products`, `/products/[productId]`, `/agents`,
-`/agents/[agentId]`, `/giveaways`, `/giveaways/new`, `/giveaways/[productId]` и `/promocodes`; `/admin` перенаправляет на заказы. Маршрут бота
-собирает три widget через slots, без cross-widget imports. Бот имеет вкладки
-заказов, товаров и настроек. Детали заказа открываются в Drawer, отдельного
-order route нет. Фильтры и страницы хранятся в URL, редактор принимает
-проверенный локальный `returnTo`.
-
-`/admin/order-cases` собирает `AdminOrderCases` из существующего `widgets/admin-orders`:
-очередь и заказы ботов относятся к одному widget-слайсу.
-Очередь общая для обычных заказов и заказов ботов. В URL находятся state/page
-и выбранное обращение case; детали открываются в адаптивном Drawer.
-`features/admin-order-case-management` владеет формами Telegram/решения и общим
-guard операции, `entities/order` — политикой решений, API и query keys.
-Карточка обращения и приватные `AdminImages` переиспользуются. Переход из списков
-заказов ботов — ссылка, без cross-widget imports. Lifecycle и синхронизация описаны
-в [api-and-auth.md](./api-and-auth.md#административное-рассмотрение-обращений-этап-7).
-
-Поисковое поле `AdminProducts` имеет локальный draft: URL обновляется через
-debounce 300 мс либо Enter со сбросом страницы в 0. Изменения фильтров сохраняют
-текущий ввод и остальные query params. Подтверждения собственных переходов
-не откатывают новый draft; Back/Forward восстанавливают его и отменяют debounce.
-Этот lifecycle находится в модели widget; остальные consumers `useUrlState`
-сохраняют прежний механизм навигации.
-
-Widgets `admin-shell`, `admin-orders`, `admin-products`, `admin-agents`,
-`admin-agent-details` собирают features `admin-access`, `admin-product-management`,
-`admin-order-action`, `admin-order-case-management`, `admin-agent-settings`. Доменные DTO/API/queries находятся
-в соответствующих entities, включая новую `agent`. Обычные seller forms и
-mutations не используются для административной записи.
-
-История и настройки существующих розыгрышей находятся в `widgets/admin-products`
-под прежним `AdminAccess`; отдельный рекомендуемый widget превысил бы предел Steiger.
-`features/admin-giveaway-management` владеет RHF-формой, черновиком и guard операции
-в памяти session-scoped QueryClient. Семь полей, mapping/validation, административный
-API и адресная синхронизация giveaway/product keys принадлежат `entities/product`.
-Обычный редактор и `ProductStatusActions` не восстанавливают и не продлевают GIVEAWAY;
-переход ведёт к настройкам периода и включённости.
-Создание собственного розыгрыша собирается там же: отдельная RHF-форма и session-scoped
-receipt принадлежат той же feature, поля приза и B3 mapper — `entities/product`.
-Переиспользуются настройки этапа 9, категории, валюты, PRODUCT upload и AdminImages;
-seller forms/mutations и их дисковый draft не расширяются. Переходы между созданием
-и историей используют Next Link, сохраняя память QueryClient в административной ветке.
-
-`/admin/promocodes` использует общий `AdminAccess` и композицию `widgets/admin-products`.
-Фильтры, карточка и черновик RHF хранятся в памяти экрана текущей сессии.
-DTO, правила ввода и запросы принадлежат `entities/promo-code`.
-
-Редактор товара бота в `features/admin-product-management` поддерживает явные варианты
-EXTERNAL_PRODUCT/GIVEAWAY, включая преобразование и повторное изменение розыгрыша.
-Он переиспользует entity-поля настроек, загрузку PRODUCT и адресную синхронизацию.
-Черновик, baseline и lifecycle полной записи находятся в session-scoped QueryClient;
-ключи операций обоих редакторов и проверка конкурирующей записи принадлежат entity.
-Cross-feature imports не добавляются. Связи GIVEAWAY читаются из полного admin snapshot,
-а переходы между редакторами сохраняют память и проверенный локальный `returnTo` списка.
-
-`AdminAccess` после `RequireAuth` проверяет свежий session-scoped профиль.
-Дочерние widgets монтируются только для ADMIN. Правила кэша и API описаны в
-[api-and-auth.md](./api-and-auth.md#административный-api).
-
-`AppLayout` имеет отдельную ветку `/admin` без витринных header/footer/bottom
-navigation, с общим NotificationProvider. Providers и тема остаются общими.
-Desktop от 900 px использует sidebar и таблицы, mobile — Drawer меню и карточки;
-панель заказа на мобильном полноэкранная. Внутренние переходы `/admin` (меню,
-история, редакторы, боты и вкладки), «В личный кабинет», «Администрирование»
-и возврат после отказа ADMIN используют Next Link с prefetch=false.
-Корневой QueryProvider не пересоздаётся: session-scoped draft и guard операции
-сохраняются при размонтировании формы. Уход защищает общий navigation guard;
-данные форм не сохраняются в браузерное хранилище. Hard reload и независимые вкладки
-не защищены этой памятью. Изменение query фильтров
-списка использует router.replace без перезагрузки.
-
-Метрика подключается только в витринной ветке. При клиентском пересечении
-границы витрина/admin AppLayout сначала размонтирует прежнюю ветку, затем
-разрешает новую через layout effect, сохраняя корневые providers. Cleanup Метрики
-выполняет destruct до появления ADMIN DOM; поздний callback загрузки не запускает
-счётчик размонтированной витрины. Возврат на витрину инициализирует счётчик снова,
-включая пересоздание компонента во время загрузки transport. Метод остановки —
-[документированный destruct](https://www.yandex.ru/support/metrica/ru/code/counter-spa-setup).
-Полная навигация для этой границы не нужна. `/admin` имеет noindex,
-запрет в robots и не входит в явный перечень sitemap.
-
-Figurzilla — frontend marketplace на Next.js App Router. Backend находится в отдельном проекте, поэтому новые endpoint'ы, поля и статусы добавляются только по подтверждённому контракту.
-
 ## Структура
 
 ```txt
@@ -162,105 +73,6 @@ app layer находится в корневом `app/`, вне `src`.
 импортов, тонкость route-файлов и композиция нижних слоёв проверяются вручную
 при review.
 
-## Размещение кода
-
-Модели обращений (`OrderCase`, detail/summary и параметры нового решения)
-принадлежат `entities/order`; DTO розыгрышей и отдельный административный
-payload — `entities/product`. Они экспортируются через public API существующих
-слайсов. Новых entities, маршрутов и HTTP-клиентов на этапе 1 нет.
-Границы типов и источники полей описаны в
-[контрактах интеграции](./backend-integration-contracts.md).
-
-Публичные розыгрыши этапа 8 принадлежат `entities/product`: отдельные public API,
-query keys и модель временного окна. `product-catalog` получает `/active` независимо
-от каталога и передаёт карточку через `leadingContent`, включая error/empty каталога.
-Тонкий `/giveaways/[productId]` собирает отдельный `GiveawayDetailsWidget` внутри
-существующего `widgets/product-details`; новый widget-слайс не создаётся.
-Розыгрыши и метаданные изображений читаются через гостевой или private-контекст.
-`entities/image` владеет метаданными. Общий хук источника изображения в
-`shared/lib/image` отвечает за авторизованную загрузку вариантов и освобождение
-Blob URL. Проверка Telegram URL
-общая в `shared/lib`; прежний public API проверки ссылок обращений сохранён.
-
-- route, layout, metadata, error page — `app/`;
-- provider, theme, analytics — `src/app/`;
-- крупный блок страницы — `src/widgets/<slice>`;
-- пользовательское действие — `src/features/<slice>`;
-- доменная модель, API, query hooks — `src/entities/<slice>`;
-- общая утилита или нейтральный UI — `src/shared`.
-
-`shared/ui/AuthRequiredDialog` получает обязательный `onLogin` от вызывающей
-feature и не выбирает auth route. Политика возврата описана в
-[api-and-auth.md](./api-and-auth.md#текущий-auth-flow).
-
-Доменные DTO размещаются в `model` соответствующих entities. `entities/image`
-владеет image DTO, API, query hooks и связыванием изображений с доменными данными,
-включая защищённый транспорт и scoped query ORDER-изображений;
-административный reader переиспользует транспорт, сохраняя admin namespace.
-`widgets/orders` показывает нейтральную галерею файлов заказа, а локальным
-выбором файла и отложенным upload при submit владеет `features/order-payment`.
-В этом же слайсе `PaymentReviewDialog` принимает текущий заказ, источник изображения,
-доступные решения и обработчики сверки. Продавец подключает их через `SellerPaymentReview`.
-Авторизованное чтение и подготовку изображения для просмотра предоставляет `entities/image`.
-`features/order-case-create` собирает формы запроса отмены, спора и оплаты после
-отмены внутри раздела обращений `widgets/orders`. API, mutation и матрица
-доступности принадлежат `entities/order`; feature использует ORDER-upload из
-`entities/image` и scoped профиль из `entities/user`. Guard и черновик операции
-хранятся в памяти существующего QueryClient, server DTO не копируются в Zustand.
-Новых маршрутов и cross-feature импортов нет; recovery описан в
-[api-and-auth.md](./api-and-auth.md#создание-обращений-этап-5).
-Для этапа 6 `widgets/orders` компонует историю с режимом `dispute` существующего
-`PaymentDialog`, передавая контекст в `useDisputePayment`. Матрица и проверка
-imageId принадлежат public API `entities/order`; feature владеет черновиком,
-upload и recovery операции в приватном QueryClient. Импортов между features нет.
-Lifecycle описан в [api-and-auth.md](./api-and-auth.md#подтверждение-оплаты-в-споре-этап-6).
-Общий image-upload/cleanup ограничен NonOrderImageTag. Правила приватности
-и lifecycle описаны в [api-and-auth.md](./api-and-auth.md#изображения-заказа-этап-3).
-Core DTO профиля, заказов и собственных товаров кэшируются отдельно;
-widgets собирают визуальные модели через `mapImageMetadata` и существующий
-image query с локальными loading/error/fallback/retry. Контракты и ключи
-описаны в [api-and-auth.md](./api-and-auth.md#поиск-товаров-и-сессия).
-`entities/session` владеет auth API, Zustand store, auth hooks,
-инициализацией и refresh lifecycle. В `src/shared/model`, доступном через
-`@/shared/types`, остаётся только нейтральный тип `Currency`.
-
-Axios clients остаются в `shared`. Они не импортируют session store:
-`AuthProvider` регистрирует `AuthSessionAdapter`, через который interceptor
-запрашивает refresh и сообщает об истечении сессии.
-Adapter также передаёт сигнал поколения сессии для отмены устаревших ожиданий
-и replay. Общим pending refresh и записью токенов владеет session store;
-детали lifecycle описаны в [api-and-auth.md](./api-and-auth.md#текущий-auth-flow).
-
-Авторизация публичного поиска передаётся из композиции: `useAuth.sessionKey`
-поступает в опции `useProductsInfinite`. Entity товара не импортирует session;
-правила изоляции query cache и гостевого SSR описаны в
-[api-and-auth.md](./api-and-auth.md#поиск-товаров-и-сессия).
-
-Entity hook infinite products различает initial/background и next-page error;
-композиция каталога сохраняет карточки, а нейтральный `InfiniteScroll` получает
-состояния паузы/ошибки и callback повтора хвоста. Правила восстановления чтений
-описаны в [api-and-auth.md](./api-and-auth.md).
-
-Server state хранится в TanStack Query. Zustand используется для клиентского состояния.
-
-`PrivateDataBoundary` в app providers задаёт владельца приватных данных через
-`PrivateScopeContext` из `shared/lib/query`. Entities используют `scope.key`
-и `usePrivateMutation`, не импортируя session из соседнего слайса. Граница
-также вызывает public API очистки черновика widget создания товара, включая
-`clearProductFormDraftMemory` для локального сброса при смене аккаунта в другой вкладке.
-Правила ключей, teardown и восстановления черновика описаны в
-[api-and-auth.md](./api-and-auth.md#server-и-client-state).
-
-Подтверждённое исключение — `cartQuantityStore`: он хранит optimistic projection количества, revisions, sync status и последнее подтверждённое значение, синхронизируясь с cart query. Источником истины об актуальной корзине и остатках остаётся backend/TanStack Query; Zustand не должен превращаться во второй независимый cache.
-
-`PrivateDataBoundary` подключает единственный `bindCartQuantityProjection` на scope:
-он применяет успешные обновления cart query, включая ручные контрольные чтения.
-Читающий `useCartProducts` не выполняет reconciliation. `useCartChecks` возвращает
-только membership и число позиций; неиспользуемые totals удалены из public API.
-Membership index разделяется consumers одного snapshot, а reconciliation один раз
-индексирует локальные quantities. Идентичное подтверждение не меняет store;
-pending revisions сохраняются, а `needsValidation` требует нового подтверждения.
-
 ## Импорты
 
 Алиасы из `tsconfig.json`:
@@ -275,14 +87,40 @@ pending revisions сохраняются, а `needsValidation` требует н
 
 Для кода из `src/` предпочтителен `@/...`. Новые aliases не добавляются без отдельного решения.
 
+## Владение кодом и состоянием
+
+| Область | Владелец |
+| --- | --- |
+| Routes, layouts, metadata, SSR error | Корневой `app/` |
+| Providers, theme, analytics | `src/app/` |
+| Композиция страниц и крупных блоков | `widgets` |
+| Пользовательские сценарии, формы и lifecycle действий | `features` |
+| DTO/API/query keys, policy/mapping | `entities` |
+| Общий UI, hooks, config, HTTP | `shared` |
+
+- `entities/order` владеет order DTO, cases, payment/delivery policy/API и query keys. `widgets/orders` компонует карточки, историю и детали. `features/order-payment` владеет File, upload, общей формой PaymentReviewDialog/PaymentDialog (включая mode dispute); `features/order-delivery-terms` — формой и резервом доставки; `features/order-case-create` — пользовательскими формами обращений. Ролевой контекст передаётся композицией.
+- `entities/image` содержит metadata/ORDER DTO, API, scoped queries, attachImages и идентификацию по ID. `shared/lib/image` — нейтральная загрузка источника и Blob lifecycle; generic upload/cleanup исключает ORDER. Core DTO не зависят от загрузки изображений; image errors/retry локальны. Контроль приватного доступа — [API и auth](./api-and-auth.md#изображения-заказа).
+- `entities/session` владеет store/auth/API/hooks и refresh; общий Axios в shared связан через `AuthSessionAdapter` в app provider. `shared/ui/AuthRequiredDialog` получает onLogin от feature; redirect policy — session public API. `PrivateDataBoundary` передаёт нейтральный PrivateScopeContext; entities не импортируют session из соседнего слайса. `usePrivateMutation` и scope.key охраняют write/settlement. Backend state — QueryClient; scoped cartQuantityStore — optimistic projection, единственный bindCartQuantityProjection на boundary. `useCartChecks` отдаёт membership и число позиций, consumers не синхронизируют весь store. Подтверждённое количество и stock принадлежат cart query.
+- `entities/product` владеет search/filter/sort/giveaway DTO/query/policy. `widgets/product-catalog` получает active giveaway независимо от списка, через leadingContent; детали `/giveaways/[productId]` — GiveawayDetailsWidget в `widgets/product-details`. Seller/editor не расширяются административными моделями. InfiniteScroll нейтрален и получает tail pause/error/retry callback.
+- `@/shared/types` содержит только Currency. Данные и права, query keys, private cache, конкурентность описаны в [API и auth](./api-and-auth.md).
+
+## Административная панель
+
+- Маршруты `/admin/orders`, `/admin/order-cases`, `/admin/products`, `/admin/products/[productId]`, `/admin/agents`, `/admin/agents/[agentId]`, `/admin/giveaways`, `/admin/giveaways/new`, `/admin/giveaways/[productId]`, `/admin/promocodes`; /admin перенаправляет на orders. Отдельного route деталей заказа нет, Drawer; route бота композит orders/products/settings через slots.
+- Widgets admin-shell/admin-orders/admin-products/admin-agents/admin-agent-details собирают features admin-access, admin-product-management, admin-order-action, admin-order-case-management, admin-agent-settings, admin-giveaway-management. Очередь обращений — в admin-orders, формы Telegram/resolve и guard — feature. AdminImages переиспользуется; DTO и policy — entities/order/agent/image. Promo UI и giveaway history/settings/create — admin-products (без нового widget-слайса), promo DTO/rules — entities/promo-code.
+- AdminProductInput discriminated EXTERNAL_PRODUCT/GIVEAWAY; полная admin snapshot для GIVEAWAY, связи и guard в entities/product, две feature формы без cross-feature imports. Seller формы не участвуют. Опции периода/включённости вместо обычного prolong/restore GIVEAWAY.
+- URL хранит фильтры/page/case, safe returnTo сохраняет контекст. AdminProducts draft search: debounce 300ms/Enter, reset page, изменения filter не теряют draft, собственные URL ack не откатывают ввод, Back/Forward отменяет debounce.
+- RequireAuth + AdminAccess проверяют свежий scoped профиль; не монтировать protected widgets до подтверждения. Общий QueryProvider не пересоздаётся при переходе витрина/admin, память текущих операций сохраняется; hard reload/другая вкладка не гарантируют её. AppLayout /admin без storefront shell/analytics, desktop ≥900 sidebar/table, mobile drawer/cards, order fullscreen; внутренние Links с prefetch=false. При пересечении границы AppLayout сначала размонтирует прежнюю ветку (crossingBoundary/useLayoutEffect), сохраняя корневые providers. MetrikaHead только production storefront: после unmount отменяет отложенный init и destruct активного счётчика; external script не подключается в admin. Подробности [ADMIN API](./api-and-auth.md#административный-api).
+
+
+
 ## UI и формы
 
 AuthDialog измеряет visualViewport после фактического монтирования MUI portal
 через callback ref. AuthForm принимает необязательный submitButtonRef;
 страницы login/register передают его в VerificationCodeDialog как
 restoreFocusRef, чтобы после закрытия вернуть фокус submit, который был
-disabled во время запроса. Уведомления находятся ниже modal z-index и не
-перекрывают действия открытого диалога.
+disabled во время запроса. Уведомления в открытом Dialog размещаются внутри его доступного дерева и не перекрывают действия.
 
 Модель административного редактора товара подписана на session profile:
 восстановление ADMIN после reconnect обновляет доступность сохранения без
@@ -435,17 +273,17 @@ promise settlement и принимает callback успеха конкретн�
 повторно проверяет BOOKED по props и scoped query cache, сохраняет состояние
 неопределённого результата и предоставляет отдельный GET-повтор. Ввод остаётся
 в локальном состоянии диалога. Правила отмены и временная ADMIN-политика B4
-описаны в [api-and-auth.md](./api-and-auth.md#отмена-заказа-этап-2).
+описаны в [api-and-auth.md](./api-and-auth.md#отмена-получение-отправка-и-группы).
 
-История обращений этапа 4 принадлежит `entities/order`: public API экспортирует
+История обращений принадлежит `entities/order`: public API экспортирует
 `orderCasesApi`, `useOrderCasesQuery`, `OrderCaseCard`, `getOrderCaseImageGroups`
 и cases keys. Карточка получает известные имена участников и slot изображений;
 не импортирует widget или соседнюю entity. `widgets/orders` собирает карточки,
 приватные галереи и синхронизацию статуса со списком. `OrderImagesSection`
-переиспользует защищённый транспорт этапа 3 для нейтральных изображений заказа,
+переиспользует защищённый транспорт ORDER для нейтральных изображений заказа,
 обращения и отдельного достоверного подтверждения оплаты. Правила запроса,
 идентичности файлов и восстановления описаны в
-[api-and-auth.md](./api-and-auth.md#история-обращений-этап-4).
+[api-and-auth.md](./api-and-auth.md#история-обращений).
 
 Admin-редактор сохраняет последнюю подтверждённую базу связей и смонтированную форму
 при ошибке фонового чтения или mapping. Новые save/restore заблокированы до успешной
@@ -484,20 +322,6 @@ Enter проверяет актуальную строку; если выбра�
 `GlobalStyles`, чтобы его наследовали и MUI portals. Корневой viewport включает
 `viewport-fit=cover`.
 
-## Статус прежних отклонений
-
-Ранее зафиксированные отклонения устранены:
-
-- home, category и search варианты объединены в `widgets/product-catalog`;
-  widget-to-widget dependencies удалены;
-- доменные DTO и image-реализация перенесены в соответствующие entities;
-- auth API, store и hooks перенесены в `entities/session`; `features/auth`
-  содержит сценарный UI без проксирующих реэкспортов из `shared`;
-- Axios отделён от session store через adapter, регистрируемый в app layer.
-
-Автоматическая проверка не заменяет review public API, `@x`-контрактов и
-корневого `app/`. Новые отклонения без архитектурного решения не добавляются.
-
 ## Уход из форм
 
 `AppProviders` устанавливает общий guard из `shared/lib/navigation` для Link,
@@ -524,12 +348,11 @@ MUI Portal размещаются в активном видимом Dialog, в�
 и FocusTrap, в потоке содержимого без перекрытия действий. Закрытие уведомления
 с клавиатуры возвращает focus внутрь Dialog. Вне Dialog используется глобальный
 Snackbar со штатным слоем темы. Доменных зависимостей в `shared/ui` нет.
-Браузерные регрессии и причина изменения — в
-[протоколе P2-1](./backend-plan/stage12-p2-notifications.md).
+Регрессии P2-1 описаны в [Testing](./testing.md#интеграционная-приёмка).
 
 ## Проверки
 
-Steiger 0.8 использует recommended-конфигурацию. Для `fsd/segments-by-purpose`
+Steiger использует recommended-конфигурацию. Для `fsd/segments-by-purpose`
 исключены только каталоги `src/app/providers` (композиция React providers
 приложения) и `src/shared/assets` (существующие логотипы и иконки).
 Это локальное исключение для сложившейся структуры, а не рекомендация создавать
@@ -537,7 +360,7 @@ Steiger 0.8 использует recommended-конфигурацию. Для `f
 Остальные правила в этих каталогах и проверка имён других сегментов сохраняются.
 Прежнее отключение `fsd/insignificant-slice` не изменено.
 
-После кодовых и архитектурных изменений:
+После соответствующих кодовых/архитектурных изменений:
 
 ```bash
 npm run lint
