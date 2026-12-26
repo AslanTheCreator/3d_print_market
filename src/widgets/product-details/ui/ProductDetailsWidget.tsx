@@ -89,7 +89,7 @@ function ProductDetails({
   const { isInitialized, logout } = useAuth();
   const isAuthenticated = useAccessScope().id !== null;
   const [isRefreshing, startRefresh] = useTransition();
-  const { productCard, allImages, failure, isLoading, refetch, isFetching, retryOnServer } = useProductDetails({
+  const { productCard, allImages, galleryAccessRevision, failure, isLoading, refetch, isFetching, retryOnServer } = useProductDetails({
     productId,
     initialProduct,
     initialDataUpdatedAt,
@@ -153,6 +153,6 @@ function ProductDetails({
   }
 
   return productCard ? (
-    <ProductDetailsContent productCard={productCard} allImages={allImages} />
+    <ProductDetailsContent productCard={productCard} allImages={allImages} galleryAccessRevision={galleryAccessRevision} />
   ) : <ProductDetailsSkeleton />;
 }

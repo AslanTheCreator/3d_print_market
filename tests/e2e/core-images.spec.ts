@@ -91,6 +91,44 @@ test("own product list and header share core data; image retry and local paginat
   expect(state.reads["/products/my"]).toBe(1);
 });
 
+test("C02 own product API image keeps one element during access revalidation", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL);
+  state.imageStatus = 200;
+  const api = "http://127.0.0.1:9";
+  await page.route(api + "/images/metadata?*", route => {
+    const ids = new URL(route.request().url()).searchParams.get("ids")!.split(",");
+    return fulfillJson(route, ids.map(id => ({ ...image, id: Number(id), mediumUrl: `${api}/images/${id}/medium` })));
+  });
+  let reads = 0, release: (() => void) | undefined, gate = Promise.resolve();
+  await page.route(api + "/images/77/medium", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    reads++;
+    await gate;
+    return route.fulfill({ contentType: "image/png", body: Buffer.from(image.mediumUrl.split(",")[1], "base64"),
+      headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+  });
+  await page.goto("/dashboard/products");
+  const preview = page.getByRole("img", { name: "Товар Stage 15 1", exact: true });
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await expect(page.getByLabel("Загрузка изображения", { exact: true })).toHaveCount(0);
+  await preview.evaluate(img => Object.assign(window, { c02OwnImage: img }));
+  gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(() => reads).toBe(2);
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByLabel("Загрузка изображения", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => {
+      const img = (window as unknown as { c02OwnImage: HTMLImageElement }).c02OwnImage;
+      return img.isConnected && img.hidden && !img.hasAttribute("src");
+    })).toBe(true);
+  } finally { release?.(); }
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await expect(page.getByLabel("Загрузка изображения", { exact: true })).toHaveCount(0);
+  expect(await preview.evaluate(img => img === (window as unknown as { c02OwnImage: HTMLImageElement }).c02OwnImage)).toBe(true);
+  expect(reads).toBe(2);
+});
+
 for (const width of [393, 1280]) {
 test(`core participant remains editable after avatar failure at ${width}px and retry does not refetch it`, async ({ page, baseURL }) => {
   await page.setViewportSize({ width, height: 800 });

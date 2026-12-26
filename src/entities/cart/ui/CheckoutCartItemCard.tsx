@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { ProductBasket } from "../model/types";
 import { getImageUrl } from "@/shared/lib";
 import { QuantityCounter } from "@/shared/ui/quantity-counter";
-import { ImageFallback } from "@/shared/ui/image-fallback";
+import { ApiImageWithFallback, ImageFallback } from "@/shared/ui/image-fallback";
 
 export type CheckoutAmountState = "loading" | "needsApply" | "error" | "waiting";
 
@@ -147,7 +147,10 @@ export const CheckoutCartItemCard = ({
             "&:hover": { opacity: 0.85 },
           }}
         >
-          {imageSrc ? (
+          {unoptimized ? (
+            <ApiImageWithFallback src={productImageSrc} loading={isImageLoading} alt={name}
+              sizes="(max-width: 599px) 80px, 100px" compact fallbackLabel="Нет фото" />
+          ) : imageSrc ? (
             <>
               {!isImageLoaded && (
                 <Skeleton

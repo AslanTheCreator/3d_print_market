@@ -359,6 +359,175 @@ const imageUrls = (page: Page) => page.evaluate(() => (window as unknown as {
   qaImageUrls: { created: string[]; revoked: string[] };
 }).qaImageUrls);
 
+test("C02 catalog image lifecycle across consecutive access checks", async ({ page, baseURL }) => {
+  await qaCatalog(page, baseURL!);
+  await trackImageUrls(page);
+  let reads = 0, metadata = 0, status = 200, changed = false, networkFailure = false, metadataPresent = true;
+  let gate = deferred(); gate.release();
+  await page.route(api + "/images/metadata?*", route => {
+    if (route.request().method() === "GET") metadata++;
+    return fulfillJson(route, metadataPresent ? qaMetadata.slice(0, 1) : []);
+  });
+  await page.route(api + "/images/77/medium", async route => {
+    if (route.request().method() === "OPTIONS") return qaImageResponse(route);
+    reads++;
+    await gate.promise;
+    if (networkFailure) return route.abort("failed");
+    if (changed && status === 200) return route.fulfill({ contentType: "image/png",
+      body: await sharp({ create: { width: 3, height: 1, channels: 3, background: "red" } }).png().toBuffer(),
+      headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+    return qaImageResponse(route, status);
+  });
+  await page.goto("/catalog/search?query=qa05");
+  const preview = page.getByRole("img", { name: qaImageName, exact: true });
+  const loading = page.getByLabel("Загрузка изображения", { exact: true });
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await expect(loading).toHaveCount(0);
+  const box = await preview.boundingBox();
+  await preview.evaluate(img => {
+    const root = img.parentElement!;
+    const stats = { images: 0, skeletons: 0, loads: 0 };
+    Object.assign(window, { c02Stats: stats, c02FirstImage: img });
+    root.addEventListener("load", event => { if (event.target instanceof HTMLImageElement) stats.loads++; }, true);
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        stats.images += Number(node.matches("img")) + node.querySelectorAll("img").length;
+        const label = '[aria-label="Загрузка изображения"]';
+        stats.skeletons += Number(node.matches(label)) + node.querySelectorAll(label).length;
+      }
+    }).observe(root, { subtree: true, childList: true });
+  });
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const before = reads;
+    const previous = (await preview.getAttribute("src"))!;
+    gate = deferred();
+    try {
+      await focus();
+      await expect.poll(() => reads).toBe(before + 1);
+      await expect(preview).toHaveCount(0);
+      await expect(loading).toBeVisible();
+      await expect.poll(async () => (await imageUrls(page)).revoked).toContain(previous);
+      expect(await page.evaluate(() => {
+        const img = (window as unknown as { c02FirstImage: HTMLImageElement }).c02FirstImage;
+        return { connected: img.isConnected, src: img.getAttribute("src"), hidden: img.hidden };
+      })).toEqual({ connected: true, src: null, hidden: true });
+    } finally { gate.release(); }
+    await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+    await expect(loading).toHaveCount(0);
+    expect(await preview.boundingBox()).toEqual(box);
+    expect(reads).toBe(before + 1);
+  }
+  const lifecycle = await page.evaluate(() => (window as unknown as { c02Stats: object }).c02Stats);
+  expect(lifecycle).toEqual({ images: 0, skeletons: 3, loads: 3 });
+  expect(metadata).toBe(1);
+  console.log("C02 catalog", { reads, metadata, ...lifecycle,
+    created: (await imageUrls(page)).created.length, revoked: (await imageUrls(page)).revoked.length });
+  changed = true;
+  await focus();
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(3);
+  expect(reads).toBe(5);
+  status = 404;
+  await focus();
+  await expect(page.getByText("Изображение недоступно", { exact: true })).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  expect(reads).toBe(6);
+  const urls = await imageUrls(page);
+  expect(new Set(urls.revoked)).toEqual(new Set(urls.created));
+  status = 200;
+  await focus();
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(3);
+  await expect(loading).toHaveCount(0);
+  expect(reads).toBe(7);
+  networkFailure = true;
+  await focus();
+  await expect(page.getByText("Изображение недоступно", { exact: true })).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  expect(reads).toBe(8);
+  networkFailure = false;
+  await focus();
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(3);
+  await expect(loading).toHaveCount(0);
+  expect(reads).toBe(9);
+  await page.getByRole("link", { name: "О нас", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/about$/);
+  await expect.poll(async () => {
+    const urls = await imageUrls(page);
+    return urls.created.every(url => urls.revoked.includes(url));
+  }).toBe(true);
+  metadataPresent = false;
+  await page.goto("/catalog/search?query=qa05");
+  await expect(page.getByText("Изображение недоступно", { exact: true })).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  expect(reads).toBe(9);
+  metadataPresent = true;
+  await page.reload();
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(3);
+  expect(reads).toBe(10);
+});
+
+test("C02 protected detail focus counts variant reads before and after the detail verification", async ({ page, baseURL }) => {
+  await mockSession(page, baseURL!, "adult");
+  await trackImageUrls(page);
+  let details = 0, metadata = 0, variants: string[] = [], allowed = true;
+  let detailGate = deferred(); detailGate.release();
+  await mockProduct(page, async route => { details++; await detailGate.promise; return allowed
+    ? fulfillJson(route, product) : fulfillJson(route, restricted, 403); });
+  await page.route(api + "/images/metadata?*", route => {
+    if (route.request().method() === "GET") metadata++;
+    return fulfillJson(route, qaMetadata.slice(0, 1));
+  });
+  await page.route(/\/images\/77\/(original|medium|thumbnail)$/, route => {
+    if (route.request().method() === "GET") variants.push(new URL(route.request().url()).pathname);
+    return qaImageResponse(route);
+  });
+  await page.goto(protectedPath);
+  const gallery = page.getByTestId("product-gallery");
+  const preview = gallery.getByRole("img", { name: `${protectedName} 1`, exact: true });
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  const initial = { details, metadata, variants: variants.slice() };
+  const before = (await imageUrls(page)).created.length;
+  detailGate = deferred();
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(() => details).toBe(initial.details + 1);
+    await expect(gallery).toHaveCount(0);
+    expect(variants).toEqual(initial.variants);
+    console.log("C02 detail pending", { details, metadata, variants: variants.slice(initial.variants.length) });
+  } finally { detailGate.release(); }
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  expect(variants.slice(initial.variants.length)).toEqual(["/images/77/medium"]);
+  console.log("C02 detail settled", { initial, details, metadata, variants: variants.slice(initial.variants.length),
+    created: (await imageUrls(page)).created.length - before, revoked: (await imageUrls(page)).revoked.length });
+  const afterFocus = { details, variants: variants.slice() };
+  detailGate = deferred();
+  try {
+    await page.context().setOffline(true);
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(gallery).toHaveCount(0);
+    expect(details).toBe(afterFocus.details);
+    expect(variants).toEqual(afterFocus.variants);
+    await page.context().setOffline(false);
+    await expect.poll(() => details).toBe(afterFocus.details + 1);
+    await expect(gallery).toHaveCount(0);
+    expect(variants).toEqual(afterFocus.variants);
+  } finally { detailGate.release(); await page.context().setOffline(false); }
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  expect(variants.slice(afterFocus.variants.length)).toEqual(["/images/77/medium"]);
+  const beforeDenial = variants.length;
+  allowed = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { name: ageTitle })).toBeVisible();
+  await expect(gallery).toHaveCount(0);
+  expect(variants).toHaveLength(beforeDenial);
+  await expect.poll(async () => {
+    const urls = await imageUrls(page);
+    return urls.created.every(url => urls.revoked.includes(url));
+  }).toBe(true);
+});
+
 for (const width of [1280, 393]) {
   test(`QA-05 initial and reload image requests show loading at ${width}px`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -467,10 +636,11 @@ test("QA-05 checkout shows loading instead of missing photo during API thumbnail
   await page.route(api + "/images/metadata?*", route => fulfillJson(route, qaMetadata.slice(0, 1)));
   await page.route(api + "/order/promo/preview", route => fulfillJson(route,
     route.request().method() === "OPTIONS" ? null : checkoutPreviewResponse(route, cart)));
-  const gate = deferred(), started = deferred();
+  await trackImageUrls(page);
+  let gate = deferred(), started = deferred(), reads = 0, status = 200;
   await page.route(api + "/images/77/thumbnail", async route => {
     if (route.request().method() === "OPTIONS") return qaImageResponse(route);
-    started.release(); await gate.promise; return qaImageResponse(route);
+    reads++; started.release(); await gate.promise; return qaImageResponse(route, status);
   });
   await page.goto("/checkout");
   const card = page.getByTestId(`checkout-cart-item-${product.id}`);
@@ -479,7 +649,32 @@ test("QA-05 checkout shows loading instead of missing photo during API thumbnail
     await expect(card.getByLabel("Загрузка изображения", { exact: true })).toBeVisible();
     await expect(card.getByLabel("Нет фото", { exact: true })).toHaveCount(0);
   } finally { gate.release(); }
-  await expect(card.getByRole("img", { name: protectedName, exact: true })).toHaveAttribute("src", /^blob:/);
+  const preview = card.getByRole("img", { name: protectedName, exact: true });
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  await expect(card.getByLabel("Загрузка изображения", { exact: true })).toHaveCount(0);
+  const initialUrl = (await preview.getAttribute("src"))!;
+  await preview.evaluate(img => Object.assign(window, { c02CheckoutImage: img }));
+  gate = deferred(); started = deferred();
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await started.promise;
+    await expect(preview).toHaveCount(0);
+    await expect(card.getByLabel("Загрузка изображения", { exact: true })).toBeVisible();
+    await expect.poll(async () => (await imageUrls(page)).revoked).toContain(initialUrl);
+    expect(await page.evaluate(() => {
+      const img = (window as unknown as { c02CheckoutImage: HTMLImageElement }).c02CheckoutImage;
+      return img.isConnected && img.hidden && !img.hasAttribute("src");
+    })).toBe(true);
+  } finally { gate.release(); }
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  await expect(card.getByLabel("Загрузка изображения", { exact: true })).toHaveCount(0);
+  expect(await preview.evaluate(img => img === (window as unknown as { c02CheckoutImage: HTMLImageElement }).c02CheckoutImage)).toBe(true);
+  expect(reads).toBe(2);
+  status = 404;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(card.getByLabel("Нет фото", { exact: true })).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  expect(reads).toBe(3);
 });
 
 test("QA-05 a static public image stays mounted on focus", async ({ page, baseURL }) => {

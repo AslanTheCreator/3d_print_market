@@ -38,7 +38,7 @@ import {
   getProductPublicPath,
 } from "@/entities/product";
 import { getImageUrl } from "@/shared/lib";
-import { ImageFallback } from "@/shared/ui/image-fallback";
+import { ApiImageWithFallback, ImageFallback } from "@/shared/ui/image-fallback";
 
 interface DeleteProductPayload {
   id: number;
@@ -164,7 +164,10 @@ export const UserProductCard: React.FC<UserProductCardProps> = ({
             backgroundColor: alpha(theme.palette.primary.main, 0.05),
           }}
         >
-          {imageSrc ? (
+          {unoptimized ? (
+            <ApiImageWithFallback src={productImageSrc} loading={isLoading || !!imageMetadataLoading} alt={name}
+              sizes="(max-width: 600px) 50vw, 33vw" />
+          ) : imageSrc ? (
             <>
               {!isImageLoaded && (
                 <ImageFallback loading sx={{ position: "absolute", inset: 0 }} />

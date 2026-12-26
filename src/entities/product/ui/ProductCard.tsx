@@ -17,7 +17,7 @@ import {
 import { Schedule } from "@mui/icons-material";
 import type { Product } from "../model/types";
 import { getImageUrl } from "@/shared/lib";
-import { ImageFallback } from "@/shared/ui/image-fallback";
+import { ApiImageWithFallback, ImageFallback } from "@/shared/ui/image-fallback";
 import { ProductPriceDisplay } from "./ProductPriceDisplay";
 import { PRODUCT_CARD_IMAGE_SIZES } from "../lib/productCardImageSizes";
 import { getProductPublicPath } from "../lib/productPublicPath";
@@ -101,7 +101,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             backgroundColor: alpha(theme.palette.primary.main, 0.04),
           }}
         >
-          {imageSrc ? (
+          {unoptimized ? (
+            <ApiImageWithFallback src={productImageSrc} loading={isLoading} alt={name}
+              sizes={PRODUCT_CARD_IMAGE_SIZES} className="product-card-image" style={{ transition: "transform 0.25s ease" }} />
+          ) : imageSrc ? (
             <>
               {!isImageLoaded && (
                 <ImageFallback loading sx={{ position: "absolute", inset: 0 }} />
@@ -117,7 +120,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 style={{
                   objectFit: "cover",
                   opacity: isImageLoaded ? 1 : 0,
-                  transition: unoptimized ? "transform 0.25s ease" : "opacity 0.3s ease, transform 0.25s ease",
+                  transition: "opacity 0.3s ease, transform 0.25s ease",
                 }}
                 onLoad={() => setLoadedSrc(imageSrc)}
                 onError={() => setFailedSrc(imageSrc)}

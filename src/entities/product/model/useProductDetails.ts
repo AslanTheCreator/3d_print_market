@@ -68,7 +68,7 @@ export const useProductDetails = ({
       : undefined
     : publicFailure;
   const productCard = useSession
-    ? privateQuery.isFetchedAfterMount && privateQuery.isSuccess && !privateQuery.isFetching
+    ? privateQuery.isFetchedAfterMount && privateQuery.isSuccess && privateQuery.fetchStatus === "idle"
       ? privateQuery.data : undefined
     : publicFailure ? undefined : publicQuery.data;
 
@@ -106,6 +106,9 @@ export const useProductDetails = ({
   return {
     productCard,
     allImages,
+    galleryAccessRevision: useSession && productCard
+      ? queryClient.getQueryState(scope.key(productKeys.detail(id ?? 0)))?.dataUpdateCount
+      : undefined,
     failure,
     isLoading: (needsSession && !authReady) || (!failure && !productCard),
     refetch: query.refetch,

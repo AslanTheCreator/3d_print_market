@@ -17,6 +17,7 @@ import { buildCategoryPath } from "@/entities/category";
 import { useFavoritesChecks } from "@/entities/favorite";
 import type { ProductDetail } from "@/entities/product";
 import { useAuth } from "@/entities/session";
+import { ParentImageRecheckContext } from "@/shared/lib/image";
 import { AddToCartButton } from "@/features/add-to-cart";
 import { FavoriteButton } from "@/features/toggle-favorite";
 import {
@@ -59,6 +60,7 @@ const LazyRelatedProducts = dynamic(
 interface ProductDetailsContentProps {
   productCard: ProductDetail;
   allImages: ImageGalleryImage[];
+  galleryAccessRevision?: number;
 }
 
 interface ProductPriceSectionProps {
@@ -271,6 +273,7 @@ function ProductPurchaseAction({
 export function ProductDetailsContent({
   productCard,
   allImages,
+  galleryAccessRevision,
 }: ProductDetailsContentProps) {
   const router = useRouter();
   const { isAuthenticated } = useAuth();
@@ -375,11 +378,13 @@ export function ProductDetailsContent({
             }}
           >
             <Box sx={{ position: { lg: "sticky" }, top: { lg: 24 } }}>
-              <ImageGallery
-                images={allImages}
-                alt={productCard.name}
-                imageSizes="(max-width: 599px) 100vw, (max-width: 1375px) calc(100vw - 64px), 840px"
-              />
+              <ParentImageRecheckContext.Provider key={galleryAccessRevision} value={galleryAccessRevision !== undefined}>
+                <ImageGallery
+                  images={allImages}
+                  alt={productCard.name}
+                  imageSizes="(max-width: 599px) 100vw, (max-width: 1375px) calc(100vw - 64px), 840px"
+                />
+              </ParentImageRecheckContext.Provider>
             </Box>
           </Box>
 

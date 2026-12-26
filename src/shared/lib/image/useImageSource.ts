@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { accessQueryKey, readWithAccess, useAccessScope } from "../query/privateScope";
 import { isApiImageSource, readApiImage } from "./apiImage";
@@ -12,10 +12,15 @@ export function resetApiImages(client: QueryClient) {
 
 type ImageSourceStatus = "loading" | "refreshing" | "ready" | "missing" | "error";
 
+// Only a parent that hides its subtree during every access check and remounts it
+// after every successful check may own focus/reconnect revalidation of the images.
+export const ParentImageRecheckContext = createContext(false);
+
 export function useImageSource(source: string | null | undefined) {
   const rawSource = source || undefined;
   const apiSource = isApiImageSource(rawSource) ? rawSource : undefined;
   const scope = useAccessScope();
+  const parentRechecks = useContext(ParentImageRecheckContext);
   const accessReady = scope.ready && !scope.signal.aborted && (scope.id === null || scope.isCurrent());
   const query = useQuery({
     queryKey: accessQueryKey(scope, ["apiImage", apiSource]),
@@ -27,7 +32,9 @@ export function useImageSource(source: string | null | undefined) {
     staleTime: 0,
     gcTime: 0,
     retry: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: !parentRechecks,
+    refetchOnReconnect: !parentRechecks,
+    ...(parentRechecks && { refetchOnMount: "always" }),
   });
   // Every API variant can become restricted after a category change. A paused or
   // running access check cannot authorize the previously received bytes.
