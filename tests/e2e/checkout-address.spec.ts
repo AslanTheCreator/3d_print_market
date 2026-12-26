@@ -721,4 +721,24 @@ test.describe("checkout address creation", () => {
     expect(controller.postRequests).toEqual([newAddressInput]);
     await expectOrderPayload(page, controller);
   });
+
+  test("C03 saved address is selectable by keyboard at a mobile viewport", async ({ context, page, baseURL }) => {
+    await page.setViewportSize({ width: 393, height: 727 });
+    await authenticate(context, baseURL);
+    const controller = await setupCheckoutApi(page, [existingAddress, createdAddress]);
+    await openCheckout(page, false);
+    const first = page.getByRole("radio", { name: `Выбрать адрес: ${existingAddress.fullAddress}` });
+    const second = page.getByRole("radio", { name: `Выбрать адрес: ${createdAddress.fullAddress}` });
+    await first.focus();
+    await page.keyboard.press("Space");
+    await expect(first).toBeChecked();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeChecked();
+    await expect(first).not.toBeChecked();
+    const target = await second.boundingBox();
+    expect(target!.width).toBeGreaterThanOrEqual(44);
+    expect(target!.height).toBeGreaterThanOrEqual(44);
+    await expectOrderPayload(page, controller);
+    expect(controller.postRequests).toHaveLength(0);
+  });
 });

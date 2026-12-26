@@ -142,8 +142,13 @@ for (const width of [393, 1440]) {
       const before = await position();
       const stable = async (deliveryChanged = false) => {
         const current = await position();
-        for (const key of ["x", "y", "summaryY"] as const) expect(Math.abs(current[key] - before[key]), key).toBeLessThanOrEqual(1);
-        if (!deliveryChanged) expect(Math.abs(current.totalY - before.totalY), "totalY").toBeLessThanOrEqual(1);
+        for (const key of ["x", "y"] as const) expect(Math.abs(current[key] - before[key]), key).toBeLessThanOrEqual(1);
+        // C03 removes the permanently reserved promo and discount areas. Quantity-only
+        // changes must still preserve the amount anchors; promo content can grow naturally.
+        const promoContent = await page.getByRole("button", { name: /^(Применить|Убрать|Повторить расчёт)$/ }).count() > 0;
+        const discountVisible = await page.getByTestId("checkout-summary-discount").count() > 0;
+        expect(Math.abs(current.summaryY - before.summaryY), "summaryY").toBeLessThanOrEqual(promoContent ? 144 : 1);
+        if (!deliveryChanged) expect(Math.abs(current.totalY - before.totalY), "totalY").toBeLessThanOrEqual(promoContent || discountVisible ? 216 : 1);
         await expectNoOverflow(page);
       };
       const code = page.getByRole("textbox", { name: "Промокод" });
@@ -357,4 +362,31 @@ test("delivery distinguishes loading, retry and missing methods from free pickup
   await expect(seller.getByText("Бесплатно", { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 800 });
   await expectNoOverflow(page);
+});
+
+test("C03 comparable checkout layout", async ({ page, baseURL }, testInfo) => {
+  const state = await setup(page, baseURL);
+  state.cart = [cartItem(1, 10)];
+  state.transfers[10] = [state.transfers[10][0]];
+  await page.route("**/address", route => reply(route, []));
+  await page.goto("/checkout", { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("checkout-summary-products-total")).toContainText("25 980");
+  await expect(page.getByText("У вас пока нет сохраненных адресов")).toBeVisible();
+  const summary = page.getByRole("heading", { name: "Ваш заказ" }).locator("../..");
+  const address = page.getByRole("heading", { name: "Адрес доставки" }).locator("..");
+  for (const width of [1440, 393]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoOverflow(page);
+    const summarySize = await summary.boundingBox();
+    const addressSize = await address.boundingBox();
+    console.log(`C03 ${width}: summary height=${summarySize?.height}, address height=${addressSize?.height}`);
+    expect(summarySize!.height).toBeLessThan(500);
+    expect(await page.getByRole("button", { name: "Применить", exact: true }).count()).toBe(0);
+    expect(await page.getByTestId("checkout-summary-discount").count()).toBe(0);
+    await summary.screenshot({ path: testInfo.outputPath(`summary-${width}.png`) });
+    if (width === 393) {
+      expect(addressSize!.height).toBeLessThan(220);
+      await address.screenshot({ path: testInfo.outputPath("address-393.png") });
+    }
+  }
 });

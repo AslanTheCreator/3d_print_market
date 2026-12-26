@@ -21,7 +21,7 @@ async function reply(route: Route, body: unknown, status = 200) {
     headers: {
       "access-control-allow-origin": "*",
       "access-control-allow-headers": "authorization,content-type,x-checkout-quote,idempotency-key,x-promo-code,x-refresh-token",
-      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
     },
     json: route.request().method() === "OPTIONS" ? undefined : body,
   });
@@ -598,7 +598,7 @@ test("aborted IndexedDB reserve blocks every BOOKED until a successful write", a
 });
 
 test("failed receipt cleanup cannot create a new UUID after reload", async ({ page, context, baseURL }) => {
-  await fixture(context, page, baseURL!);
+  const state = await fixture(context, page, baseURL!);
   await page.addInitScript(() => {
     const original = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, key) {
@@ -614,6 +614,7 @@ test("failed receipt cleanup cannot create a new UUID after reload", async ({ pa
   await page.route(apiUrl + "/order/BOOKED", route => {
     if (route.request().method() === "OPTIONS") return reply(route, undefined);
     posts.push(requestSnapshot(route));
+    state.complete();
     return reply(route, [101, 102]);
   });
   await ready(page);
@@ -632,13 +633,184 @@ test("failed receipt cleanup cannot create a new UUID after reload", async ({ pa
   expect((await readJournal(page))[0].entry).toEqual({ kind: "empty" });
 });
 
-test("confirmed checkout result is cleared on remote logout and a different buyer login", async ({ page, context, baseURL }) => {
+test("C03 reads the new cart after journal completion and clears the previous promo", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  const neighbor = await context.newPage();
+  await fixture(context, neighbor, baseURL!);
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "attempts" && value?.entry?.kind === "empty") {
+        const invoke = this.transaction.oncomplete;
+        this.transaction.oncomplete = function (event) {
+          (window as PausedWindow).releaseCheckoutCommit = () => invoke?.call(this, event);
+        };
+      }
+      return put.call(this, value, key);
+    };
+  });
+  let serverCart = [...cart];
+  let booked = false;
+  let controlReads = 0;
+  const previews: unknown[] = [];
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  const concurrentWrites: string[] = [];
+  await neighbor.route(apiUrl + "/basket?productId=*", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    const url = new URL(route.request().url());
+    concurrentWrites.push(`${route.request().method()} ${url.search}`);
+    const line = cart.find(item => item.product.id === Number(url.searchParams.get("productId")))!;
+    serverCart = [...serverCart.filter(item => item.product.id !== line.product.id), { ...line, count: Number(url.searchParams.get("count")) }];
+    return reply(route, null);
+  });
+  await neighbor.goto("/contacts", { waitUntil: "domcontentloaded" });
+  await page.route(apiUrl + "/basket/find", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    if (booked) controlReads++;
+    return reply(route, serverCart);
+  });
+  await page.route(apiUrl + "/order/promo/preview", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    const input = route.request().postDataJSON();
+    previews.push(input);
+    const result = checkoutPreviewResponse(route, serverCart);
+    if (input.code) {
+      Object.assign(result, { code: "FIGURE500", sellerId: 10, currency: "RUB", eligibleGoodsAmount: "2000.00", discountAmount: "500.00", quote: "promo-A" });
+      Object.assign(result.items[0], { discountAmount: "500.00", goodsAmount: "1500.00" });
+    }
+    return reply(route, result);
+  });
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    booked = true;
+    serverCart = [cart[0]];
+    return reply(route, [101]);
+  });
+  await ready(page);
+  await page.getByTestId("checkout-cart-item-2").getByRole("checkbox").uncheck();
+  const code = page.getByRole("textbox", { name: "Промокод" });
+  await code.fill("figure500");
+  await page.getByRole("button", { name: "Применить", exact: true }).click();
+  await expect(page.getByTestId("checkout-summary-discount")).toHaveText("500 ₽");
+  await submit(page).click();
+  try {
+    await expect.poll(() => page.evaluate(() => !!(window as PausedWindow).releaseCheckoutCommit)).toBe(true);
+    await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toBeVisible();
+    await expect(submit(page)).toHaveCount(0);
+    // The booked product is re-added and an excluded product changes while the
+    // original tab is still completing its journal transaction.
+    const statuses = await neighbor.evaluate(async ({ apiUrl, token }) => {
+      const headers = { Authorization: `Bearer ${token}` };
+      const added = await fetch(`${apiUrl}/basket?productId=1&count=2`, { method: "POST", headers });
+      const changed = await fetch(`${apiUrl}/basket?productId=2&count=3`, { method: "PUT", headers });
+      return [added.status, changed.status];
+    }, { apiUrl, token: checkoutFixtureToken(owner) });
+    expect(statuses).toEqual([200, 200]);
+    expect(concurrentWrites).toEqual(["POST ?productId=1&count=2", "PUT ?productId=2&count=3"]);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ code: "FIGURE500", quote: "promo-A" });
+  } finally {
+    await page.evaluate(() => (window as PausedWindow).releaseCheckoutCommit?.());
+  }
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 1");
+  await expect(page.getByTestId("checkout-cart-item-2").getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByTestId("checkout-cart-item-2").getByRole("group", { name: /Количество товара/ })).toContainText("3");
+  await expect(page.getByTestId("checkout-cart-item-1").getByRole("checkbox")).toBeChecked();
+  await expect(code).toHaveValue("");
+  await expect(page.getByTestId("checkout-summary-discount")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-summary-products-total")).toHaveText("4 000 ₽");
+  await expect(submit(page)).toBeEnabled();
+  expect(previews.at(-1)).toEqual({ items: [{ productId: 1, count: 2 }] });
+  expect(controlReads).toBeGreaterThan(0);
+  expect(posts).toHaveLength(1);
+
+  // A later booking from the other tab has its own recovery flow.
+  const nextPosts: ReturnType<typeof requestSnapshot>[] = [];
+  await neighbor.route(apiUrl + "/basket/find", route => reply(route, serverCart));
+  await neighbor.route(apiUrl + "/order/promo/preview", route => reply(route,
+    route.request().method() === "OPTIONS" ? undefined : checkoutPreviewResponse(route, serverCart)));
+  await neighbor.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    nextPosts.push(requestSnapshot(route));
+    return route.abort("failed");
+  });
+  await ready(neighbor);
+  await submit(neighbor).click();
+  await expect(page.getByRole("heading", { name: "Результат оформления неизвестен" })).toBeVisible();
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toBeVisible();
+  await expect(submit(page)).toHaveCount(0);
+  expect(nextPosts).toHaveLength(1);
+  expect(nextPosts[0].key).not.toBe(posts[0].key);
+  expect(posts).toHaveLength(1);
+});
+
+test("C03 confirmed partial receipt with a failed journal stays blocked until local reconciliation", async ({ page, context, baseURL }) => {
+  await fixture(context, page, baseURL!);
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    let fail = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (fail && this.name === "attempts" && value?.entry?.kind === "empty") {
+        fail = false;
+        this.transaction.abort();
+        return {} as IDBRequest<IDBValidKey>;
+      }
+      return put.call(this, value, key);
+    };
+  });
+  let serverCart = [...cart];
+  const posts: ReturnType<typeof requestSnapshot>[] = [];
+  await page.route(apiUrl + "/basket/find", route => reply(route, serverCart));
+  await page.route(apiUrl + "/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return reply(route, undefined);
+    posts.push(requestSnapshot(route));
+    serverCart = [cart[0]];
+    return reply(route, [101]);
+  });
+  await ready(page);
+  await page.getByTestId("checkout-cart-item-2").getByRole("checkbox").uncheck();
+  await submit(page).click();
+  await expect(page.getByText("Заказы оформлены. Не удалось завершить запись о попытке в браузере.")).toBeVisible();
+  await expect(page.getByTestId("checkout-success")).toBeVisible();
+  await expect(submit(page)).toHaveCount(0);
+  expect((await readJournal(page))[0].entry.kind).toBe("pending");
+  await page.getByRole("button", { name: "Перейти к сверке" }).click();
+  await page.getByRole("button", { name: "Повторить исходную попытку" }).click();
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 1");
+  await expect(page.getByTestId("checkout-cart-item-1")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-cart-item-2").getByRole("checkbox")).not.toBeChecked();
+  expect(posts).toHaveLength(1);
+  expect((await readJournal(page))[0].entry).toEqual({ kind: "empty" });
+});
+
+for (const timing of ["after control read", "during control read"] as const) {
+test(`confirmed checkout result is cleared on remote logout and a different buyer login ${timing}`, async ({ page, context, baseURL }) => {
   const state = await fixture(context, page, baseURL!);
   const neighbor = await context.newPage();
   const neighborState = await fixture(context, neighbor, baseURL!);
   await neighbor.setViewportSize({ width: 393, height: 727 });
   await neighbor.goto("/dashboard/purchase", { waitUntil: "domcontentloaded" });
   let posts = 0;
+  let controlReads = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  if (timing === "during control read") {
+    await page.route(apiUrl + "/basket/find", async route => {
+      if (route.request().method() === "OPTIONS") return reply(route, undefined);
+      if (!posts) return reply(route, cart);
+      if (route.request().headers().authorization === `Bearer ${checkoutFixtureToken(owner)}`) {
+        controlReads++;
+        await gate;
+        try { await reply(route, [cart[0]]); } catch { /* The ended scope can abort its request. */ }
+        return;
+      }
+      return reply(route, []);
+    });
+  }
   await page.route(apiUrl + "/order/BOOKED", route => {
     if (route.request().method() === "OPTIONS") return reply(route, undefined);
     posts++;
@@ -648,7 +820,12 @@ test("confirmed checkout result is cleared on remote logout and a different buye
   await ready(page);
   await submit(page).click();
   await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 2");
-  await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toHaveCount(0);
+  if (timing === "during control read") {
+    await expect.poll(() => controlReads).toBeGreaterThan(0);
+    await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toBeVisible();
+  } else {
+    await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toHaveCount(0);
+  }
   const documentTime = await page.evaluate(() => performance.timeOrigin);
   await neighbor.bringToFront();
   await neighbor.getByRole("button", { name: "Открыть меню разделов профиля" }).click();
@@ -664,11 +841,14 @@ test("confirmed checkout result is cleared on remote logout and a different buye
   await neighbor.getByLabel(/^Пароль/).fill("fixture-password");
   await neighbor.getByRole("button", { name: "Войти", exact: true }).click();
   expect(await (await profile).json()).toMatchObject({ id: owner + 1 });
+  release();
   await expect(page.getByRole("heading", { name: "Корзина пуста" })).toBeVisible();
+  await expect(page.getByTestId("checkout-cart-item-2")).toHaveCount(0);
   await expect(page.getByTestId("checkout-success")).toHaveCount(0);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
   expect(posts).toBe(1);
 });
+}
 
 test("lost snapshot retains its reference for manual verification without a booking replay", async ({ page, context, baseURL }) => {
   await fixture(context, page, baseURL!);

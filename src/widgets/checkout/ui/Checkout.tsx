@@ -2,7 +2,6 @@
 
 import React, {
   useEffect,
-  useMemo,
   useState,
 } from "react";
 import { Typography, Alert, Button, Stack } from "@mui/material";
@@ -10,7 +9,6 @@ import { alpha } from "@mui/material/styles";
 import { useRouter } from "next/navigation";
 import {
   useOrderCreateSubmit,
-  type CheckoutResult,
 } from "@/features/order-create";
 import { useCartProducts, useCartQuantityStore } from "@/entities/cart";
 import { useProfileUser } from "@/entities/user";
@@ -35,7 +33,6 @@ const Checkout = () => {
     isLoading: isCartLoading,
     isError: isCartError,
     isFetching: isCartFetching,
-    dataUpdatedAt: cartUpdatedAt,
     refetch: refetchCart,
   } = useCartProducts({ forceRefetchOnMount: true });
   const {
@@ -49,17 +46,10 @@ const Checkout = () => {
     const sync = syncStates[productId];
     return sync?.checkout?.settled && cartItems?.find(item => item.product.id === productId)?.count !== quantity;
   });
-  const [completed, setCompleted] = useState<{ ids: Set<number>; cartUpdatedAt: number }>();
-  const checkoutCartItems = useMemo(
-    () =>
-      (cartItems ?? []).filter(
-        (item) => completed?.cartUpdatedAt !== cartUpdatedAt || !completed.ids.has(item.product.id),
-      ),
-    [cartItems, cartUpdatedAt, completed],
-  );
+  const checkoutCartItems = cartItems ?? [];
 
   const checkoutState = useCheckoutState({
-    cartItems: checkoutCartItems,
+    cartItems,
     currentUserId: currentUser?.id,
     isLoadingCurrentUser,
     isCurrentUserError,
@@ -68,11 +58,6 @@ const Checkout = () => {
   });
 
   const [resultDialogOpen, setResultDialogOpen] = useState(false);
-  const handleSuccess = (result: CheckoutResult) => {
-    if (result.success.length > 0) {
-      setCompleted({ cartUpdatedAt, ids: new Set(result.success.filter(order => !order.cartItemChanged).map(order => order.productId)) });
-    }
-  };
   const handleError = () => {
     setResultDialogOpen(true);
   };
@@ -82,7 +67,7 @@ const Checkout = () => {
       previewEnabled: !isCartFetching && !isCartError,
       cartItems: checkoutState.selectedItems,
       checkoutState,
-      onSuccess: handleSuccess,
+      onSuccess: () => setResultDialogOpen(false),
       onError: handleError,
     });
 
@@ -117,30 +102,40 @@ const Checkout = () => {
   }
 
   const result = booking.submitResult;
-  if (result && result.successCount > 0 && result.successCount === result.totalCount) {
-    const hasRemaining = checkoutCartItems.length > 0 || unconfirmedEdits.length > 0;
-    const cartPending = booking.isSubmitting || isCartFetching || isCartLoading;
+  const confirmed = result && result.successCount > 0 && result.successCount === result.totalCount;
+  if (confirmed && !booking.canContinueAfterSuccess) {
+    const cartPending = booking.isSubmitting || booking.cartRead === "pending";
     return <OrderSuccessState
       orderCount={result.successCount}
       hasPrepayment={result.success.some(order => order.hasPrepayment)}
       onGoToOrders={handleGoToOrders}
       onGoHome={handleGoHome}
-      onReturnToCart={!cartPending && hasRemaining ? booking.clearResult : undefined}
-      notice={(cartPending || isCartError || booking.message || booking.recovery) && <Stack spacing={1} sx={{ width: "100%", textAlign: "left" }}>
+      onReturnToCart={!cartPending && booking.cartRead === "empty" && !booking.recovery && !booking.message && unconfirmedEdits.length > 0 ? booking.clearResult : undefined}
+      notice={(cartPending || booking.cartRead === "failed" || booking.message || booking.recovery) && <Stack spacing={1} sx={{ width: "100%", textAlign: "left" }}>
         {cartPending && <Alert severity="info" role="status">Обновляем корзину. Заказы уже подтверждены.</Alert>}
-        {isCartError && <Alert severity="warning" action={<Button color="inherit" disabled={cartPending}
-          onClick={() => void refetchCart()}>Обновить</Button>}>
+        {booking.cartRead === "failed" && <Alert severity="warning" action={<Button color="inherit" disabled={cartPending} sx={{ minHeight: 44 }}
+          onClick={() => void booking.retryCartRead()}>Обновить</Button>}>
           Не удалось обновить корзину после оформления.
         </Alert>}
-        {booking.message && <Alert severity="warning" action={<Button color="inherit" disabled={booking.isSubmitting}
+        {booking.message && <Alert severity="warning" action={<Button color="inherit" disabled={cartPending} sx={{ minHeight: 44 }}
           onClick={booking.reloadJournal}>Проверить</Button>}>{booking.message}</Alert>}
-        {booking.recovery && !booking.isSubmitting && <Alert severity="warning" action={<Button color="inherit"
+        {booking.recovery && !booking.isSubmitting && <Alert severity="warning" action={<Button color="inherit" disabled={cartPending} sx={{ minHeight: 44 }}
           onClick={booking.clearResult}>Перейти к сверке</Button>}>
           Запись о попытке оформления требует сверки.
         </Alert>}
       </Stack>}
     />;
   }
+
+  const successNotice = confirmed && booking.canContinueAfterSuccess && (
+    <Alert severity="success" role="status" sx={{ mb: 2, alignItems: "center" }}
+      action={<Button color="inherit" sx={{ minHeight: 44 }} onClick={handleGoToOrders}>Мои покупки</Button>}>
+      <Typography data-testid="checkout-success-count">Оформлено заказов: {result.successCount}</Typography>
+      {result.success.some(order => order.hasPrepayment) && (
+        <Typography variant="body2">Для заказа с предоплатой продавец сначала подтвердит заказ. Внесите предоплату на следующем этапе.</Typography>
+      )}
+    </Alert>
+  );
 
   if (booking.recovery && !booking.isSubmitting) {
     return <CheckoutRecovery key={booking.recovery.key ?? booking.recovery.reason}
@@ -188,7 +183,7 @@ const Checkout = () => {
 
   if (checkoutCartItems.length === 0 && !draftNotice && !booking.message) {
     return (
-      <><EmptyPageState
+      <>{successNotice}<EmptyPageState
         icon={
           <ShoppingCartOutlined
             sx={{
@@ -239,6 +234,7 @@ const Checkout = () => {
       </Typography>
 
       {draftNotice}
+      {successNotice}
       {booking.message && (
         <Alert severity="warning" action={<Button color="inherit" onClick={booking.reloadJournal}>Проверить</Button>}>
           {booking.message}

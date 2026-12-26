@@ -54,20 +54,23 @@ export function useOrderCreateSubmit({
 }: UseOrderCreateSubmitProps) {
   const scope = usePrivateScope();
   const client = useQueryClient();
-  const syncAfterSubmit = useOrderCreateSideEffects();
+  const { readCart, syncAfterSubmit } = useOrderCreateSideEffects();
   const [actor, setActor] = useState<CheckoutActor>();
   const [journal, setJournal] = useState<JournalRow>();
   const [previewRevision, setPreviewRevision] = useState<string>();
   const [sessionChanged, setSessionChanged] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<CheckoutResult | null>(null);
+  const [cartRead, setCartRead] = useState<"pending" | "failed" | "empty" | "remaining">();
+  const [continuedResult, setContinuedResult] = useState<CheckoutResult | null>(null);
   const [message, setMessage] = useState<string>();
   const [reload, setReload] = useState(0);
   const running = useRef(false);
   const mounted = useRef(false);
   const observedJournal = useRef<JournalRow>(undefined);
+  const cartReadUnconfirmed = cartRead === "pending" || cartRead === "failed";
   const preview = useCheckoutPreview(cartItems, actor,
-    previewEnabled && journal?.entry.kind === "empty" && !isSubmitting, previewRevision);
+    previewEnabled && journal?.entry.kind === "empty" && !isSubmitting && !cartReadUnconfirmed, previewRevision);
   const latest = useRef({ quote: preview.quote, onSuccess, onError, preview });
   useLayoutEffect(() => {
     latest.current = { quote: preview.quote, onSuccess, onError, preview };
@@ -127,11 +130,9 @@ export function useOrderCreateSubmit({
           setJournal(undefined);
           setPreviewRevision(undefined);
           checkingCart = true;
-          const cartQuery = { queryKey: scope.key(cartKeys.all), exact: true };
-          await client.cancelQueries(cartQuery);
+          const items = await readCart(isCurrent);
           if (!isCurrent()) return;
-          await client.invalidateQueries(cartQuery, { throwOnError: true });
-          if (!isCurrent()) return;
+          if (items === undefined) throw new Error(storageError);
           void syncAfterSubmit([], binding.isCurrent, false);
         }
 
@@ -164,9 +165,24 @@ export function useOrderCreateSubmit({
       window.removeEventListener("storage", refresh);
       window.removeEventListener("focus", focus);
     };
-  }, [buyerId, scope, reload, syncAfterSubmit, client]);
+  }, [buyerId, scope, reload, readCart, syncAfterSubmit]);
 
-  const ready = !!(actor && journal?.entry.kind === "empty" && actor.id === buyerId && preview.quote);
+  const ready = !!(actor && journal?.entry.kind === "empty" && actor.id === buyerId && preview.quote && !cartReadUnconfirmed && !isSubmitting);
+
+  async function retryCartRead() {
+    if (running.current || cartRead !== "failed" || !actor?.isCurrent()) return;
+    running.current = true;
+    setCartRead("pending");
+    const isCurrent = () => actor.isCurrent() && scope.isCurrent();
+    try {
+      const items = await readCart(isCurrent);
+      if (mounted.current && isCurrent()) {
+        setCartRead(items === undefined ? "failed" : items.length ? "remaining" : "empty");
+      }
+    } finally {
+      running.current = false;
+    }
+  }
 
   function makeSnapshot(quote: CheckoutQuote) {
     const key = scope.key(cartKeys.all);
@@ -212,6 +228,10 @@ export function useOrderCreateSubmit({
 
     running.current = true;
     setMessage(undefined);
+    if (action === "submit") {
+      setSubmitResult(null);
+      setCartRead(undefined);
+    }
     setIsSubmitting(true);
     const isCurrent = () => actor.isCurrent() && scope.isCurrent();
     const publish = (row: JournalRow) => {
@@ -302,9 +322,11 @@ export function useOrderCreateSubmit({
           ...position, status: "success" as const, orderId: response[index],
         }));
         const confirmedResult = { success: confirmedOrders, failed: [], successCount: confirmedOrders.length, totalCount: confirmedOrders.length };
-        const cartKey = scope.key(cartKeys.all);
-        const oldUpdateCount = client.getQueryState(cartKey)?.dataUpdateCount;
-        const synchronization = syncAfterSubmit(products, isCurrent);
+        if (mounted.current && isCurrent()) {
+          setCartRead("pending");
+          setSubmitResult(confirmedResult);
+        }
+        const synchronization = syncAfterSubmit(products, isCurrent, false);
         let settled = false;
         try {
           publish(await changeCheckout(row, { kind: "empty" }, isCurrent));
@@ -314,22 +336,28 @@ export function useOrderCreateSubmit({
           if (mounted.current && isCurrent()) setMessage("Заказы оформлены. Не удалось завершить запись о попытке в браузере.");
         }
         // A verified receipt is independent of the later cart and purchase reads.
-        if (mounted.current && isCurrent()) setSubmitResult(confirmedResult);
         await synchronization;
+        // Read after journal settlement and other invalidations, so a change made
+        // during either step belongs to the new cart instead of the old receipt.
+        const refreshedCart = await readCart(isCurrent);
         if (!isCurrent()) return true;
         const cart = useCartQuantityStore.getState();
-        const refreshedCart = client.getQueryState<ProductBasket[]>(cartKey);
-        const freshRead = refreshedCart?.status === "success" && refreshedCart.dataUpdateCount !== oldUpdateCount;
+        const latestCart = client.getQueryData<ProductBasket[]>(scope.key(cartKeys.all));
         const success = confirmedOrders.map(position => {
-          const reappeared = freshRead && refreshedCart.data?.some(item => item.product.id === position.productId);
-          const remove = settled && snapshot !== undefined && !reappeared;
+          const remove = settled && snapshot !== undefined && refreshedCart !== undefined &&
+            !refreshedCart.some(item => item.product.id === position.productId) &&
+            !latestCart?.some(item => item.product.id === position.productId);
           const cleaned = cart.finishCheckout(position.productId, remove, stored.key);
           return {
             ...position,
             cartItemChanged: remove ? !cleaned : useCartQuantityStore.getState().items.some(item => item.productId === position.productId),
           };
         });
-        if (mounted.current) latest.current.preview.resetConfirmation();
+        if (mounted.current) {
+          latest.current.preview.remove();
+          latest.current.preview.resetConfirmation();
+          setCartRead(refreshedCart === undefined ? "failed" : refreshedCart.length ? "remaining" : "empty");
+        }
         inform({ success, failed: [], successCount: success.length, totalCount: success.length }, true);
         return true;
       });
@@ -346,13 +374,21 @@ export function useOrderCreateSubmit({
   const pendingKey = entry?.kind === "pending" ? pendingCheckoutKey(entry) : undefined;
   const recovery = entry?.kind === "review" ? entry :
     entry?.kind === "pending" ? { key: pendingKey, reason: isRecoverable(entry.snapshot, pendingKey) ? "retry" as const : "missing" as const } : undefined;
+  const canContinue = cartRead === "remaining" && entry?.kind === "empty" && !isSubmitting && !message;
+  // Once this receipt has returned to the cart, a later journal change belongs
+  // to the next checkout and must use its normal recovery or readiness flow.
+  if (continuedResult !== submitResult && (canContinue || continuedResult !== null)) {
+    setContinuedResult(canContinue ? submitResult : null);
+  }
   return {
-    preview, ready, recovery, isSubmitting, submitResult, message, sessionChanged,
+    preview, ready, recovery, isSubmitting, submitResult, cartRead, message, sessionChanged,
+    canContinueAfterSuccess: submitResult !== null && (canContinue || continuedResult === submitResult),
+    retryCartRead,
     isCheckingJournal: !journal && !message,
     handleSubmit: () => run("submit"),
     retry: () => run("retry"),
     resolve: () => run("resolve"),
     reloadJournal: () => setReload(value => value + 1),
-    clearResult: () => setSubmitResult(null),
+    clearResult: () => { setSubmitResult(null); setCartRead(undefined); },
   };
 }

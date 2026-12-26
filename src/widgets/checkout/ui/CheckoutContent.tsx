@@ -51,7 +51,7 @@ export const CheckoutContent: React.FC<CheckoutContentProps> = ({
     <Grid container spacing={3}>
       {/* Левая колонка - основной контент */}
       <Grid item xs={12} lg={8}>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: { xs: 2, sm: 3 } }}>
           <FormControl component="fieldset" disabled={isSubmitting}>
             <FormLabel component="legend" id={deliveryLabelId}>Способ оформления доставки</FormLabel>
             <RadioGroup

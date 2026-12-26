@@ -13,6 +13,7 @@ export {
   useAddToCart,
   useRemoveFromCart,
   useUpdateCartQuantity,
+  enqueueCartRefresh,
 } from "./model/useCartMutations";
 export type {
   UpdateCartQuantityVariables,

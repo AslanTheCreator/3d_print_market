@@ -8,6 +8,7 @@ import {
 
 interface AddressSelectorSkeletonProps {
   count?: number;
+  compact?: boolean;
   showRadio?: boolean;
   showEditButton?: boolean;
   showDeleteButton?: boolean;
@@ -16,6 +17,7 @@ interface AddressSelectorSkeletonProps {
 
 export const AddressSelectorSkeleton = ({
   count = 3,
+  compact = false,
   showRadio = true,
   showEditButton = false,
   showDeleteButton = false,
@@ -23,16 +25,16 @@ export const AddressSelectorSkeleton = ({
 }: AddressSelectorSkeletonProps) => (
   <FormControl component="fieldset" fullWidth aria-busy="true">
     {showRadio && (
-      <Skeleton variant="text" width={220} height={28} sx={{ mb: 2 }} />
+      <Skeleton variant="text" width={220} height={28} sx={{ mb: compact ? 1 : 2 }} />
     )}
 
-    <Stack spacing={2}>
+    <Stack spacing={compact ? 1 : 2}>
       {Array.from({ length: count }).map((_, index) => (
         <Card key={index} variant="outlined" sx={{ borderWidth: 2 }}>
           <CardContent
             sx={{
-              p: { xs: 2, sm: 2.5 },
-              "&:last-child": { pb: { xs: 2, sm: 2.5 } },
+              p: { xs: compact ? 1 : 2, sm: 2.5 },
+              "&:last-child": { pb: { xs: compact ? 1 : 2, sm: 2.5 } },
             }}
           >
             <Stack direction="row" spacing={2} alignItems="flex-start">
@@ -72,8 +74,8 @@ export const AddressSelectorSkeleton = ({
     {showAddButton && (
       <Skeleton
         variant="rounded"
-        height={42}
-        sx={{ mt: 3, width: { xs: "100%", sm: 220 } }}
+        height={compact ? 44 : 42}
+        sx={{ mt: compact ? 1 : 3, width: { xs: "100%", sm: 220 } }}
       />
     )}
   </FormControl>

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import {
   FormControl,
   FormLabel,
@@ -9,6 +10,7 @@ import {
   IconButton,
   Stack,
   Chip,
+  Radio,
   alpha,
   useTheme,
 } from "@mui/material";
@@ -53,10 +55,14 @@ export const AddressSelector = ({
   showAddButton = false,
 }: AddressSelectorProps) => {
   const theme = useTheme();
+  const radioGroup = useId();
+  const compactCheckout = compact && showRadio;
 
   if (isLoading) {
     return (
       <AddressSelectorSkeleton
+        compact={compactCheckout}
+        count={compactCheckout ? 1 : undefined}
         showRadio={showRadio}
         showEditButton={showEditButton}
         showDeleteButton={showDeleteButton}
@@ -70,7 +76,7 @@ export const AddressSelector = ({
       <Box
         sx={{
           textAlign: "center",
-          py: 4,
+          py: compactCheckout ? { xs: 1.5, sm: 3 } : 4,
           px: 2,
           border: `2px dashed ${theme.palette.divider}`,
           borderRadius: 2,
@@ -80,6 +86,7 @@ export const AddressSelector = ({
         <Home
           sx={{
             fontSize: 48,
+            display: compactCheckout ? { xs: "none", sm: "inline-block" } : undefined,
             color: theme.palette.text.disabled,
             mb: 2,
           }}
@@ -92,7 +99,8 @@ export const AddressSelector = ({
           startIcon={<Add />}
           onClick={onAddNewAddress}
           sx={{
-            mt: 2,
+            mt: compactCheckout ? 1 : 2,
+            minHeight: compactCheckout ? 44 : undefined,
             width: { xs: "100%", sm: "auto" },
           }}
         >
@@ -108,7 +116,7 @@ export const AddressSelector = ({
         <FormLabel
           component="legend"
           sx={{
-            mb: 2,
+            mb: compactCheckout ? 1 : 2,
             fontSize: "1rem",
             fontWeight: 600,
             color: "text.primary",
@@ -118,7 +126,7 @@ export const AddressSelector = ({
         </FormLabel>
       )}
 
-      <Stack spacing={2}>
+      <Stack spacing={compactCheckout ? 1 : 2}>
         {addresses.map((address) => {
           const isSelected = selectedAddressId === address.id;
 
@@ -157,8 +165,8 @@ export const AddressSelector = ({
             >
               <CardContent
                 sx={{
-                  p: { xs: 2, sm: 2.5 },
-                  "&:last-child": { pb: { xs: 2, sm: 2.5 } },
+                  p: { xs: compactCheckout ? 1 : 2, sm: 2.5 },
+                  "&:last-child": { pb: { xs: compactCheckout ? 1 : 2, sm: 2.5 } },
                 }}
               >
                 <Box
@@ -169,22 +177,12 @@ export const AddressSelector = ({
                   sx={{ flexDirection: { xs: compact ? "column" : "row", md: "row" } }}
                 >
                   {/* Левая часть: иконка/радио + информация */}
-                  <Box display="flex" alignItems="flex-start" gap={2} flex={1} minWidth={0}>
+                  <Box display="flex" alignItems="flex-start" gap={compactCheckout ? 1 : 2} flex={1} minWidth={0}>
                     {showRadio ? (
-                      <Box
-                        sx={{
-                          color: isSelected
-                            ? "primary.main"
-                            : "action.disabled",
-                          mt: 0.5,
-                        }}
-                      >
-                        {isSelected ? (
-                          <RadioButtonChecked />
-                        ) : (
-                          <RadioButtonUnchecked />
-                        )}
-                      </Box>
+                      <Radio name={radioGroup} checked={isSelected} icon={<RadioButtonUnchecked />} checkedIcon={<RadioButtonChecked />}
+                        onClick={event => event.stopPropagation()} onChange={() => onAddressSelect(address)}
+                        inputProps={{ "aria-label": `Выбрать адрес: ${address.fullAddress}` }}
+                        sx={{ minWidth: 44, minHeight: 44, "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main" } }} />
                     ) : (
                       <Box
                         sx={{
@@ -296,7 +294,8 @@ export const AddressSelector = ({
           onClick={onAddNewAddress}
           size="large"
           sx={{
-            mt: 3,
+            mt: compactCheckout ? 1 : 3,
+            minHeight: compactCheckout ? 44 : undefined,
             alignSelf: "flex-start",
             minWidth: { xs: "100%", sm: 200 },
             fontWeight: 600,

@@ -8,7 +8,7 @@ import { type ApiError, isApiCancellation, transformToApiError } from "@/shared/
 
 const cartRefreshQueues = new WeakMap<AbortSignal, Promise<void>>();
 
-const enqueueCartRefresh = <T>(signal: AbortSignal, refresh: () => Promise<T>): Promise<T> => {
+export const enqueueCartRefresh = <T>(signal: AbortSignal, refresh: () => Promise<T>): Promise<T> => {
   const cartRefreshQueue = cartRefreshQueues.get(signal) ?? Promise.resolve();
   const result = cartRefreshQueue.then(refresh, refresh);
   cartRefreshQueues.set(signal, result.then(

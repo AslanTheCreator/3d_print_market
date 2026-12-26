@@ -451,7 +451,7 @@ for (const omitEdited of [false, true]) {
       await expect(page.getByTestId("checkout-cart-item-3")).toBeVisible();
     } finally { gate.release(); }
     await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 2");
-    await page.getByRole("button", { name: "Вернуться к корзине" }).click();
+    await expect(page.getByTestId("checkout-success")).toHaveCount(0);
     await expect(page.getByTestId("checkout-cart-item-2")).toHaveCount(0);
     if (omitEdited) {
       await expect(page.getByText("Фигурка 1 — 6 шт.")).toBeVisible();
@@ -669,7 +669,7 @@ test("explicit empty selection survives quantity confirmation and refetch", asyn
   expect(controller.orderCreateRequests).toEqual([]);
 });
 
-test("success offers a separate checkout for unselected items and explicit continuation to the shop", async ({ context, page, baseURL }) => {
+test("C03 partial success returns to unselected items and full success offers continuation to the shop", async ({ context, page, baseURL }) => {
   await authenticate(context, baseURL);
   const controller = await setupCheckoutApi(page, [1, 2].map(id => createCartItem({ id, name: `Товар ${id}`, count: 1, availableCount: 10, enoughStock: true })));
   await openReadyCheckout(page);
@@ -677,23 +677,46 @@ test("success offers a separate checkout for unselected items and explicit conti
   await page.getByRole("button", { name: "Оформить заказ", exact: true }).click();
   await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 1");
   await expect(page).toHaveURL(/\/checkout$/);
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("checkout-success")).toBeVisible();
-  await page.getByRole("button", { name: "Вернуться к корзине" }).click();
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Мои покупки", exact: true })).toBeVisible();
   await expect(page.getByTestId("checkout-cart-item-1")).toHaveCount(0);
   await expect(page.getByTestId("checkout-cart-item-2")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Выбрать товар Товар 2", exact: true })).not.toBeChecked();
   expect(controller.orderCreateRequests.map(batch => batch.map(order => order.productId))).toEqual([[1]]);
   await page.getByRole("checkbox", { name: "Выбрать товар Товар 2", exact: true }).check();
   const submit = page.getByRole("button", { name: "Оформить заказ", exact: true });
-  await expect(submit).toBeEnabled(); await submit.click();
+  await expect(submit).toBeEnabled();
+  await expect(page.getByTestId("checkout-summary-products-total")).toContainText("2 000");
+  await submit.click();
   await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 1");
+  await expect(page.getByTestId("checkout-success")).toBeVisible();
   await expect(page.getByRole("button", { name: "Вернуться к корзине" })).toHaveCount(0);
   await page.getByRole("button", { name: "Продолжить покупки" }).click();
   await expect(page).toHaveURL(baseURL + "/");
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Корзина пуста" })).toBeVisible();
   expect(controller.orderCreateRequests.map(batch => batch.map(order => order.productId))).toEqual([[1], [2]]);
+});
+
+test("C03 product detail checkout entry uses the common cart and full success", async ({ context, page, baseURL }) => {
+  test.skip(Boolean(process.env.TEST_BASE_URL) && !process.env.PLAYWRIGHT_FIXTURE_API_URL, "Requires the SSR fixture");
+  await authenticate(context, baseURL);
+  const item = createCartItem({ id: 902, name: "Внешний товар", count: 1, availableCount: null, enoughStock: true, availability: "EXTERNAL_PRODUCT" });
+  const controller = await setupCheckoutApi(page, [item]);
+  await page.route("**/product/902", route => fulfillJson(route, item.product));
+  await page.goto("/catalog/902/detail");
+  const purchase = page.getByTestId("product-details").filter({ visible: true }).getByTestId("product-purchase-action");
+  await purchase.getByRole("button", { name: "В корзине", exact: true }).click();
+  await expect(page).toHaveURL(/\/checkout$/);
+  await expect(page.getByTestId("checkout-cart-item-902")).toBeVisible();
+  await page.getByText("Тестовая 1", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Оформить заказ", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Оформить заказ", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Заказ оформлен!", exact: true })).toBeVisible();
+  await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-success")).toBeVisible();
+  expect(controller.cartItems).toEqual([]);
+  expect(controller.orderCreateRequests).toEqual([[{ productId: 902, count: 1, addressId: 50, transferId: 1002, comment: "" }]]);
 });
 
 test("removing the last selected item does not select excluded products", async ({ context, page, baseURL }) => {
@@ -714,7 +737,7 @@ test("removing the last selected item does not select excluded products", async 
 for (const outcome of ["lost", "server-error", "invalid-receipt"] as const) {
   test(`unknown batch ${outcome} survives navigation and offers only the exact retry`, async ({ context, page, baseURL }) => {
     await authenticate(context, baseURL);
-    await setupCheckoutApi(page, [
+    const controller = await setupCheckoutApi(page, [
       createCartItem({ id: 1, name: "Товар 1", count: 1, availableCount: 10, enoughStock: true }),
       createCartItem({ id: 2, name: "Товар 2", count: 1, availableCount: 10, enoughStock: true }),
     ]);
@@ -723,7 +746,10 @@ for (const outcome of ["lost", "server-error", "invalid-receipt"] as const) {
       if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
       const headers = expectCheckoutHeaders(route);
       writes.push({ body: route.request().postData(), key: headers["idempotency-key"], quote: headers["x-checkout-quote"] });
-      if (writes.length > 1) return fulfillJson(route, [101, 102]);
+      if (writes.length > 1) {
+        controller.cartItems = [];
+        return fulfillJson(route, [101, 102]);
+      }
       if (outcome === "server-error") return fulfillError(route);
       if (outcome === "invalid-receipt") return fulfillJson(route, [101]);
       await route.abort("failed");
@@ -794,6 +820,107 @@ test("a confirmed write remains successful through failed control reads and remo
   await expect(page.getByRole("button", { name: "Повторить исходную попытку" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Корзина пуста" })).toBeVisible();
   expect(controller.orderCreateRequests).toHaveLength(1);
+});
+
+test("C03 failed cart read keeps a confirmed partial result until a safe retry", async ({ context, page, baseURL }) => {
+  await authenticate(context, baseURL);
+  const items = [1, 2].map(id => createCartItem({ id, name: `Товар ${id}`, count: 1, availableCount: 10, enoughStock: true }));
+  const controller = await setupCheckoutApi(page, items);
+  const previews: unknown[] = [];
+  await page.route("**/order/promo/preview", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    previews.push(route.request().postDataJSON());
+    await route.fallback();
+  });
+  await page.route("**/order/BOOKED", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    expectCheckoutHeaders(route);
+    controller.orderCreateRequests.push(route.request().postDataJSON());
+    controller.cartItems = [items[1]];
+    controller.cartItems[0].count = 3;
+    controller.basketMode = "failure";
+    return fulfillJson(route, [101]);
+  });
+  await openReadyCheckout(page);
+  await page.getByRole("checkbox", { name: "Выбрать товар Товар 2", exact: true }).uncheck();
+  await page.getByRole("button", { name: "Оформить заказ", exact: true }).click();
+  await expect(page.getByText("Не удалось обновить корзину после оформления.")).toBeVisible();
+  await expect(page.getByTestId("checkout-success")).toBeVisible();
+  await expect(page.getByTestId("checkout-cart-item-2")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Оформить заказ", exact: true })).toHaveCount(0);
+  expect(controller.orderCreateRequests).toHaveLength(1);
+  const reads = controller.basketFindRequests;
+  controller.basketMode = "success";
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-success-count")).toHaveText("Оформлено заказов: 1");
+  await expect(page.getByTestId("checkout-cart-item-1")).toHaveCount(0);
+  await expect(getQuantityCounter(page, 2)).toContainText("3");
+  const remaining = page.getByRole("checkbox", { name: "Выбрать товар Товар 2", exact: true });
+  await expect(remaining).not.toBeChecked();
+  await remaining.check();
+  await expect(page.getByTestId("checkout-summary-products-total")).toContainText("6 000");
+  await expect(page.getByRole("button", { name: "Оформить заказ", exact: true })).toBeEnabled();
+  expect(previews.at(-1)).toEqual({ items: [{ productId: 2, count: 3 }] });
+  expect(controller.basketFindRequests).toBeGreaterThan(reads);
+  expect(controller.orderCreateRequests).toHaveLength(1);
+});
+
+test("C03 control read follows a delayed quantity read from before booking", async ({ context, page, baseURL }) => {
+  await authenticate(context, baseURL);
+  const item = (id: number, count: number) => createCartItem({ id, name: `Товар ${id}`, count, availableCount: 10, enoughStock: true });
+  const controller = await setupCheckoutApi(page, [item(1, 1), item(2, 1)]);
+  const postGate = createResponseGate();
+  const oldReadGate = createResponseGate();
+  let booked = false;
+  let oldReadStarted = false;
+  let controlReads = 0;
+  await page.route("**/basket/find", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    if (booked) {
+      controlReads++;
+      return fulfillJson(route, controller.cartItems);
+    }
+    if (controller.putRequests.length && !oldReadStarted) {
+      oldReadStarted = true;
+      const oldCart = [item(1, 1), item(2, 2)];
+      await oldReadGate.promise;
+      return fulfillJson(route, oldCart);
+    }
+    return fulfillJson(route, controller.cartItems);
+  });
+  await page.route("**/order/BOOKED", async route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    expectCheckoutHeaders(route);
+    controller.orderCreateRequests.push(route.request().postDataJSON());
+    await postGate.promise;
+    controller.cartItems = [item(2, 2), item(3, 1)];
+    booked = true;
+    return fulfillJson(route, [101]);
+  });
+  await openReadyCheckout(page);
+  await page.getByRole("checkbox", { name: "Выбрать товар Товар 2", exact: true }).uncheck();
+  await page.getByRole("button", { name: "Оформить заказ", exact: true }).click();
+  try {
+    await expect.poll(() => controller.orderCreateRequests.length).toBe(1);
+    await getIncrementButton(page, 2).click();
+    await expect.poll(() => oldReadStarted).toBe(true);
+    postGate.release();
+    await expect(page.getByText("Обновляем корзину. Заказы уже подтверждены.")).toBeVisible();
+    await expect(page.getByTestId("checkout-success")).toBeVisible();
+    expect(controlReads).toBe(0);
+  } finally {
+    postGate.release();
+    oldReadGate.release();
+  }
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-cart-item-1")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-cart-item-3")).toBeVisible();
+  await expect(getQuantityCounter(page, 2)).toContainText("2");
+  await expect(page.getByRole("checkbox", { name: "Выбрать товар Товар 2" })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Выбрать товар Товар 3" })).not.toBeChecked();
+  expect(controlReads).toBeGreaterThan(0);
+  expect(controller.orderCreateRequests).toEqual([[{ productId: 1, count: 1, addressId: 50, transferId: 101, comment: "" }]]);
 });
 
 test("shows numeric and unlimited stock and ignores an unselected shortage", async ({

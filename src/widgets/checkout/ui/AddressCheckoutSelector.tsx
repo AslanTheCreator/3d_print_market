@@ -40,8 +40,8 @@ export const AddressCheckoutSelector: React.FC<
   isSubmitting = false,
 }) => {
   return (
-    <Paper sx={{ p: { xs: 2, sm: 3 }, mb: 3 }}>
-      <Typography variant="h6" gutterBottom sx={{ fontWeight: 600, mb: 2 }}>
+    <Paper sx={{ p: { xs: 1.5, sm: 3 } }}>
+      <Typography variant="h6" sx={{ fontWeight: 600, mb: { xs: 1, sm: 2 } }}>
         {ADDRESS_TITLE}
       </Typography>
 
@@ -57,7 +57,7 @@ export const AddressCheckoutSelector: React.FC<
           sx={{ mb: 2 }}
           action={
             onRetry ? (
-              <Button color="inherit" size="small" onClick={onRetry}>
+              <Button color="inherit" size="small" sx={{ minHeight: 44 }} onClick={onRetry}>
                 {RETRY_LABEL}
               </Button>
             ) : undefined
@@ -69,6 +69,7 @@ export const AddressCheckoutSelector: React.FC<
 
       {!addressCreation.isOpen && !isError && (
         <AddressSelector
+          compact
           addresses={addresses}
           isLoading={isLoading}
           selectedAddressId={selectedAddressId}
@@ -107,11 +108,12 @@ export const AddressCheckoutSelector: React.FC<
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
                   <Button
                     variant="contained"
+                    sx={{ minHeight: 44 }}
                     onClick={() => void addressCreation.retry()}
                   >
                     Повторить загрузку
                   </Button>
-                  <Button variant="outlined" onClick={addressCreation.cancel}>
+                  <Button variant="outlined" sx={{ minHeight: 44 }} onClick={addressCreation.cancel}>
                     Вернуться к адресам
                   </Button>
                 </Stack>

@@ -264,12 +264,15 @@ test("explains preorder payment stages in a successful result", async ({
   await page.getByRole("button", { name: "Оформить заказ" }).click();
 
   await expect.poll(() => orderRequests.length).toBe(1);
-  const resultDialog = page.getByTestId("checkout-success");
-  await expect(resultDialog).toBeVisible();
-  await expect(resultDialog).toContainText(
+  const notice = page.getByRole("status").filter({ hasText: "Оформлено заказов: 1" });
+  await expect(notice).toBeVisible();
+  await expect(page.getByTestId("checkout-success")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-cart-item-1")).toHaveCount(0);
+  await expect(page.getByTestId("checkout-cart-item-2")).toBeVisible();
+  await expect(notice).toContainText(
     "Для заказа с предоплатой продавец сначала подтвердит заказ",
   );
-  await expect(resultDialog).toContainText(
+  await expect(notice).toContainText(
     "Внесите предоплату на следующем этапе",
   );
 });

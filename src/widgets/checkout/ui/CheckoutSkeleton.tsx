@@ -61,10 +61,10 @@ export const CheckoutSkeleton = () => (
 
     <Grid container spacing={3}>
       <Grid item xs={12} lg={8}>
-        <Stack spacing={3}>
-          <Paper elevation={0} sx={panelSx}>
-            <Skeleton variant="text" width={180} height={32} sx={{ mb: 2 }} />
-            <AddressSelectorSkeleton showRadio />
+        <Stack spacing={{ xs: 2, sm: 3 }}>
+          <Paper elevation={0} sx={{ ...panelSx, p: { xs: 1.5, sm: 3 } }}>
+            <Skeleton variant="text" width={180} height={32} sx={{ mb: { xs: 1, sm: 2 } }} />
+            <AddressSelectorSkeleton showRadio compact count={1} />
           </Paper>
 
           <Paper elevation={0} sx={{ ...panelSx, p: { xs: 0, md: 3 }, border: { xs: "none", md: "1px solid" }, borderColor: "divider", bgcolor: { xs: "transparent", md: "background.paper" } }}>
@@ -125,7 +125,8 @@ export const CheckoutSkeleton = () => (
           elevation={0}
           sx={{
             ...panelSx,
-            position: "sticky",
+            p: { xs: 1.5, sm: 2 },
+            position: { xs: "static", lg: "sticky" },
             top: "calc(var(--shell-sticky-top) + 24px)",
           }}
         >
