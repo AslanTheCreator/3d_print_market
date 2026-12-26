@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { usePrivateScope } from "@/shared/lib/query";
-import { useSyncExternalStore } from "react";
+import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
+import { useMemo, useSyncExternalStore } from "react";
 import { orderCaseEvidence, readParticipantCases, shareParticipantCases } from "./orderCaseEvidence";
 import { orderQueryKeys } from "./queryKeys";
 import { caseMatchesParty, OrderCasePartyConflict, type OrderCaseParty } from "../lib/orderCaseParty";
@@ -8,9 +8,10 @@ import { caseMatchesParty, OrderCasePartyConflict, type OrderCaseParty } from ".
 export function useOrderCaseEvidence(id: number) {
   const client = useQueryClient();
   const scope = usePrivateScope();
-  const cache = client.getQueryCache();
   const read = () => orderCaseEvidence(client, scope, id);
-  return useSyncExternalStore(cache.subscribe.bind(cache), read, read);
+  const subscribe = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, { queries: [scope.key(orderQueryKeys.caseEvidence(id))] }, notify), [client, scope, id]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function useOrderCasesQuery(orderId: number | null, enabled = true, party?: OrderCaseParty) {

@@ -5,6 +5,7 @@ import { usePrivateScope } from "@/shared/lib/query";
 import { useOrderCaseParty } from "./useOrderCaseParty";
 
 interface SyncIssue { orderId: number; statuses: OrderStatus[]; error?: unknown; syncing?: boolean }
+const noStatuses: OrderStatus[] = [];
 
 export function useOrderCaseHistory(order: ListOrdersModel | null, orders: UseQueryResult<ListOrdersDto[]>, role: OrderUserRole) {
   const scope = usePrivateScope();
@@ -70,14 +71,16 @@ export function useOrderCaseHistory(order: ListOrdersModel | null, orders: UseQu
     }
   }, [issues, orders.data, orders.error, orders.isFetching, saveIssue]);
 
-  const forOrder = (orderId: number) => {
+  const mismatchOrderId = mismatch ? order!.orderId : null;
+  const mismatchStatuses = mismatch ? statuses : noStatuses;
+  const forOrder = useCallback((orderId: number) => {
     const issue = issues[orderId];
-    const selectedMismatch = order?.orderId === orderId && mismatch;
+    const selectedMismatch = mismatchOrderId === orderId;
     return { syncing: !!issue?.syncing, blocked: selectedMismatch || !!issue?.statuses.length || !!issue?.error,
       syncError: issue?.error,
-      retryOrders: () => void refresh(issue ?? { orderId, statuses: selectedMismatch ? statuses : [] }),
+      retryOrders: () => void refresh(issue ?? { orderId, statuses: selectedMismatch ? mismatchStatuses : noStatuses }),
     };
-  };
+  }, [issues, mismatchOrderId, mismatchStatuses, refresh]);
   const blockedOrderIds = Object.values(issues).filter(issue => issue.statuses.length > 0 || issue.error).map(issue => issue.orderId);
   return { history, forOrder, blockedOrderIds, ...(order ? forOrder(order.orderId) : { syncing: false, blocked: false, syncError: undefined, retryOrders: () => void refetch() }) };
 }

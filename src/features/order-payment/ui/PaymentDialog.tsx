@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Alert,
   Dialog,
@@ -22,7 +22,10 @@ import {
   type ListOrdersModel,
 } from "@/entities/order";
 import { useSellerAccounts } from "@/entities/account";
-import { usePrivateScope } from "@/shared/lib/query";
+import { useQueryClient } from "@tanstack/react-query";
+import { userKeys, type UserProfileModel } from "@/entities/user";
+import { subscribeToRelatedQueries, usePrivateScope } from "@/shared/lib/query";
+import { useRetainedMount } from "@/shared/hooks";
 import { paymentTerms } from "../model/paymentEvidence";
 import {
   createImagePreview,
@@ -33,6 +36,7 @@ import { SellerPaymentDetails } from "./SellerPaymentDetails";
 import { useCustomerPaymentAttempt } from "../model/useCustomerPaymentAttempt";
 import { DisputePaymentDialog, type DisputePaymentDialogProps } from "./DisputePaymentDialog";
 import { PaymentReturnNotice } from "./PaymentReturnNotice";
+import { customerPaymentAttemptKey } from "../model/customerPaymentState";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Типы
@@ -72,7 +76,30 @@ const paymentConfig = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const PaymentDialog = (props: PaymentDialogProps | DisputePaymentDialogProps) =>
-  props.paymentType === "dispute" ? <DisputePaymentDialog {...props} /> : <NormalPaymentDialog {...props} />;
+  props.paymentType === "dispute" ? <DisputePaymentDialog {...props} /> : <RetainedPaymentDialog {...props} />;
+
+function RetainedPaymentDialog(props: PaymentDialogProps) {
+  const client = useQueryClient();
+  const scope = usePrivateScope();
+  const stage = props.paymentType === "payment" ? "full" : "prepayment";
+  const orderId = props.order.orderId;
+  const store = useMemo(() => {
+    const profileKey = scope.key(userKeys.profile());
+    const attemptKey = () => {
+      const id = client.getQueryData<UserProfileModel>(profileKey)?.id;
+      const actor = typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+      return customerPaymentAttemptKey(scope, orderId, actor, stage);
+    };
+    return {
+      read: () => !!client.getQueryData(attemptKey()),
+      subscribe: (notify: () => void) => subscribeToRelatedQueries(client, [profileKey], () => [attemptKey()], notify),
+    };
+  }, [client, scope, orderId, stage]);
+  // Попытка может появиться в другой карточке или деталях уже после mount.
+  const hasAttempt = useSyncExternalStore(store.subscribe, store.read, store.read);
+  const mounted = useRetainedMount(props.open || hasAttempt);
+  return mounted ? <NormalPaymentDialog {...props} /> : null;
+}
 
 const NormalPaymentDialog = ({
   open,

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Typography } from "@mui/material";
 import { toOrderImageDataUrl, useOrderImagesQuery } from "@/entities/image";
 import { adminOrderPageOptions, readParticipantOrders, shareOrderRows, orderQueryKeys, type AdminOrderDto, type AdminOrderFilter, type AdminOrderPage, type ListOrdersDto, type ListOrdersModel } from "@/entities/order";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
+import { useRetainedMount } from "@/shared/hooks";
 import { usePaymentReview, type ReviewContext } from "../model/usePaymentReview";
 import { useProfileUser, type UserProfileModel } from "@/entities/user";
 import { reviewHistory } from "../model/paymentEvidence";
@@ -15,6 +16,19 @@ type Props = { order: ListOrdersModel | AdminOrderDto; available: boolean };
 type Review = ReturnType<typeof usePaymentReview>;
 
 export function SellerPaymentReview(props: { order: ListOrdersModel; available: boolean; blockedByCase?: boolean }) {
+  const client = useQueryClient();
+  const scope = usePrivateScope();
+  const id = props.order.orderId;
+  const subscribe = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, { queries: [scope.key(orderQueryKeys.reviewAttempt(id))] }, notify), [client, scope, id]);
+  const read = () => !!client.getQueryData(scope.key(orderQueryKeys.reviewAttempt(id)));
+  const hasAttempt = useSyncExternalStore(subscribe, read, read);
+  const reviewing = props.order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL" || props.order.actualStatus === "AWAITING_PAYMENT_APPROVAL";
+  const mounted = useRetainedMount(reviewing || hasAttempt);
+  return mounted ? <MountedSellerPaymentReview {...props} /> : null;
+}
+
+function MountedSellerPaymentReview(props: { order: ListOrdersModel; available: boolean; blockedByCase?: boolean }) {
   const actor = useProfileUser().data?.id;
   const context = { role: "seller" } as const;
   const review = usePaymentReview(props.order, props.available, context, actor);
@@ -25,9 +39,10 @@ export function AdminPaymentReview({ order, available, session, filter, onOpen, 
   order: AdminOrderDto; session: number | null; filter: AdminOrderFilter; onOpen: (open: boolean) => void; onDismiss: () => void;
 }) {
   const client = useQueryClient();
-  const cache = client.getQueryCache();
   const profile = () => client.getQueryData<UserProfileModel>(["admin", session, "access"]);
-  const actor = useSyncExternalStore(cache.subscribe.bind(cache), profile, profile)?.id;
+  const subscribe = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, { queries: [["admin", session, "access"]] }, notify), [client, session]);
+  const actor = useSyncExternalStore(subscribe, profile, profile)?.id;
   const context = { role: "admin", agentId: order.sellerId, session, filter } as const;
   const review = usePaymentReview(order, available, context, actor);
   return <ReviewAction key={JSON.stringify([session, actor, filter.agentId, order.sellerId, order.orderId])}

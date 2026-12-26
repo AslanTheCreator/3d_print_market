@@ -28,6 +28,7 @@ import { useOrderDialogLifecycle } from "../model/useOrderDialogLifecycle";
 import { OrderCaseInformation } from "./OrderCaseViewDialog";
 import { useOrderCaseParty } from "../model/useOrderCaseParty";
 import { usePrivateScope } from "@/shared/lib/query";
+import { useRetainedMount } from "@/shared/hooks";
 type UserRole = "seller" | "customer";
 
 interface CancelOrderDialogProps {
@@ -60,6 +61,11 @@ export const CancelOrderDialog = (props: CancelOrderDialogProps) => props.userRo
 
 function BuyerCancelDialog(props: CancelOrderDialogProps) {
   const action = useBuyerCancellation(props.order, props.open);
+  const mounted = useRetainedMount(props.open || action.requiresCheck);
+  return mounted ? <BuyerCancelForm {...props} action={action} /> : null;
+}
+
+function BuyerCancelForm({ action, ...props }: CancelOrderDialogProps & { action: ReturnType<typeof useBuyerCancellation> }) {
   const party = useOrderCaseParty(props.order, props.userRole)!;
   const history = useOrderCasesQuery(props.open ? props.order.orderId : null, party.buyerId != null, party);
   const matchingParticipants = history.data?.every(detail => caseMatchesParty(detail, party));
@@ -79,6 +85,11 @@ function SellerCancelWithAction(props: CancelOrderDialogProps) {
 type CancelAction = ReturnType<typeof useBuyerCancellation> | Omit<ReturnType<typeof useOrderCancelAction>, "caseBlocked">;
 
 export function SellerCancelDialog(props: CancelOrderDialogProps & { cancelOrderAction: CancelAction }) {
+  const mounted = useRetainedMount(props.open || props.cancelOrderAction.requiresCheck);
+  return mounted ? <SellerCancelForm {...props} /> : null;
+}
+
+function SellerCancelForm(props: CancelOrderDialogProps & { cancelOrderAction: CancelAction }) {
   const party = useOrderCaseParty(props.order, props.userRole)!;
   const history = useOrderCasesQuery(props.open ? props.order.orderId : null, party.buyerId != null, party);
   const mode = "proposal" in props.cancelOrderAction ? promoCancellationMode(props.order, "seller") :

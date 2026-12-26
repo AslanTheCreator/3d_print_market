@@ -1,31 +1,41 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { usePrivateScope } from "@/shared/lib/query";
-import { hasCurrentDeliveryVersion, hasTermsVersion, useOrderTermsHistory, usePaymentTermsCheck, type ListOrdersModel } from "@/entities/order";
-import { useProfileUser } from "@/entities/user";
+import { hasCurrentDeliveryVersion, hasTermsVersion, orderQueryKeys, orderTermsHistoryOptions, usePaymentTermsCheck, type ListOrdersModel, type OrderTermsEvent } from "@/entities/order";
+import { profileUserOptions, userKeys, type UserProfileModel } from "@/entities/user";
 import { latestReturn } from "./paymentEvidence";
-import { customerPaymentState } from "./customerPaymentState";
+import { subscribeCustomerTerms } from "./customerTermsSubscription";
 
 export function useLatestPaymentReturn(order: ListOrdersModel, enabled = false) {
-  const profile = useProfileUser();
   const client = useQueryClient();
   const scope = usePrivateScope();
   const termsMatch = usePaymentTermsCheck("customer");
-  const history = useOrderTermsHistory(order.orderId, { role: "customer" }, enabled);
   const stage = order.actualStatus === "AWAITING_PREPAYMENT" ? "prepayment" :
     order.actualStatus === "AWAITING_PAYMENT" ? "full" : undefined;
-  const actor = profile.data?.id;
+  const profileQueries: ReturnType<typeof profileUserOptions>[] = stage ? [profileUserOptions(scope)] : [];
+  const historyQueries: ReturnType<typeof orderTermsHistoryOptions>[] = stage || enabled
+    ? [orderTermsHistoryOptions(client, scope, order.orderId, { role: "customer" }, enabled)] : [];
+  const [profile] = useQueries({ queries: profileQueries });
+  const [history] = useQueries({ queries: historyQueries });
+  const actor = profile?.data?.id;
   const orderId = order.orderId;
   const sellerId = order.product.sellerId;
-  const store = useMemo(() => customerPaymentState(client, scope, orderId, sellerId, actor, stage ?? "full"),
-    [client, scope, orderId, sellerId, actor, stage]);
-  const candidate = stage && history.isSuccess && !history.isFetching
+  const candidate = stage && history?.isSuccess && !history.isFetching
     ? latestReturn(history.data, order, stage, actor) : undefined;
-  const current = () => !!candidate && scope.isCurrent() && profile.isSuccess && !!actor && actor !== sellerId &&
-    hasTermsVersion(order.termsVersion) && order.termsVersion >= (store.minimumVersion() ?? 0) &&
-    hasCurrentDeliveryVersion(client, scope, order) && termsMatch(order);
-  const cache = client.getQueryCache();
-  const currentVersion = useSyncExternalStore(cache.subscribe.bind(cache), current, current);
+  const current = () => {
+    if (!candidate || !scope.isCurrent() || !actor || actor === sellerId || !hasTermsVersion(order.termsVersion)) return false;
+    const liveProfile = client.getQueryState<UserProfileModel>(scope.key(userKeys.profile()));
+    const liveHistory = client.getQueryState<OrderTermsEvent[]>(scope.key(orderQueryKeys.termsHistory(orderId)));
+    const floor = client.getQueryData<number>(scope.key(["customerPaymentVersion", sellerId, orderId]));
+    return liveProfile?.status === "success" && liveProfile.data?.id === actor &&
+      liveHistory?.status === "success" && liveHistory.fetchStatus !== "fetching" && liveHistory.data === history?.data &&
+      order.termsVersion >= (floor ?? 0) && hasCurrentDeliveryVersion(client, scope, order) && termsMatch(order);
+  };
+  const subscribe = useMemo(() => (notify: () => void) => {
+    if (!stage) return () => {};
+    return subscribeCustomerTerms(client, scope, orderId, sellerId, notify);
+  }, [client, scope, stage, orderId, sellerId]);
+  const currentVersion = useSyncExternalStore(subscribe, current, current);
   // Достоверность определяется версией заказа и непрерывной историей, а не временем жизни query.
   const returned = currentVersion ? candidate : undefined;
   return { history, returned };

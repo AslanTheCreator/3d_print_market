@@ -1,6 +1,6 @@
 import { isAxiosError } from "axios";
-import { hashKey, type QueryClient } from "@tanstack/react-query";
-import type { PrivateScope } from "@/shared/lib/query";
+import type { QueryClient } from "@tanstack/react-query";
+import { subscribeToCache, type PrivateScope } from "@/shared/lib/query";
 import { transformToApiError } from "@/shared/lib/errorHandler";
 import { editableDeliveryStatus, getOrderPaymentBreakdown, hasTermsVersion, type DeliveryTermsContext, type TermsOrder } from "@/entities/order";
 
@@ -15,11 +15,10 @@ export interface Attempt {
 export function deliveryAttemptState(client: QueryClient, scope: PrivateScope, orderId: number, context: DeliveryTermsContext) {
   const key = scope.key(["deliveryAttempt", context.role, ...(context.role === "admin" ? [context.agentId] : []), orderId]);
   const cache = client.getQueryCache();
-  const hash = hashKey(key);
   const read = () => client.getQueryData<Attempt>(key);
   return {
     read,
-    subscribe: (notify: () => void) => cache.subscribe(event => { if (event.query.queryHash === hash) notify(); }),
+    subscribe: (notify: () => void) => subscribeToCache(client, { queries: [key] }, notify),
     write(value: Attempt) {
       if (!scope.isCurrent()) return;
       const previous = read();

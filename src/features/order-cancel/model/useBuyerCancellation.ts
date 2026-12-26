@@ -1,15 +1,15 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { isAxiosError } from "axios";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { cartKeys } from "@/entities/cart";
 import { productKeys } from "@/entities/product";
 import { useProfileUser } from "@/entities/user";
-import { adminOrderCaseKeys, adminOrderKeys, hasAdminOrderCaseAccess, cancellationSnapshot, competingOrderWrite, hasCurrentDeliveryVersion, hasTermsVersion, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, useOrderCaseEvidence,
+import { adminOrderCaseKeys, adminOrderKeys, hasAdminOrderCaseAccess, cancellationSnapshot, competingOrderWrite, competingOrderWriteDependencies, hasCurrentDeliveryVersion, hasTermsVersion, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, useOrderCaseEvidence,
   orderQueryKeys, orderCaseEvidence, cancellationHistoryAgrees, postCustomerCancellation, promoCheckoutId, matchesPromoParty, promoCancellationMode, caseMatchesParty, OrderCasePartyConflict,
   canRequestPromoCancellation, promoGroupRows, promoGroupMember, promoGroupConfirmed, type CancellationRole, type PromoGroupMember, type PromoParty,
   type ListOrdersDto, type ListOrdersModel, type OrderCancel, type OrderCaseDetail } from "@/entities/order";
 import { ApiError } from "@/shared/lib/errorHandler";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, subscribeToRelatedQueries, usePrivateScope, type PrivateScope } from "@/shared/lib/query";
 import { useNotification } from "@/shared/ui/notification";
 
 type Intent = { kind: "request" | "direct"; buyer: number; seller: number; reason: string; baseline: number; caseId?: number; ambiguous?: boolean; group?: ListOrdersDto[] };
@@ -31,6 +31,21 @@ const unknown = "Результат отмены не подтверждён. П
 const conflict = "Сервер отклонил действие из-за открытого обращения. Его номер в ответе отсутствует. До сверки повторная отправка заблокирована.";
 const validId = (id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0;
 
+function cancellationGroupStore(client: QueryClient, scope: PrivateScope, id: number) {
+  const ownKey = scope.key(orderQueryKeys.cancelAttempt(id));
+  const readOwn = () => client.getQueryData<State>(ownKey) ?? initial;
+  const ownerKey = () => scope.key(orderQueryKeys.cancelAttempt(readOwn().groupOwner ?? id));
+  let previous: { own: State; state: State } | undefined;
+  const read = () => {
+    const own = readOwn();
+    const state = own.groupOwner === undefined ? own : client.getQueryData<State>(ownerKey()) ?? initial;
+    if (!previous || previous.own !== own || previous.state !== state) previous = { own, state };
+    return previous;
+  };
+  const subscribe = (notify: () => void) => subscribeToRelatedQueries(client, [ownKey], () => [ownerKey()], notify);
+  return { read, subscribe };
+}
+
 export function useBuyerCancellation(order: ListOrdersModel, open: boolean, role: CancellationRole = "customer") {
   const client = useQueryClient();
   const scope = usePrivateScope();
@@ -47,10 +62,12 @@ export function useBuyerCancellation(order: ListOrdersModel, open: boolean, role
   const ownerId = () => ownState().groupOwner ?? id;
   const get = () => client.getQueryData<State>(scope.key(orderQueryKeys.cancelAttempt(ownerId()))) ?? initial;
   const cache = client.getQueryCache();
-  const subscribe = cache.subscribe.bind(cache);
-  const state = useSyncExternalStore(subscribe, get, get);
+  const group = useMemo(() => cancellationGroupStore(client, scope, id), [client, scope, id]);
+  const { own, state } = useSyncExternalStore(group.subscribe, group.read, group.read);
   const competing = () => !!actor && competingOrderWrite(client, scope, id, seller, buyer);
-  const reviewBlocked = useSyncExternalStore(subscribe, competing, () => false);
+  const subscribeCompeting = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, competingOrderWriteDependencies(scope, id, seller, buyer), notify), [client, scope, id, seller, buyer]);
+  const reviewBlocked = useSyncExternalStore(subscribeCompeting, competing, () => false);
   const { showNotification } = useNotification();
   const snapshot = cancellationSnapshot(order);
   const view = useRef({ id, actor, open, snapshot });
@@ -380,7 +397,7 @@ export function useBuyerCancellation(order: ListOrdersModel, open: boolean, role
     refreshOrder: () => client.invalidateQueries({ queryKey: listKey, exact: true }),
     requiresCheck: state.recovery !== "none", recoveryMessage: state.message,
     proposal: state.proposal,
-    hasPromoState: !!state.proposal || !!state.intent || !!ownState().groupOwner,
+    hasPromoState: !!state.proposal || !!state.intent || !!own.groupOwner,
     confirmProposal,
     refreshProposal: async () => {
       const proposal = get().proposal;

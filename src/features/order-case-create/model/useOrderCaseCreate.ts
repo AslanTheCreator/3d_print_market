@@ -1,13 +1,13 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { imageApi } from "@/entities/image";
 import { useProfileUser } from "@/entities/user";
 import {
-  InvalidCaseReceipt, cancellationReserved, competingOrderWrite, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, orderQueryKeys, useCreateOrderCase,
+  InvalidCaseReceipt, cancellationReserved, cancellationReservationKeys, competingOrderWrite, competingOrderWriteDependencies, orderCaseEvidence, cancellationHistoryAgrees, getAvailableOrderCaseKinds, readParticipantOrders, shareOrderRows, readParticipantCases, shareParticipantCases, orderQueryKeys, useCreateOrderCase,
   getOrderPaymentBreakdown, cancellationSnapshot, hasCurrentDeliveryVersion,
   type ListOrdersDto, type OrderCaseKind, type OrderUserRole,
 } from "@/entities/order";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
 import { creationCandidates, matchCreatedCase, getOrderCaseFailure, type CreationIntent } from "./result";
 
 interface Evidence { file: File; imageIds?: number[] }
@@ -41,7 +41,9 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
   const key = scope.key(["orderCaseCreate", orderId]);
   const get = () => client.getQueryData<CaseDraft>(key) ?? initial;
   const cache = client.getQueryCache();
-  const state = useSyncExternalStore(cache.subscribe.bind(cache), get, get);
+  const subscribeState = useMemo(() => (notify: () => void) =>
+    subscribeToCache(client, { queries: [scope.key(["orderCaseCreate", orderId])] }, notify), [client, scope, orderId]);
+  const state = useSyncExternalStore(subscribeState, get, get);
   const update = (patch: Partial<CaseDraft>) => {
     if (!scope.isCurrent()) return;
     cache.build(client, { queryKey: key, gcTime: Infinity });
@@ -56,7 +58,15 @@ export function useOrderCaseCreate(orderId: number, role: OrderUserRole, availab
     cancellationReserved(client, scope, orderId, { ownCreate: true, allowAfterCancellation: get().kind === "PAYMENT_APPEAL" }) ||
     competingOrderWrite(client, scope, orderId, row?.product.sellerId ?? sellerId,
       role === "seller" ? row?.userInfo.id ?? buyerId : userId ?? undefined, { create: get().kind });
-  const blocked = useSyncExternalStore(cache.subscribe.bind(cache), writeBlocked, () => false);
+  const buyer = role === "seller" ? buyerId : userId ?? undefined;
+  const subscribeBlocked = useMemo(() => (notify: () => void) => {
+    const competing = competingOrderWriteDependencies(scope, orderId, sellerId, buyer);
+    return subscribeToCache(client, {
+      queries: [...cancellationReservationKeys(scope, orderId), ...(competing.queries ?? [])],
+      mutations: competing.mutations,
+    }, notify);
+  }, [client, scope, orderId, sellerId, buyer]);
+  const blocked = useSyncExternalStore(subscribeBlocked, writeBlocked, () => false);
   const read = async (attempt?: AbortSignal) => {
     // Прежний GET и staleTime не подтверждают возможность записи или её результат.
     await Promise.all([client.cancelQueries({ queryKey: listKey, exact: true }), client.cancelQueries({ queryKey: casesKey, exact: true })]);

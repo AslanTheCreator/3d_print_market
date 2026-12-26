@@ -33,6 +33,11 @@ function reviewedKey(scope: PrivateScope, row: ReviewedOrder) {
   return scope.key(["reviewedOrderCalculation", row.sellerId ?? row.product.sellerId, row.orderId]);
 }
 
+export function deliveryVersionKeys(scope: PrivateScope, orderId: number, agentId: number) {
+  return [changedVersionKey(scope, orderId), changedVersionKey(scope, orderId, agentId),
+    scope.key(["reviewedOrderCalculation", agentId, orderId]), scope.key(["customerPaymentVersion", agentId, orderId])];
+}
+
 export function reviewedCalculation(client: QueryClient, scope: PrivateScope, row: ReviewedOrder) {
   return client.getQueryData<ReviewedCalculation>(reviewedKey(scope, row));
 }

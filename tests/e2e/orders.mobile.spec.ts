@@ -68,7 +68,7 @@ test("purchases keep one prioritised list, fit the first action and preserve det
   await expect(page.getByRole("article")).toHaveCount(3);
   expect(await page.getByRole("article").evaluateAll((elements) => elements.map((element) => element.getAttribute("aria-label")))).toEqual(["Заказ №3", "Заказ №2", "Заказ №1"]);
   await expect(page.getByRole("heading", { name: "Покупки", exact: true })).toHaveCount(1);
-  await expect(page.getByTestId("desktop-orders")).toBeHidden();
+  await expect(page.getByTestId("desktop-orders")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Основная навигация" }).getByRole("link", { name: "Профиль" })).toHaveAttribute("aria-current", "page");
   const first = page.getByRole("article").first();
   const bottom = await page.getByRole("navigation", { name: "Основная навигация" }).boundingBox();
@@ -110,6 +110,10 @@ test("filters apply explicitly, cancel drafts, reset and show empty results", as
   await page.goto("/dashboard/purchase");
   const trigger = page.getByRole("button", { name: "Фильтры и сортировка", exact: true });
   await page.getByRole("button", { name: /Активные 2/ }).click();
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.getByTestId("desktop-orders")).toBeVisible();
+  await page.setViewportSize({ width: 393, height: 873 });
   await expect(page.getByRole("article")).toHaveCount(2);
   await trigger.click();
   await page.getByRole("radio", { name: /Заверш/ }).check();

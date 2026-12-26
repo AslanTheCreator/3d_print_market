@@ -1,5 +1,5 @@
-import { usePrivateScope } from "@/shared/lib/query";
-import { useQuery } from "@tanstack/react-query";
+import { usePrivateScope, type PrivateScope } from "@/shared/lib/query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { userApi } from "../api/userApi";
 import { userKeys } from "./queryKeys";
 import { UserFindModel } from "../model/types";
@@ -19,15 +19,18 @@ interface UseProfileUserOptions {
   enabled?: boolean;
 }
 
-export const useProfileUser = (options?: UseProfileUserOptions) => {
-  const scope = usePrivateScope();
-  return useQuery({
+export const profileUserOptions = (scope: PrivateScope, options?: UseProfileUserOptions) =>
+  queryOptions({
     queryKey: scope.key(userKeys.profile()),
     queryFn: ({ signal }) => userApi.getProfileUser(signal),
     staleTime: 5 * 60 * 1000,
     retry: 1,
     enabled: scope.id !== null && (options?.enabled ?? true),
   });
+
+export const useProfileUser = (options?: UseProfileUserOptions) => {
+  const scope = usePrivateScope();
+  return useQuery(profileUserOptions(scope, options));
 };
 
 export const useUserById = (id?: number) => {

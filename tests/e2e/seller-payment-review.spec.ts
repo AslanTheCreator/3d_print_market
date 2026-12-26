@@ -3,6 +3,43 @@ import { fulfillJson, setupMobileAccount } from "./helpers/mobileAccount";
 import { reviewFixture } from "./helpers/sellerPaymentReview";
 import { createRefreshSession } from "./helpers/caseRefresh";
 
+test("PERF-01: seller review retains pending decision and recovery across first resize", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { fixture, dialog, checkbox, approve, reason, sendBack, apply } = await reviewFixture(page, baseURL);
+  await expect(page.getByTestId("mobile-orders")).toHaveCount(0);
+  const trigger = page.getByRole("button", { name: "Проверить оплату", exact: true }).last();
+  await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await checkbox.check();
+  await reason.fill("Проверьте перевод");
+  fixture.responseStatus = 503;
+  fixture.responseBody = {};
+  let release!: () => void;
+  fixture.gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await sendBack.click();
+    await expect.poll(() => fixture.posts).toEqual([{ action: "return", body: { expectedVersion: 0, reason: "Проверьте перевод" } }]);
+    await page.setViewportSize({ width: 393, height: 873 });
+    await expect(dialog).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Закрыть", exact: true })).toBeDisabled();
+  } finally { release(); }
+  const check = dialog.getByRole("button", { name: "Проверить результат" });
+  await expect(check).toBeEnabled();
+  await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const recovery = page.getByRole("article", { name: "Заказ №51", exact: true }).getByRole("button", { name: "Проверить результат", exact: true });
+  await recovery.click();
+  await expect(approve).toBeDisabled();
+  apply("return", "Проверьте перевод");
+  await check.click();
+  await expect(dialog.getByText("Решение подтверждено историей заказа.")).toBeVisible();
+  expect(fixture.posts).toHaveLength(1);
+  expect(fixture.legacy).toBe(0);
+});
+
 for (const stage of ["full", "prepayment"]) for (const action of ["approve", "return"]) {
   test(`${action} ${stage} reserves both decisions and reconciles the server result`, async ({ page, baseURL }) => {
     const { fixture, dialog, checkbox, approve, sendBack, reason, apply } = await reviewFixture(page, baseURL, stage === "prepayment");

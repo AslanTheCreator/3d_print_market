@@ -24,8 +24,6 @@ export function OrderCasesSection({ order, state, userRole }: { order: ListOrder
   const payment = useDisputePayment(order, cases, userRole, available);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const terms = useOrderTermsHistory(order.orderId, { role: userRole }, true);
-  const { returned } = useLatestPaymentReturn(order);
-  const [replacementStage, setReplacementStage] = useState<"payment" | "prepayment" | null>(null);
   const images = getOrderCaseImageGroups(order, partyConflict ? [] : history.data ?? [], terms.data);
   const incompleteTerms = terms.data?.some(event => event.incomplete) ||
     (terms.data !== undefined && images.proofEvents.length !== terms.data.filter(event => event.kind !== "DELIVERY_CHANGED").length);
@@ -37,12 +35,8 @@ export function OrderCasesSection({ order, state, userRole }: { order: ListOrder
   return <Stack spacing={2}>
     <RequestFeedback pending={terms.isFetching} error={terms.error} retry={() => void terms.refetch()} />
     {incompleteTerms && <Alert severity="warning" action={<Button onClick={() => void terms.refetch()}>Повторить чтение</Button>}>История условий неполна. Назначение части файлов и результаты проверки могут быть неизвестны.</Alert>}
-    {userRole === "customer" && returned && <>
-      <PaymentReturnNotice reason={returned.reason} />
-      <Button variant="outlined" disabled={!available || !replacementAvailable || cases.some(detail => detail.orderCase?.state === "OPEN")} onClick={() => setReplacementStage(order.actualStatus === "AWAITING_PREPAYMENT" ? "prepayment" : "payment")}>Загрузить новый чек</Button>
-    </>}
-    {userRole === "customer" && replacementStage && <PaymentDialog paymentType={replacementStage}
-      order={order} open onClose={() => setReplacementStage(null)} actionsAvailable={available && replacementAvailable} />}
+    {userRole === "customer" && <ReplacementActions order={order} available={available && replacementAvailable}
+      caseOpen={cases.some(detail => detail.orderCase?.state === "OPEN")} />}
     {!terms.isPending && <OrderImagesSection orderId={order.orderId} imageIds={images.orderImageIds} />}
     {images.proofIds.map(id => <Stack key={id}>
       <PaymentProofEvents events={images.proofEvents} imageId={id} current={order.paymentProofImageId} status={order.actualStatus} />
@@ -68,4 +62,17 @@ export function OrderCasesSection({ order, state, userRole }: { order: ListOrder
       </Stack>
     </Paper>
   </Stack>;
+}
+
+function ReplacementActions({ order, available, caseOpen }: { order: ListOrdersModel; available: boolean; caseOpen: boolean }) {
+  const { returned } = useLatestPaymentReturn(order);
+  const [replacementStage, setReplacementStage] = useState<"payment" | "prepayment" | null>(null);
+  return <>
+    {returned && <>
+      <PaymentReturnNotice reason={returned.reason} />
+      <Button variant="outlined" disabled={!available || caseOpen} onClick={() => setReplacementStage(order.actualStatus === "AWAITING_PREPAYMENT" ? "prepayment" : "payment")}>Загрузить новый чек</Button>
+    </>}
+    {replacementStage && <PaymentDialog paymentType={replacementStage}
+      order={order} open onClose={() => setReplacementStage(null)} actionsAvailable={available} />}
+  </>;
 }

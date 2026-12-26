@@ -1,12 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  adminCaseDetailOptions, adminOrderKeys, cancellationReserved, casesAllowDelivery, hasAdminOrderCaseAccess,
+  adminCaseDetailOptions, adminOrderKeys, adminOpenConflictKey, cancellationReserved, cancellationReservationKeys, casesAllowDelivery, hasAdminOrderCaseAccess,
   hasAgentId, hasTermsVersion, invalidateDeliveryReads, knownOpenAdminCase, orderQueryKeys, orderTermsApi,
   readDeliveryCases, readDeliveryOrder, type AdminOrderFilter, type AdminOrderDto,
   type AdminOrderPage, type DeliveryTermsRequest, type OrderCaseDetail, type TermsOrder,
 } from "@/entities/order";
-import { usePrivateScope } from "@/shared/lib/query";
+import { subscribeToCache, subscribeToRelatedQueries, usePrivateScope } from "@/shared/lib/query";
 import { allowsDeliveryCost, deliveryAttemptState, deliveryBlock, deliveryFailure, deliveryFingerprint, type Attempt } from "./deliveryTermsAttempt";
 
 export interface EditorProps {
@@ -31,18 +31,32 @@ export function useDeliveryTermsEditor({ order, context, available }: EditorProp
   const { read, write, subscribe } = attemptState;
   const state = useSyncExternalStore(subscribe, read, read);
   const current = () => scope.isCurrent() && (!admin || (hasAgentId(admin.agentId) && hasAdminOrderCaseAccess(client, scope.id)));
-  const cache = client.getQueryCache();
   const cachedCase = () => admin ? knownOpenAdminCase(client, scope.id, admin.agentId, orderId) : undefined;
-  const knownCaseId = useSyncExternalStore(cache.subscribe.bind(cache), cachedCase, () => undefined);
+  const subscribeCase = useMemo(() => (notify: () => void) => agentId === undefined ? () => {} :
+    subscribeToCache(client, { prefixes: [adminOpenConflictKey(scope.id, orderId), ["admin", scope.id, "order-cases"]] }, notify),
+  [client, scope, orderId, agentId]);
+  const knownCaseId = useSyncExternalStore(subscribeCase, cachedCase, () => undefined);
   const listKey = admin ? adminOrderKeys.list(scope.id, admin.filter) : scope.key(orderQueryKeys.sellerOrders());
-  const sellerId = agentId ?? client.getQueryData<{ orderId: number; product: { sellerId: number } }[]>(listKey)?.find(row => row.orderId === orderId)?.product.sellerId;
   const reviewBlocked = () => {
     if (cancellationReserved(client, scope, orderId)) return true;
+    const sellerId = agentId ?? client.getQueryData<{ orderId: number; product: { sellerId: number } }[]>(listKey)?.find(row => row.orderId === orderId)?.product.sellerId;
     const seller = client.getQueryData<{ blocked: boolean; agentId: number }>(scope.key(orderQueryKeys.reviewAttempt(orderId)));
     return hasAgentId(sellerId) && (!!client.getQueryData<{ blocked: boolean }>(scope.key(orderQueryKeys.adminReviewAttempt(sellerId, orderId)))?.blocked ||
       !!(seller?.blocked && seller.agentId === sellerId));
   };
-  const pendingReview = useSyncExternalStore(cache.subscribe.bind(cache), reviewBlocked, () => false);
+  const subscribeReview = useMemo(() => (notify: () => void) => {
+    const sources = [...cancellationReservationKeys(scope, orderId), scope.key(orderQueryKeys.reviewAttempt(orderId))];
+    if (agentId !== undefined) return subscribeToCache(client, {
+      queries: [...sources, scope.key(orderQueryKeys.adminReviewAttempt(agentId, orderId))],
+    }, notify);
+    const ordersKey = scope.key(orderQueryKeys.sellerOrders());
+    return subscribeToRelatedQueries(client, [...sources, ordersKey], () => {
+      const seller = client.getQueryData<{ orderId: number; product: { sellerId: number } }[]>(ordersKey)
+        ?.find(row => row.orderId === orderId)?.product.sellerId;
+      return hasAgentId(seller) ? [scope.key(orderQueryKeys.adminReviewAttempt(seller, orderId))] : [];
+    }, notify);
+  }, [client, scope, orderId, agentId]);
+  const pendingReview = useSyncExternalStore(subscribeReview, reviewBlocked, () => false);
   const matchesDisplayed = (baseline: TermsOrder) => {
     const list = client.getQueryState<(TermsOrder & Partial<Pick<AdminOrderDto, "sellerId">>)[] | AdminOrderPage>(listKey);
     const rows = Array.isArray(list?.data) ? list.data : list?.data?.rows;
