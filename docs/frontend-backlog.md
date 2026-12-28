@@ -13,7 +13,7 @@
 | C02 / C-BUG-05 | P1 | PARTIALLY FIXED | C02-A ACCEPTED WITH LIMITATIONS, C02-B WAITING BACKEND (BE-P1-18) |
 | C03 | P2 | CLOSED | C-BUG-01, C-UX-18, C-UX-23 FIXED, независимое кодовое и визуальное ревью ACCEPTED |
 | C04 | P2 | CLOSED | C-BUG-04, C-UX-13, C-UX-20, C-UX-21, C-UX-22 FIXED, независимое кодовое и визуальное ревью ACCEPTED |
-| SEC-01 | P1 | PARTIALLY FIXED | SEC-01-A CLOSED, SEC-01-B ACCEPTED WITH LIMITATIONS; SEC-01-C OPEN, SEC-01-D NEEDS VERIFICATION, TEST-01 OPEN, Docker runtime smoke BLOCKED BY ENVIRONMENT |
+| SEC-01 | P1 | PARTIALLY FIXED | SEC-01-A CLOSED, SEC-01-B ACCEPTED WITH LIMITATIONS; SEC-01-C OPEN, SEC-01-D NEEDS VERIFICATION, TEST-01 CLOSED, Docker runtime smoke BLOCKED BY ENVIRONMENT |
 | C05 | P2 | OPEN | Header, footer, профиль |
 | C06 | — | OPEN | Покупки и продажи, предварительное согласование дизайна |
 | C07 | — | OPEN | ADMIN, предварительное согласование концепции и отдельных контрактов |
@@ -103,7 +103,7 @@ PERF-01 остаётся **P1 OPEN** и обязательным условие�
 - Независимое кодовое ревью SEC-01-B — ACCEPTED WITH LIMITATIONS (Blocker 0, Major 0, Minor 0, Nit 0). Принят `SEC-01-B-review.patch`, SHA-256 `e4275500ddb8d2bb9c41eb4e7fed24d21085040b3329b4270a37488c5551caf9`.
 - SEC-01-C — OPEN: отдельное контролируемое обновление Next.js с учётом декабрьских security advisories.
 - SEC-01-D — NEEDS VERIFICATION: оценка остаточного риска встроенных semver и cross-spawn в Next.js.
-- TEST-01 — OPEN: исправление десяти предсуществующих model-fixtures.
+- TEST-01 — CLOSED: на HEAD `1562a6ad092ce6cd1588ca7dcc1ee4110bfbf52c` (Node 26.13.0/npm 11.20.0) восстановлены восемь F08 model-fixtures в `tests/e2e/refresh-queue-model.spec.ts` подключением реального модуля orderCaseParty и две проверки safe diagnostics в `tests/e2e/safe-diagnostics.spec.ts` передачей корректных mutation variables и ожиданием асинхронных callbacks. Сохранены исходные assertions, добавлены проверки scoped keys, неизменности private cache обеих ролей при HTTP 400 и отсутствия лишних mutations. Адресно 10/10 PASS, единый итоговый прогон идентичных восьми spec из SEC-01-B — 91/91 PASS без failures, skips и retries. Независимое кодовое ревью ACCEPTED (Blocker 0, Major 0, Minor 0, Nit 0). Принят `TEST-01-review.patch`, SHA-256 `a328231533d321ba6fee716858160a54de4a9452360a6843975a4a33809ec39a`. Production-код, зависимости и конфигурация не изменены.
 - SEC-01 — P1 PARTIALLY FIXED: целевые npm-зависимости исправлены, остальные условия полной приёмки сохранены. [Production readiness gate](./production-readiness.md) сохраняется.
 
 ## C05 — Header, footer и профиль (P2)

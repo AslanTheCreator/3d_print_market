@@ -10,6 +10,8 @@ import { parseRuntimeApiUrl } from "@/shared/config/env";
 import * as errorHandler from "@/shared/lib/errorHandler";
 import * as accessTokenOwner from "@/shared/lib/token/accessTokenOwner";
 import { orderQueryKeys } from "@/entities/order/model/queryKeys";
+import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import { createPrivateScope } from "@/shared/lib/query/privateScope";
 
 const { ApiError, serializeApiError, transformToApiError, logApiError } = errorHandler;
 const secrets = [
@@ -241,16 +243,35 @@ for (const mode of ["development", "production"] as const) {
       } finally { captured.restore(); }
     });
 
-    test("product and order mutation callbacks serialize failures", () => {
+    test("product and order mutation callbacks serialize failures", async () => {
       const captured = captureConsole();
+      const client = new QueryClient();
+      const scope = createPrivateScope(7, () => true);
+      const otherScope = createPrivateScope(10, () => true);
+      const orderId = 85;
+      const cachedCases = [{ orderCase: { orderId, status: "OPEN" }, buyerId: 7, sellerId: 10 }];
+      const caseKey = scope.key(orderQueryKeys.cases(orderId));
+      const otherCaseKey = otherScope.key(orderQueryKeys.cases(orderId));
+      client.setQueryData(caseKey, cachedCases);
+      client.setQueryData(otherCaseKey, []);
       const queryMock = {
-        useQueryClient: () => ({}),
+        useQueryClient: () => client,
       };
       const privateQueryMock = {
-        usePrivateScope: () => ({ isCurrent: () => true, key: (key: unknown) => key }),
+        usePrivateScope: () => scope,
         usePrivateMutation: (options: unknown) => options,
       };
-      type MutationHooks = Record<string, () => { onError?: (error: unknown) => void }>;
+      type MutationHooks = Record<string, () => {
+        mutationKey?: QueryKey;
+        onError?: (error: unknown, variables: unknown) => void | Promise<void>;
+      }>;
+      const variables: Record<string, unknown> = {
+        useExtendProductExpiration: 42, useDeleteProduct: 42,
+        useConfirmOrderBySeller: { orderId, comment: "" },
+        useConfirmReceiptByCustomer: { orderId, comment: "" },
+        useSendOrderBySeller: { orderId, deliveryUrl: "https://fixture.invalid/tracking", comment: "" },
+        useCancelOrder: { orderId, closureReason: "OTHER", comment: "Причина" },
+      };
       const unexpectedPreflight = () => { throw new Error("An onError callback must not execute a mutation preflight"); };
       try {
         const productHooks = loadModule<MutationHooks>("src/entities/product/model/useProductMutations.ts", {
@@ -278,11 +299,13 @@ for (const mode of ["development", "production"] as const) {
         });
         const loggedHooks: string[] = [];
         for (const [name, hook] of Object.entries({ ...productHooks, ...orderHooks })) {
-          const { onError } = hook();
+          const { onError, mutationKey } = hook();
           if (!onError) continue;
           const before = captured.calls.length;
-          onError(makeError());
+          expect(variables, name).toHaveProperty(name);
+          await onError(makeError(), variables[name]);
           expect(captured.calls, name).toHaveLength(before + 1);
+          if (mutationKey) expect(mutationKey.slice(0, 2)).toEqual(["private", 7]);
           loggedHooks.push(name);
         }
         expect(loggedHooks.sort()).toEqual([
@@ -291,7 +314,10 @@ for (const mode of ["development", "production"] as const) {
         ]);
         expectSafe(captured.calls);
         for (const args of captured.calls) expect(args[1]).toMatchObject({ status: 400, code: "COUNT_INVALID" });
-      } finally { captured.restore(); }
+        expect(client.getQueryData(caseKey)).toEqual(cachedCases);
+        expect(client.getQueryData(otherCaseKey)).toEqual([]);
+        expect(client.isMutating()).toBe(0);
+      } finally { client.clear(); scope.dispose(); otherScope.dispose(); captured.restore(); }
     });
 
     test("BOOKED failures log only safe fields", async () => {

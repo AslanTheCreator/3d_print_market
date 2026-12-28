@@ -14,6 +14,7 @@ import type { useAuthStore as AuthStore } from "@/entities/session/model/authSto
 import type { tokenRefreshManager as Manager } from "@/shared/lib/token/tokenRefreshManager";
 import type { AuthSessionAdapter } from "@/shared/api/axios/authSessionAdapter";
 import * as caseResponse from "@/entities/order/api/orderCaseResponse";
+import * as orderCaseParty from "@/entities/order/lib/orderCaseParty";
 import { getSafeCaseTelegramUrl } from "@/entities/order/lib/getSafeCaseTelegramUrl";
 import { orderPath } from "@/entities/order/api/orderPath";
 import { orderTextResponse } from "@/entities/order/api/orderTextResponse";
@@ -404,6 +405,7 @@ for (const ending of ["refresh failure", "account change"] as const) test(`F08 $
   );
   const { orderCasesApi } = f.load<typeof import("@/entities/order/api/orderCasesApi")>("src/entities/order/api/orderCasesApi.ts", {
     "@/shared/api": f, "./orderTextResponse": { orderTextResponse }, "./orderCaseResponse": caseResponse,
+    "../lib/orderCaseParty": orderCaseParty,
   });
   const paths = { resolve: "/admin/actions/order-cases/85/resolve", telegram: "/admin/actions/order-cases/85/telegram-url",
     DISPUTE: "/order/orders/85/DISPUTED", PAYMENT_APPEAL: "/order/85/payment-appeal" };
