@@ -223,7 +223,7 @@ for (const mode of ["development", "production"] as const) {
           }),
         });
         const adapter: AxiosAdapter = async (config) => {
-          const error = makeError(config.url?.includes("/private") ? 401 : 400);
+          const error = makeError(config.url?.includes("/private") ? 401 : config.url?.includes("/giveaways/") ? 404 : 400);
           error.config = config;
           throw error;
         };
@@ -231,10 +231,13 @@ for (const mode of ["development", "production"] as const) {
         authClient.defaults.adapter = adapter;
         await expect(publicClient.get(`/participant/password?oldPassword=${secrets[2]}`)).rejects.toMatchObject({ statusCode: 400 });
         await expect(authClient.get(`/private?token=${secrets[1]}`)).rejects.toMatchObject({ statusCode: 503 });
+        await expect(publicClient.get("/giveaways/active")).rejects.toMatchObject({ statusCode: 404 });
+        await expect(authClient.get("/giveaways/active")).rejects.toMatchObject({ statusCode: 404 });
+        await expect(publicClient.get("/giveaways/products/1")).rejects.toMatchObject({ statusCode: 404 });
         expectSafe(captured.calls);
         const diagnostics = captured.calls.flat().filter((arg): arg is errorHandler.ApiErrorDiagnostic =>
           typeof arg === "object" && arg !== null && "status" in arg);
-        expect(diagnostics.map((item) => item.status)).toEqual(mode === "development" ? [500, 400, 503, 503] : []);
+        expect(diagnostics.map((item) => item.status)).toEqual(mode === "development" ? [500, 400, 503, 503, 404] : []);
       } finally { captured.restore(); }
     });
 

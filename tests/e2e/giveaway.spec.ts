@@ -125,6 +125,7 @@ test("giveaway 404 leaves no leading grid cell and is independent of a successfu
   const state = await setupGiveaway(page); state.activeStatus = 404;
   state.products = [{ ...giveawayProduct, id: 8201, name: "Обычный товар", availability: "PURCHASABLE", price: 1500 }];
   await page.goto("/");
+  await expect.poll(() => state.reads.length).toBeGreaterThan(0);
   await retryCatalog(page);
   await expect(page.getByRole("link", { name: /Обычный товар/ })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
@@ -140,6 +141,7 @@ for (const network of [false, true]) test(`public giveaway error network=${netwo
   state.activeStatus = network ? 200 : 503; state.networkFailure = network;
   state.products = [{ ...giveawayProduct, id: 8201, name: "Обычный товар", availability: "PURCHASABLE", price: 1500 }];
   await page.goto("/");
+  await expect.poll(() => state.reads.length).toBeGreaterThan(0);
   await retryCatalog(page);
   await expect(page.getByRole("link", { name: /Обычный товар/ })).toBeVisible();
   await expect(page.getByText("Не удалось загрузить розыгрыш.", { exact: true })).toBeVisible();
@@ -246,10 +248,73 @@ test("home removes a disabled giveaway on focus and reads again after reopening"
   await retryCatalog(page);
   state.activeStatus = 404; await focus(page);
   await expect(card(page)).toHaveCount(0);
+  await expect(page.getByLabel("Загрузка розыгрыша")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Товары не найдены", exact: true })).toBeVisible();
   await expect(page.getByText("Не удалось загрузить розыгрыш.", { exact: true })).toHaveCount(0);
   state.activeStatus = 200; await page.reload(); await expect(card(page)).toBeVisible();
   expect(state.reads).toEqual(["/giveaways/active", "/giveaways/active", "/giveaways/active"]);
+});
+
+test("C04 absent giveaway leaves no loading slot, retries real failure and preserves home date order", async ({ page }, testInfo) => {
+  const state = await setupGiveaway(page);
+  state.active = null;
+  state.products = [{ ...giveawayProduct, id: 8201, name: "Обычный товар", availability: "PURCHASABLE", price: 1500 }];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let releaseActive!: () => void;
+  const activeGate = new Promise<void>(resolve => { releaseActive = resolve; });
+  await page.route("**/giveaways/active", async route => {
+    if (route.request().method() !== "OPTIONS") await activeGate;
+    return route.fallback();
+  });
+  let hydrationRequested = false;
+  await page.route(/\/_next\/static\/chunks\/.*\.js(?:\?|$)/, async route => {
+    hydrationRequested = true;
+    await gate;
+    return route.fallback();
+  });
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    await expect.poll(() => hydrationRequested).toBe(true);
+    await expect(page.locator("main")).toBeVisible();
+    expect(state.reads).toEqual([]);
+    await expect(page.getByLabel("Загрузка розыгрыша")).toHaveCount(0);
+  } catch (error) {
+    releaseActive();
+    throw error;
+  } finally { release(); }
+  try {
+    await expect(page.getByLabel("Загрузка розыгрыша")).toBeVisible();
+  } finally { releaseActive(); }
+  await expect.poll(() => state.reads).toContain("/giveaways/active");
+  await retryCatalog(page);
+  await expect(page.getByRole("link", { name: /Обычный товар/ })).toBeVisible();
+  await expect(page.getByLabel("Загрузка розыгрыша")).toHaveCount(0);
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Сортировка" })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("home-no-giveaway.png"), fullPage: true });
+  state.activeStatus = 503;
+  let releaseBackground!: () => void;
+  const backgroundGate = new Promise<void>(resolve => { releaseBackground = resolve; });
+  let backgroundStarted = false;
+  await page.route("**/giveaways/active", async route => {
+    if (route.request().method() !== "OPTIONS") {
+      backgroundStarted = true;
+      await backgroundGate;
+    }
+    return route.fallback();
+  });
+  try {
+    await focus(page);
+    await expect.poll(() => backgroundStarted).toBe(true);
+    await expect(page.getByLabel("Загрузка розыгрыша")).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+  } finally { releaseBackground(); }
+  await expect(page.getByText("Не удалось загрузить розыгрыш.", { exact: true })).toBeVisible();
+  state.activeStatus = 200;
+  state.active = giveawayFixture();
+  await page.getByRole("button", { name: "Повторить загрузку розыгрыша" }).click();
+  await expect(card(page)).toBeVisible();
 });
 
 test("invalid route IDs never request either giveaway or product details", async ({ page }) => {

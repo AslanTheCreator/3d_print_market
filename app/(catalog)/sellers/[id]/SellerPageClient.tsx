@@ -92,6 +92,9 @@ export const SellerPageClient = ({ sellerId }: SellerPageClientProps) => {
     isLoadMoreBlocked,
     isFetching,
     isLoading: isProductsLoading,
+    isPending: isProductsPending,
+    isSuccess: isProductsSuccess,
+    isEnabled: isProductsEnabled,
     isError: isProductsError,
     refetch: refetchProducts,
   } = useProductsInfinite(PAGE_SIZE, filters, sortBy, {
@@ -101,6 +104,7 @@ export const SellerPageClient = ({ sellerId }: SellerPageClientProps) => {
   });
 
   const products = useMemo(() => data?.pages.flat() ?? [], [data?.pages]);
+  const confirmedEmpty = isInitialized && isProductsEnabled && isProductsSuccess && products.length === 0;
   const availablePriceRange = useMemo(
     () => getAvailablePriceRange(products),
     [products],
@@ -186,7 +190,7 @@ export const SellerPageClient = ({ sellerId }: SellerPageClientProps) => {
       );
     }
 
-    if (!isProductsLoading && !isProductsError && products.length === 0) {
+    if (confirmedEmpty && !priceRange) {
       return (
         <EmptyCatalogState
           type="empty"
@@ -209,7 +213,12 @@ export const SellerPageClient = ({ sellerId }: SellerPageClientProps) => {
       >
         <ProductCatalog
           products={products}
-          isLoading={isProductsLoading}
+          isLoading={isProductsLoading || isProductsPending || !isProductsEnabled || !isInitialized}
+          emptyState={priceRange ? {
+            description: "По выбранной цене товары не найдены. Измените или сбросьте фильтр цены.",
+            actionLabel: "Сбросить фильтр цены",
+            onAction: () => setPriceRange(undefined),
+          } : undefined}
           isError={isProductsError && !isFetchNextPageError}
           isRetrying={isFetching}
           onRetry={handleProductsRetry}
@@ -262,11 +271,11 @@ export const SellerPageClient = ({ sellerId }: SellerPageClientProps) => {
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
               {products.length > 0
                 ? `Показано товаров: ${products.length}`
-                : "Список загрузится после получения профиля продавца"}
+                : confirmedEmpty ? "Показано товаров: 0" : "Список загрузится после получения профиля продавца"}
             </Typography>
           </Box>
 
-          <Stack
+          {(!confirmedEmpty || priceRange) && <Stack
             direction={{ xs: "column", sm: "row" }}
             spacing={1.5}
             alignItems={{ xs: "stretch", sm: "center" }}
@@ -277,8 +286,8 @@ export const SellerPageClient = ({ sellerId }: SellerPageClientProps) => {
               onApply={setPriceRange}
             />
 
-            <ProductSortSelect value={sortBy} onChange={setSortBy} />
-          </Stack>
+            {!confirmedEmpty && <ProductSortSelect value={sortBy} onChange={setSortBy} />}
+          </Stack>}
         </Stack>
 
         {renderProducts()}

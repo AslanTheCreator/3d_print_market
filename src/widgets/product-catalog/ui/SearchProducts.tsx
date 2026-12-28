@@ -44,6 +44,9 @@ export const SearchProducts = () => {
     isLoadMoreBlocked,
     isFetching,
     isLoading,
+    isPending,
+    isSuccess,
+    isEnabled,
     refetch,
   } = useProductsInfinite(SEARCH_PRODUCTS_PAGE_SIZE, filters, sortBy, {
     restartOnCriteriaChange: true,
@@ -52,6 +55,7 @@ export const SearchProducts = () => {
   });
 
   const products = useMemo(() => data?.pages.flat() ?? [], [data?.pages]);
+  const confirmedEmpty = isInitialized && isEnabled && isSuccess && products.length === 0;
 
   const availablePriceRange = useMemo<PriceRange | undefined>(() => {
     if (products.length === 0) {
@@ -83,7 +87,7 @@ export const SearchProducts = () => {
         {query ? `Результаты поиска: "${query}"` : sortBy === "DATE_DESC" ? "Новинки" : "Каталог"}
       </Typography>
 
-      <Box
+      {(!confirmedEmpty || priceRange) && <Box
         sx={{
           display: "flex",
           flexWrap: "wrap",
@@ -96,8 +100,8 @@ export const SearchProducts = () => {
           availableRange={availablePriceRange}
           onApply={setPriceRange}
         />
-        <ProductSortSelect value={sortBy} onChange={setSortBy} />
-      </Box>
+        {!confirmedEmpty && <ProductSortSelect value={sortBy} onChange={setSortBy} />}
+      </Box>}
 
       <Box pt="20px">
         <InfiniteScroll
@@ -123,7 +127,7 @@ export const SearchProducts = () => {
             } : undefined}
             isError={isError && !isFetchNextPageError}
             isRetrying={isFetching}
-            isLoading={isLoading || !isInitialized}
+            isLoading={isLoading || isPending || !isEnabled || !isInitialized}
             skeletonCount={SEARCH_PRODUCTS_PAGE_SIZE}
             onRetry={() => {
               void refetch();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockGuestAuth } from "./helpers/guestAuth";
+import { checkoutFixtureToken } from "./helpers/checkout";
 import { fulfillJson, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 
 test.setTimeout(90_000);
@@ -178,17 +179,20 @@ test("invalid and overflowing prices block Apply without a new request", async (
 });
 
 for (const consumer of ["search", "category", "preorder-search", "home"] as const) {
-  test(`${consumer}: empty has context/action, loading/error never show empty and leading content survives`, async ({ page, baseURL }) => {
+  test(`${consumer}: empty has context/action, loading/error never show empty and leading content survives`, async ({ page, baseURL }, testInfo) => {
+    if (consumer === "preorder-search") await page.setViewportSize({ width: 393, height: 850 });
     await setupMobileAccount(page, baseURL);
     if (consumer === "home") await page.route("**/giveaways/active", route => fulfillJson(route, {
       productId: 8101, name: "Серверный розыгрыш", homeText: "Серверные условия", imageIds: [],
       status: "ACTIVE", startAt: "2020-01-01T00:00:00Z", endAt: "2035-01-01T00:00:00Z",
     }));
     let status = 200;
+    let populated = false;
     const requests: FindRequest[] = [];
     await page.route("**/products/find", route => {
       if (route.request().method() !== "OPTIONS") requests.push(route.request().postDataJSON());
-      return fulfillJson(route, status === 200 ? [] : { message: "Catalog unavailable" }, status);
+      const body = route.request().method() === "OPTIONS" ? {} : route.request().postDataJSON();
+      return fulfillJson(route, status === 200 ? populated && !body.priceRange ? [product] : [] : { message: "Catalog unavailable" }, status);
     });
     const url = consumer === "category" ? "/catalog/category/32-figurki" : consumer === "home" ? "/" : `/catalog/search?query=${consumer === "preorder-search" ? "предзаказы" : "missing"}`;
     await page.goto(url);
@@ -206,14 +210,23 @@ for (const consumer of ["search", "category", "preorder-search", "home"] as cons
       await expect(page.getByText("По вашему запросу товары не найдены. Измените запрос или сбросьте поиск.", { exact: true })).toBeVisible();
     }
 
+    await expect(page.getByTestId("price-range-trigger")).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: "Сортировка" })).toHaveCount(0);
+    if (consumer === "search") await page.screenshot({ path: testInfo.outputPath("empty-search.png"), fullPage: true });
+    populated = true;
+    await page.reload();
+    await expect(page.getByText(product.name, { exact: true }).first()).toBeVisible();
     const panel = await openFilter(page);
     await panel.getByRole("textbox", { name: "От", exact: true }).fill("200");
     await panel.getByRole("button", { name: "Готово", exact: true }).click();
     await expect.poll(() => requests.at(-1)?.priceRange).toEqual({ minPrice: 200 });
     await expect(page.getByText(/Измените или сбросьте фильтр цены\./)).toBeVisible();
+    await expect(page.getByTestId("price-range-trigger")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Сортировка" })).toHaveCount(0);
+    if (consumer === "search") await page.screenshot({ path: testInfo.outputPath("empty-search-filter.png"), fullPage: true });
     await page.getByRole("button", { name: "Сбросить фильтр цены", exact: true }).last().click();
     await expect(page.getByRole("button", { name: "Сбросить фильтр цены", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: consumer === "category" ? "На главную" : "Сбросить поиск", exact: true })).toBeVisible();
+    await expect(page.getByText(product.name, { exact: true }).first()).toBeVisible();
 
     // A new query key with a controlled response verifies initial loading/error independently of cached empty data.
     let release!: () => void;
@@ -242,3 +255,51 @@ for (const consumer of ["search", "category", "preorder-search", "home"] as cons
     await expect(page).toHaveURL(consumer === "category" ? /\/$/ : /\/catalog\/search$/);
   });
 }
+
+test("C04 empty checkout and favorites retain actions without tips", async ({ page, baseURL }, testInfo) => {
+  await setupMobileAccount(page, baseURL);
+  await page.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(1), url: baseURL! }]);
+  for (const [path, title, tips] of [["/checkout", "Корзина пуста", "Не знаете с чего начать?"], ["/favorites", "В избранном пока пусто", "Как добавить в избранное?"]]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByText(tips, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Перейти в каталог" })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(path.slice(1) + "-empty.png"), fullPage: true });
+  }
+});
+
+test("C04 seller empty hides controls and active price remains editable", async ({ page, baseURL }) => {
+  await setupMobileAccount(page, baseURL);
+  await page.route("**/participants/find", route => fulfillJson(route, [{ id: 10, login: "fixture-seller", fullName: "Seller", imageId: null, sellerStatus: "DEFAULT", averageRating: 5, totalReviews: 0, socialNetworks: [] }]));
+  let populated = false;
+  await page.route("**/products/find", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    return fulfillJson(route, populated && !route.request().postDataJSON().priceRange ? [product] : []);
+  });
+  await page.goto("/sellers/10");
+  await expect(page.getByRole("heading", { name: "У продавца нет активных товаров" })).toBeVisible();
+  await expect(page.getByTestId("price-range-trigger")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Сортировка" })).toHaveCount(0);
+  populated = true;
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await expect(page.getByText(product.name, { exact: true }).first()).toBeVisible();
+  const panel = await openFilter(page);
+  await panel.getByRole("textbox", { name: "От", exact: true }).fill("2000");
+  await panel.getByRole("button", { name: "Готово", exact: true }).click();
+  await expect(page.getByText(/Измените или сбросьте фильтр цены/)).toBeVisible();
+  await expect(page.getByTestId("price-range-trigger")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Сортировка" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Сбросить фильтр цены", exact: true }).last().click();
+  await expect(page.getByText(product.name, { exact: true }).first()).toBeVisible();
+});
+
+test("C04 empty shopping states do not replace failed reads", async ({ page, baseURL }) => {
+  await setupMobileAccount(page, baseURL);
+  await page.context().addCookies([{ name: "access_token", value: checkoutFixtureToken(1), url: baseURL! }]);
+  for (const [path, endpoint, title, type] of [["/checkout", "basket", "Корзина пуста", "cart"], ["/favorites", "favorites", "В избранном пока пусто", "products"]]) {
+    await page.route(`**/${endpoint}/find`, route => fulfillJson(route, { message: "Read unavailable" }, 503));
+    await page.goto(path);
+    await expect(page.getByTestId(`error-state-${type}`)).toBeVisible();
+    await expect(page.getByRole("heading", { name: title })).toHaveCount(0);
+  }
+});

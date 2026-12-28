@@ -77,14 +77,6 @@ export default function FavoritesPageClient() {
               variant: "outlined" as const,
             },
           ]}
-          tips={{
-            title: "Как добавить в избранное?",
-            items: [
-              "Нажмите ♡ на карточке любого товара",
-              "Избранные товары сохранятся в вашем аккаунте",
-              "Вы сможете быстро вернуться к ним в любой момент",
-            ],
-          }}
         />
       </Container>
     );

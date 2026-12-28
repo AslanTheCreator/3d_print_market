@@ -47,7 +47,6 @@ for (const viewport of ["desktop", "mobile"] as const) {
 }
 
 for (const [url, filters, size] of [
-  ["/", {}, 18],
   ["/sellers/10", { participantId: 10 }, 12],
 ] as const) {
   test(`${url} retains its catalog scope when sorted`, async ({ page }) => {
@@ -86,7 +85,7 @@ test("guest category hydrates only its SSR key, then requests a new sort and pri
   expect(bodies.at(-1)).toEqual({ categoryId: 930, priceRange: { minPrice: 10 }, pageable: { size: 20, sortBy: "DATE_DESC" } });
 });
 
-test("guest home hydrates its SSR first page and fetches fresh data on each sort change", async ({ page }) => {
+test("C04 guest home hydrates its SSR first page without a sort control", async ({ page }) => {
   test.skip(process.env.PLAYWRIGHT_HOME_CATALOG_FIXTURE !== "1", "Requires the opt-in home SSR fixture");
   const bodies = await mockCatalog(page);
   const response = await page.goto("/");
@@ -94,15 +93,9 @@ test("guest home hydrates its SSR first page and fetches fresh data on each sort
   const serverItem = page.getByText("Серверный товар главной F09", { exact: true });
   await expect(serverItem).toBeVisible();
 
-  for (const sortBy of ["DATE_ASC", "DATE_DESC"] as const) {
-    await choose(page, sortBy);
-    await expect(page.getByText(`Выдача ${sortBy}`, { exact: true })).toBeVisible();
-    await expect(serverItem).toHaveCount(0);
-  }
-  expect(bodies).toEqual([
-    { pageable: { size: 18, sortBy: "DATE_ASC" } },
-    { pageable: { size: 18, sortBy: "DATE_DESC" } },
-  ]);
+  await expect(page.getByRole("heading", { name: "Новинки" })).toBeVisible();
+  await expect(select(page)).toHaveCount(0);
+  expect(bodies.every(body => body.pageable.sortBy === "DATE_DESC")).toBe(true);
 });
 
 async function applyPrice(page: Page, minPrice: number) {

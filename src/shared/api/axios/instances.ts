@@ -288,7 +288,9 @@ const setupErrorInterceptor = (instance: AxiosInstance): void => {
       }
 
       const apiError = transformToApiError(error);
-      logApiError(apiError, config?.url);
+      const expectedActiveGiveawayAbsence = config?.method === "get" &&
+        config.url === "/giveaways/active" && apiError.statusCode === 404;
+      if (!expectedActiveGiveawayAbsence) logApiError(apiError, config?.url);
 
       return Promise.reject(apiError);
     },

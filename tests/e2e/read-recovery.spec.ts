@@ -86,7 +86,12 @@ for (const consumer of consumers) {
     await page.route("**/products/find", async route => {
       if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
       const body = route.request().postDataJSON() as { pageable: { size: number; lastId?: number }; priceRange?: unknown };
+      if (consumer.name === "home") expect(body.pageable).toMatchObject({ sortBy: "DATE_DESC" });
       const tail = body.pageable.lastId !== undefined;
+      if (consumer.name === "home" && tail) expect(body.pageable).toMatchObject({
+        lastId: 8000 + pageSize - 1,
+        lastCreatedAt: orderFixture(1, "BOOKED", 1).product.createdAt,
+      });
       if (!tail) pageSize = body.pageable.size;
       if (tail) {
         const attempt = state.tailReads++;

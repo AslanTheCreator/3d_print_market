@@ -54,7 +54,11 @@ export const SearchForm = ({
     handleSearchKeyDown,
     handleSuggestionMouseEnter,
     handleSuggestionSelect,
-  } = useSearch({ onNavigate });
+  } = useSearch({ onNavigate: () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && searchFormRef.current?.contains(active)) active.blur();
+    onNavigate?.();
+  } });
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();

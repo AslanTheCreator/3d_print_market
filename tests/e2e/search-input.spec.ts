@@ -102,7 +102,32 @@ for (const width of [393, 1280]) {
       await input.press("Enter");
       await expect(page).toHaveURL(/\/catalog\/search\?query=dragon$/);
       if (width < 900) await expect(page.getByRole("dialog", { name: "Поиск", exact: true })).toBeHidden();
+      else await expect(input).not.toBeFocused();
       expect(errors).toEqual([]);
     });
   }
+}
+
+for (const mode of ["suggestion", "button"] as const) {
+  test(`C04 search releases focus after ${mode}`, async ({ page }) => {
+    await mockGuestAuth(page);
+    await page.route("**/products/names/find?**", route => fulfillJson(route, ["dragon figure"]));
+    await page.setViewportSize({ width: mode === "button" ? 393 : 1280, height: 850 });
+    await page.goto("/catalog/search?query=dragon");
+    if (mode === "button") await page.getByRole("button", { name: "Открыть поиск", exact: true }).click();
+    const input = page.getByRole("combobox", { name: "поиск по сайту" }).filter({ visible: true });
+    await input.fill("dragon");
+    await input.click();
+    if (mode === "suggestion") {
+      await page.getByRole("option", { name: "dragon figure" }).click();
+      await expect(page).toHaveURL(/query=dragon%20figure$/);
+      await expect(input).not.toBeFocused();
+      await expect(page.getByRole("listbox", { name: "Подсказки поиска" })).toHaveCount(0);
+      await input.click();
+      await expect(input).toBeFocused();
+    } else {
+      await page.getByRole("button", { name: "Найти", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Поиск", exact: true })).toBeHidden();
+    }
+  });
 }

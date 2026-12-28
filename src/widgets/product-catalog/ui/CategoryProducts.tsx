@@ -92,6 +92,9 @@ export const CategoryProducts = ({
     isLoadMoreBlocked,
     isFetching,
     isLoading,
+    isPending,
+    isSuccess,
+    isEnabled,
     isError,
     error,
     refetch,
@@ -110,12 +113,13 @@ export const CategoryProducts = ({
 
   const products = useMemo(() => data?.pages.flat() ?? [], [data?.pages]);
   const hasError = shouldBlockQuery || isError;
+  const confirmedEmpty = isInitialized && isEnabled && !hasError && isSuccess && products.length === 0;
   const isAdultAccessForbidden =
     isAdultCategory && error instanceof ApiError && error.isForbidden();
   const adultAccessForbiddenMessage =
     error instanceof ApiError ? error.message : undefined;
   const isCatalogLoading =
-    (!hasError && isLoading) || shouldWaitForAuthInitialization;
+    (!hasError && (isLoading || isPending || !isEnabled || !isInitialized)) || shouldWaitForAuthInitialization;
   const shouldShowCategoryHeader =
     !isAdultCategory ||
     (!shouldWaitForAuthInitialization &&
@@ -232,6 +236,7 @@ export const CategoryProducts = ({
       {shouldShowCategoryHeader && (
         <CategoryPageHeader
           categoryPath={categoryPath}
+          confirmedEmpty={confirmedEmpty}
           sortBy={sortBy}
           onSortChange={value => {
             setHasInitialError(false);

@@ -254,10 +254,12 @@ test("settings: programmatic header search requires one confirmation", async ({ 
   await search.press("Enter");
   await expect(recipient).toHaveValue("Несохранённый получатель");
   await expect(page).toHaveURL(url);
+  await expect(search).toBeFocused();
   expect(dialogs.calls).toHaveLength(1);
   dialogs.accept = true;
   await search.press("Enter");
   await expect(page).toHaveURL(/\/catalog\/search\?query=/);
+  await expect(search).not.toBeFocused();
   expect(dialogs.calls).toHaveLength(2);
 });
 

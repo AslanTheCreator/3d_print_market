@@ -6,6 +6,7 @@ import { ProductSortSelect } from "./ProductSortSelect";
 
 interface CategoryPageHeaderProps {
   categoryPath: CategoryPath;
+  confirmedEmpty: boolean;
   sortBy: SortBy;
   onSortChange: (sortBy: SortBy) => void;
   priceRange?: PriceRange;
@@ -15,6 +16,7 @@ interface CategoryPageHeaderProps {
 
 export const CategoryPageHeader = ({
   categoryPath,
+  confirmedEmpty,
   sortBy,
   onSortChange,
   priceRange,
@@ -38,7 +40,7 @@ export const CategoryPageHeader = ({
         {categoryPath.title}
       </Typography>
 
-      <Box
+      {(!confirmedEmpty || priceRange) && <Box
         sx={{
           display: "flex",
           flexWrap: "wrap",
@@ -51,8 +53,8 @@ export const CategoryPageHeader = ({
           availableRange={availablePriceRange}
           onApply={onPriceRangeApply}
         />
-        <ProductSortSelect value={sortBy} onChange={onSortChange} />
-      </Box>
+        {!confirmedEmpty && <ProductSortSelect value={sortBy} onChange={onSortChange} />}
+      </Box>}
     </>
   );
 };

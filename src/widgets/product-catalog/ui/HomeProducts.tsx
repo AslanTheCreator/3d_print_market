@@ -4,12 +4,11 @@ import { useState } from "react";
 import { Alert, Box, Button, Container, Skeleton, Typography } from "@mui/material";
 import { useProductsInfinite, usePublicGiveaway } from "@/entities/product";
 import { useAuth } from "@/entities/session";
-import { ProductGridSkeleton, type Product, type SortBy } from "@/entities/product";
+import { ProductGridSkeleton, type Product } from "@/entities/product";
 import { InfiniteScroll } from "@/shared/ui/infinite-scroll";
 import { ProductCatalog } from "./ProductCatalog";
 import { ProductGridItem } from "@/entities/product";
 import { GiveawayCard } from "./GiveawayCard";
-import { ProductSortSelect } from "./ProductSortSelect";
 
 interface HomeProductsProps {
   initialProducts: Product[];
@@ -26,16 +25,14 @@ export const HomeProducts = ({
 }: HomeProductsProps) => {
   const { isInitialized, isAuthenticated, sessionKey } = useAuth();
   const giveaway = usePublicGiveaway();
-  const giveawayContent = giveaway.isPending
+  const giveawayContent = giveaway.isLoading
     ? <Skeleton variant="rectangular" height={280} aria-label="Загрузка розыгрыша" />
     : giveaway.isError
       ? <Alert severity="warning" action={<Button sx={{ minHeight: 44 }} disabled={giveaway.isFetching} onClick={() => void giveaway.refetch()}>Повторить загрузку розыгрыша</Button>}>Не удалось загрузить розыгрыш.</Alert>
       : giveaway.data && (giveaway.timing.phase === "scheduled" || giveaway.timing.phase === "active")
         ? <GiveawayCard giveaway={giveaway.data} timing={giveaway.timing} /> : null;
   const [hasInitialError, setHasInitialError] = useState(initialError);
-  const [sortBy, setSortBy] = useState<SortBy>("DATE_DESC");
-  const isInitialQuery = sortBy === "DATE_DESC";
-  const shouldBlockQuery = isInitialQuery && hasInitialError && !isAuthenticated;
+  const shouldBlockQuery = hasInitialError && !isAuthenticated;
 
   const {
     data,
@@ -47,19 +44,20 @@ export const HomeProducts = ({
     isLoadMoreBlocked,
     isFetching,
     isLoading,
+    isPending,
     isError,
     refetch,
-  } = useProductsInfinite(pageSize, undefined, sortBy, {
+  } = useProductsInfinite(pageSize, undefined, "DATE_DESC", {
     restartOnCriteriaChange: true,
     sessionKey,
-    initialProducts: isInitialQuery && !initialError ? initialProducts : undefined,
+    initialProducts: !initialError ? initialProducts : undefined,
     initialDataUpdatedAt,
     enabled: isInitialized && !shouldBlockQuery,
   });
 
   const products = data?.pages.flat() ?? [];
   const hasError = shouldBlockQuery || isError;
-  const isCatalogLoading = !hasError && isLoading;
+  const isCatalogLoading = !hasError && (isLoading || isPending || !isInitialized);
 
   const handleRetry = () => {
     setHasInitialError(false);
@@ -77,16 +75,9 @@ export const HomeProducts = ({
             fontSize: { xs: "1.75rem", sm: "2rem" },
           }}
         >
-          {isInitialQuery ? "Новинки" : "Каталог"}
+          Новинки
         </Typography>
       )}
-
-      <Box sx={{ mb: 2 }}>
-        <ProductSortSelect value={sortBy} onChange={value => {
-          setHasInitialError(false);
-          setSortBy(value);
-        }} />
-      </Box>
 
       <Box>
         <InfiniteScroll
