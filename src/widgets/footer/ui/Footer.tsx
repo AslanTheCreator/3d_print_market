@@ -1,5 +1,9 @@
+"use client";
+
 import Link from "next/link";
-import { Box, Typography, Container, Stack } from "@mui/material";
+import { Box, Typography, Container, Stack, ButtonBase } from "@mui/material";
+import ExpandMoreRounded from "@mui/icons-material/ExpandMoreRounded";
+import { useId, useState } from "react";
 import { SITE_INFO, SITE_ROUTES } from "@/shared/config";
 
 const footerColumns = [
@@ -36,11 +40,20 @@ const footerColumns = [
 ] as const;
 
 export const Footer = ({ mobileCompact = false }: { mobileCompact?: boolean }) => {
+  const disclosureId = useId();
+  const [expanded, setExpanded] = useState<string[]>([]);
+
+  const toggle = (title: string) => {
+    setExpanded((current) => current.includes(title)
+      ? current.filter((item) => item !== title)
+      : [...current, title]);
+  };
+
   return (
     <Box
       component="footer"
       sx={{
-        mt: mobileCompact ? { xs: 2, md: 7 } : { xs: 5, sm: 7 },
+        mt: mobileCompact ? { xs: 2, md: 7 } : { xs: 3, md: 7 },
         bgcolor: "rgba(122, 212, 238, 0.12)",
         borderTop: "1px solid rgba(84, 197, 229, 0.28)",
       }}
@@ -70,46 +83,76 @@ export const Footer = ({ mobileCompact = false }: { mobileCompact?: boolean }) =
             display: mobileCompact ? { xs: "none", md: "grid" } : "grid",
             gridTemplateColumns: {
               xs: "1fr",
-              sm: "repeat(2, minmax(0, 1fr))",
               md: "repeat(4, minmax(0, 1fr))",
             },
-            gap: { xs: 3, sm: 4, md: 6 },
-            py: { xs: 4, sm: 5 },
+            gap: { xs: 0, md: 6 },
+            py: { xs: 1, md: 5 },
           }}
         >
-          {footerColumns.map((column) => (
-            <Stack key={column.title} spacing={1.25}>
-              <Typography variant="subtitle1" fontWeight={700}>
-                {column.title}
-              </Typography>
-              <Stack spacing={1}>
-                {column.links.map((link) => {
-                  const shouldDisablePrefetch =
-                    link.href.startsWith("/dashboard");
+          {footerColumns.map((column, index) => {
+            const isExpanded = expanded.includes(column.title);
+            const panelId = `${disclosureId}-${index}`;
 
-                  return (
-                    <Typography
-                      key={link.href}
-                      component={Link}
-                      href={link.href}
-                      prefetch={shouldDisablePrefetch ? false : undefined}
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{
-                        width: "fit-content",
-                        transition: "color 0.2s ease",
-                        "&:hover": {
-                          color: "accent.primary",
-                        },
-                      }}
-                    >
-                      {link.label}
-                    </Typography>
+            return (
+              <Stack key={column.title} spacing={{ xs: 0, md: 1.25 }} sx={{ minWidth: 0, borderBottom: { xs: "1px solid rgba(33, 33, 33, 0.08)", md: "none" } }}>
+                <Box sx={{ position: "relative", minHeight: { xs: 44, md: "auto" }, display: "flex", alignItems: "center" }}>
+                  <Typography variant="subtitle1" fontWeight={700} sx={{ pr: { xs: 4, md: 0 } }}>
+                    {column.title}
+                  </Typography>
+                  <ButtonBase
+                    type="button"
+                    aria-label={column.title}
+                    aria-expanded={isExpanded}
+                    aria-controls={panelId}
+                    onClick={() => toggle(column.title)}
+                    sx={{
+                      display: { xs: "flex", md: "none" },
+                      position: "absolute",
+                      inset: 0,
+                      minHeight: 44,
+                      justifyContent: "flex-end",
+                      textAlign: "left",
+                      borderRadius: 1,
+                      "&:focus-visible": { outline: "2px solid", outlineColor: "primary.dark", outlineOffset: -2 },
+                    }}
+                  >
+                    <ExpandMoreRounded aria-hidden sx={{ transform: isExpanded ? "rotate(180deg)" : "none" }} />
+                  </ButtonBase>
+                </Box>
+                <Stack id={panelId} spacing={{ xs: 0, md: 1 }} sx={{ display: { xs: isExpanded ? "flex" : "none", md: "flex" }, pb: { xs: isExpanded ? 1 : 0, md: 0 } }}>
+                  {column.links.map((link) => {
+                    const shouldDisablePrefetch =
+                      link.href.startsWith("/dashboard");
+
+                    return (
+                      <Typography
+                        key={link.href}
+                        component={Link}
+                        href={link.href}
+                        prefetch={shouldDisablePrefetch ? false : undefined}
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{
+                          width: "fit-content",
+                          maxWidth: "100%",
+                          overflowWrap: "anywhere",
+                          display: { xs: "flex", md: "inline" },
+                          alignItems: "center",
+                          minHeight: { xs: 44, md: "auto" },
+                          transition: "color 0.2s ease",
+                          "&:hover": {
+                            color: "accent.primary",
+                          },
+                        }}
+                      >
+                        {link.label}
+                      </Typography>
                   );
                 })}
               </Stack>
             </Stack>
-          ))}
+            );
+          })}
         </Box>
 
         <Stack
@@ -118,11 +161,11 @@ export const Footer = ({ mobileCompact = false }: { mobileCompact?: boolean }) =
           alignItems={{ xs: "flex-start", sm: "center" }}
           spacing={1}
           sx={{
-            py: mobileCompact ? { xs: 1.5, md: 2.5 } : 2.5,
+            py: { xs: 1.5, md: 2.5 },
             borderTop: "1px solid rgba(33, 33, 33, 0.08)",
           }}
         >
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="text.secondary" sx={{ fontSize: { xs: "0.75rem", md: "0.875rem" } }}>
             © 2026 {SITE_INFO.name}. Все права защищены.
           </Typography>
           <Typography
@@ -131,7 +174,11 @@ export const Footer = ({ mobileCompact = false }: { mobileCompact?: boolean }) =
             variant="body2"
             color="text.secondary"
             sx={{
-              display: mobileCompact ? { xs: "none", md: "inline" } : undefined,
+              display: { xs: mobileCompact ? "none" : "flex", md: "inline" },
+              alignItems: "center",
+              minHeight: { xs: 44, md: "auto" },
+              maxWidth: "100%",
+              overflowWrap: "anywhere",
               transition: "color 0.2s ease",
               "&:hover": {
                 color: "accent.primary",

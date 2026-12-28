@@ -85,6 +85,7 @@ for (const width of [393, 1280]) {
     });
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Редактировать профиль", exact: true }).filter({ visible: true }).first().click();
+    await expect(page.locator("main").getByRole("heading", { level: 1, name: "Редактирование профиля", exact: true })).toHaveCount(1);
     const login = page.getByLabel("Логин", { exact: true });
     const name = page.getByLabel("Имя и фамилия", { exact: true });
     const phone = page.getByLabel("Телефон", { exact: true });

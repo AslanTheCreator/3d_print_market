@@ -30,6 +30,19 @@ export const HeaderLogo = () => {
             sx={{
               display: "flex",
               flexShrink: 0,
+              position: "relative",
+              isolation: "isolate",
+              "&::before": {
+                content: '""',
+                position: "absolute",
+                left: "25%",
+                right: "3%",
+                bottom: 1,
+                height: 7,
+                background: "radial-gradient(ellipse, rgba(20, 42, 52, 0.65) 0%, rgba(20, 42, 52, 0.26) 45%, transparent 76%)",
+                pointerEvents: "none",
+                zIndex: -1,
+              },
               "& img": {
                 display: "block",
                 width: LOGO_SIZES.desktop.width,
