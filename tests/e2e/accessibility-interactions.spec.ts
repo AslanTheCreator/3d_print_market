@@ -5,6 +5,7 @@ import {
   type Route,
   test,
 } from "@playwright/test";
+import { mockGuestAuth } from "./helpers/guestAuth";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -133,19 +134,25 @@ test("product gallery exposes named native controls with single keyboard actions
 test("price filter clear action is a separate keyboard button", async ({
   page,
 }) => {
-  await page.route("**/products/find", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: "[]",
-    }),
-  );
+  await mockGuestAuth(page);
+  const inexpensive = { ...favoriteProduct, id: 903, name: "Недорогая фигурка", price: 50 };
+  const ranges: Array<{ minPrice?: number; maxPrice?: number } | undefined> = [];
+  await page.route("**/products/find", (route) => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    const { priceRange } = route.request().postDataJSON();
+    ranges.push(priceRange);
+    return fulfillJson(route, [favoriteProduct, inexpensive].filter(product =>
+      product.price >= (priceRange?.minPrice ?? 0) && product.price <= (priceRange?.maxPrice ?? Infinity),
+    ));
+  });
 
   await page.goto("/catalog/search?query=keyboard", {
     waitUntil: "domcontentloaded",
   });
-  await page.waitForLoadState("load");
-  await page.waitForTimeout(500);
+  const inexpensiveCard = page.getByText(inexpensive.name, { exact: true });
+  const favoriteCard = page.getByText(favoriteProduct.name, { exact: true });
+  await expect(inexpensiveCard).toBeVisible();
+  await expect(favoriteCard).toBeVisible();
 
   const trigger = page.getByTestId("price-range-trigger");
   await trigger.focus();
@@ -158,6 +165,10 @@ test("price filter clear action is a separate keyboard button", async ({
   await page.keyboard.press("Space");
 
   await expect(trigger).toContainText("100");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => ranges.at(-1)).toEqual({ minPrice: 100 });
+  await expect(inexpensiveCard).toHaveCount(0);
+  await expect(favoriteCard).toBeVisible();
   const clear = page.getByLabel("Сбросить фильтр цены", { exact: true });
   await expect(clear).toBeVisible();
   await expectNoNestedButtons(page);
@@ -166,6 +177,8 @@ test("price filter clear action is a separate keyboard button", async ({
   await page.keyboard.press("Enter");
   await expect(clear).toHaveCount(0);
   await expect(trigger).not.toContainText("100");
+  await expect(inexpensiveCard).toBeVisible();
+  await expect(favoriteCard).toBeVisible();
 });
 
 test("catalog favorite action keeps a transparent frame and keyboard behavior", async ({

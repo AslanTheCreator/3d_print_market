@@ -11,59 +11,85 @@ function gate() {
 
 for (const conflict of [false, true]) {
   test(`первый GET истории задержан, ответ PUT — ${conflict ? 409 : 200}`, async ({ page, baseURL }) => {
-    const { order } = await openSeller(page, baseURL);
+    const order = deliveryFixture();
     const old = gate();
     const released = gate();
     let gets = 0, puts = 0;
-    await page.route("**/order/43/terms-history", async route => {
-      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-      if (++gets === 1) {
-        await old.wait;
-        try { await fulfillJson(route, []); } finally { released.release(); }
-        return;
-      }
-      return fulfillJson(route, [{ kind: "DELIVERY_CHANGED", payload: '{"before":{"deliveryAmount":500},"after":{"deliveryAmount":0,"reason":"Новое событие"}}' }]);
-    });
-    await page.route("**/order/43/delivery", route => {
-      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-      puts++;
-      order.termsVersion = 1;
-      return conflict ? fulfillJson(route, { code: "ORDER_TERMS_STALE", message: "Конфликт", status: 409 }, 409) : fulfillJson(route, 43);
-    });
-    await page.getByRole("button", { name: "История условий доставки" }).click();
-    await expect.poll(() => gets).toBe(1);
+    const requests: string[] = [];
     try {
+      await openSeller(page, baseURL, order, async () => {
+        await page.route("**/order/43/terms-history", async route => {
+          if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+          requests.push(route.request().method());
+          if (++gets === 1) {
+            await old.wait;
+            try { await fulfillJson(route, []); } finally { released.release(); }
+            return;
+          }
+          return fulfillJson(route, [{ kind: "DELIVERY_CHANGED", payload: '{"before":{"deliveryAmount":500},"after":{"deliveryAmount":0,"reason":"Новое событие"}}' }]);
+        });
+        await page.route("**/order/43/delivery", route => {
+          if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+          requests.push(route.request().method());
+          expect(route.request().postDataJSON()).toEqual({ expectedVersion: 0, carrier: "YANDEX", address: "Первый адрес", deliveryAmount: "0.00", reason: "Согласовано" });
+          puts++;
+          order.termsVersion = 1;
+          Object.assign(order.calculation!, { deliveryAmount: "0.00", totalAmount: "4000.00", remainingAmount: "3000.00" });
+          return conflict ? fulfillJson(route, { code: "ORDER_TERMS_STALE", message: "Конфликт", status: 409 }, 409) : fulfillJson(route, 43);
+        });
+      });
+      await expect.poll(() => gets).toBe(1);
+      await page.getByRole("button", { name: "История условий доставки" }).click();
+      await expect(page.getByText("Загрузка истории…")).toBeVisible();
+      expect({ gets, puts }).toEqual({ gets: 1, puts: 0 });
       await saveFreeDelivery(page);
       await expect(page.getByText("Причина: Новое событие")).toBeVisible();
     } finally { old.release(); }
     await released.wait;
     await expect(page.getByText("Причина: Новое событие")).toBeVisible();
     if (conflict) await expect(page.getByLabel("Причина изменения")).toHaveValue("Согласовано");
+    await expect(page.getByText("Версия условий: 1", { exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId("order-payment-breakdown")).toContainText(/3\s?000,00/);
     expect({ gets, puts }).toEqual({ gets: 2, puts: 1 });
+    expect(requests).toEqual(["GET", "PUT", "GET"]);
   });
 }
 
 test("ошибка чтения истории после PUT допускает повтор только GET", async ({ page, baseURL }) => {
-  const { order } = await openSeller(page, baseURL);
+  const order = deliveryFixture();
   let puts = 0, reads = 0;
-  await page.route("**/order/43/terms-history", route => {
-    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-    reads++;
-    return reads === 2 ? fulfillJson(route, {}, 503) : fulfillJson(route, puts ? [{ kind: "DELIVERY_CHANGED", payload: "{}" }] : []);
+  const requests: string[] = [];
+  await openSeller(page, baseURL, order, async () => {
+    await page.route("**/order/43/terms-history", route => {
+      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+      requests.push(route.request().method());
+      reads++;
+      return reads === 2 ? fulfillJson(route, {}, 503) : fulfillJson(route, puts ? [{ kind: "DELIVERY_CHANGED", payload: "{}" }] : []);
+    });
+    await page.route("**/order/43/delivery", route => {
+      if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+      requests.push(route.request().method());
+      expect(route.request().postDataJSON()).toEqual({ expectedVersion: 0, carrier: "YANDEX", address: "Первый адрес", deliveryAmount: "0.00", reason: "Согласовано" });
+      puts++;
+      order.termsVersion = 1;
+      Object.assign(order.calculation!, { deliveryAmount: "0.00", totalAmount: "4000.00", remainingAmount: "3000.00" });
+      return fulfillJson(route, 43);
+    });
   });
-  await page.route("**/order/43/delivery", route => {
-    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
-    puts++;
-    order.termsVersion = 1;
-    return fulfillJson(route, 43);
-  });
+  await expect.poll(() => reads).toBe(1);
   await page.getByRole("button", { name: "История условий доставки" }).click();
   await expect(page.getByText("Изменений доставки пока нет")).toBeVisible();
+  expect({ reads, puts }).toEqual({ reads: 1, puts: 0 });
   await saveFreeDelivery(page);
   const error = page.getByRole("alert").filter({ hasText: "Не удалось загрузить историю условий" });
+  await expect(error).toBeVisible();
+  expect({ reads, puts }).toEqual({ reads: 2, puts: 1 });
   await error.getByRole("button", { name: "Повторить" }).click();
   await expect(page.getByText("Изменение доставки", { exact: true })).toBeVisible();
+  await expect(page.getByText("Версия условий: 1", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("order-payment-breakdown")).toContainText(/3\s?000,00/);
   expect({ reads, puts }).toEqual({ reads: 3, puts: 1 });
+  expect(requests).toEqual(["GET", "PUT", "GET", "GET"]);
 });
 
 test("ADMIN без sellerId не открывает историю или редактирование участника", async ({ page, baseURL }) => {

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { fulfillJson, image, setupMobileAccount } from "./helpers/mobileAccount";
+import { fulfillJson, image, orderFixture, setupMobileAccount } from "./helpers/mobileAccount";
 import { setupAdmin } from "./helpers/admin";
 import { setupSettingsAccount } from "./helpers/settingsAccount";
 
@@ -123,9 +123,20 @@ test("shipping rejects non-finite price before writing and preserves fractions",
 test("price filter keeps invalid input out of requests and applies fractional bounds", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 393, height: 727 });
   await setupMobileAccount(page, baseURL);
+  const product = { ...orderFixture(1, "BOOKED", 1).product, name: "Товар проверки дробной цены", price: 1500 };
+  const inexpensive = { ...product, id: product.id + 1, name: "Товар за границей цены", price: 900 };
   const searches: Record<string, unknown>[] = [];
-  await page.route("**/products/find", route => { searches.push(route.request().postDataJSON()); return fulfillJson(route, []); });
+  await page.route("**/products/find", route => {
+    if (route.request().method() === "OPTIONS") return fulfillJson(route, null);
+    const body = route.request().postDataJSON();
+    searches.push(body);
+    return fulfillJson(route, [product, inexpensive].filter(item =>
+      item.price >= (body.priceRange?.minPrice ?? 0) && item.price <= (body.priceRange?.maxPrice ?? Infinity),
+    ));
+  });
   await page.goto("/catalog/search");
+  await expect(page.getByText(product.name, { exact: true })).toBeVisible();
+  await expect(page.getByText(inexpensive.name, { exact: true })).toBeVisible();
   await page.getByTestId("price-range-trigger").click();
   const min = page.getByRole("textbox", { name: "От", exact: true });
   const max = page.getByRole("textbox", { name: "До", exact: true });
@@ -142,4 +153,7 @@ test("price filter keeps invalid input out of requests and applies fractional bo
   await max.fill("2250.25");
   await apply.click();
   await expect.poll(() => searches.some(body => JSON.stringify(body).includes("1250.75") && JSON.stringify(body).includes("2250.25"))).toBe(true);
+  expect(searches.at(-1)).toMatchObject({ priceRange: { minPrice: 1250.75, maxPrice: 2250.25 } });
+  await expect(page.getByText(inexpensive.name, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(product.name, { exact: true })).toBeVisible();
 });

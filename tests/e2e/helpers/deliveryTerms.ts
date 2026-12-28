@@ -2,9 +2,10 @@ import { expect, type Page } from "@playwright/test";
 import { orderFixture, setupMobileAccount, fulfillJson } from "./mobileAccount";
 
 export const deliveryFixture = () => Object.assign(orderFixture(43, "BOOKED", 1), { deliveryCarrier: "YANDEX", deliveryAddress: "Первый адрес" });
-export async function openSeller(page: Page, baseURL: string | undefined, order = deliveryFixture()) {
+export async function openSeller(page: Page, baseURL: string | undefined, order = deliveryFixture(), configure?: () => Promise<void>) {
   const state = await setupMobileAccount(page, baseURL);
   state.sellerOrders.push(order);
+  await configure?.();
   await page.goto("/dashboard/sales");
   const list = page.locator('[data-testid="desktop-orders"]:visible, [data-testid="mobile-orders"]:visible');
   await list.getByRole("button", { name: "Подробнее о заказе №43" }).first().click();

@@ -126,12 +126,32 @@ for (const method of ["button", "Escape"] as const) test(`accepted CANCEL closes
 
 for (const method of ["button", "Escape"] as const) test(`rejected CANCEL closes via ${method}, restores comment and permits a deliberate retry`, async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.actionStatus = 409;
+  let releaseRefresh!: () => void;
+  const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
+  let refreshStarted = false;
+  await page.route(/\/admin\/actions\/(?:agent-orders|agents\/\d+\/orders)(?:\?|$)/, async route => {
+    if (route.request().method() === "GET" && state.writes.length === 1) {
+      refreshStarted = true;
+      await refreshGate;
+    }
+    return route.fallback();
+  });
   await page.goto("/admin/orders?status=all");
   await page.getByRole("button", { name: "Открыть заказ #201", exact: true }).click();
   let dialog = await openCancel(page);
   await dialog.getByLabel("Комментарий", { exact: true }).fill("Отклонённый CANCEL");
   await dialog.getByRole("button", { name: "Отменить заказ", exact: true }).click();
-  await expect(dialog.getByText("Действие отклонено", { exact: true })).toBeVisible();
+  const close = dialog.getByRole("button", { name: "Закрыть", exact: true });
+  try {
+    await expect(dialog.getByText("Действие отклонено", { exact: true })).toBeVisible();
+    await expect.poll(() => refreshStarted).toBe(true);
+    await expect(close).toBeDisabled();
+    if (method === "Escape") {
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeVisible();
+    }
+  } finally { releaseRefresh(); }
+  await expect(close).toBeEnabled();
   page.once("dialog", prompt => prompt.accept());
   await closeCancel(page, dialog, method);
   expect(state.writes).toHaveLength(1);
