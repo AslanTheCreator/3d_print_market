@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { type OrderPromotionSnapshot } from "@/entities/order";
 import { adminOrderFixture, setupAdmin } from "./helpers/admin";
 import { deliveryFixture, openSeller, saveFreeDelivery } from "./helpers/deliveryTerms";
@@ -21,6 +21,8 @@ async function openDetail(page: Page, id: number) {
   await list.getByRole("button", { name: `Подробнее о заказе №${id}` }).first().click();
   return page.getByRole("dialog", { name: `Детали заказа №${id}` });
 }
+
+const amountRow = (summary: Locator, label: RegExp) => summary.locator("p").filter({ hasText: label });
 
 for (const role of ["purchase", "sales"] as const) {
   for (const width of [1280, 393]) {
@@ -55,12 +57,12 @@ for (const role of ["purchase", "sales"] as const) {
         await expect(summary.getByText(/^Промокод:/)).toHaveText("Промокод: DELETED-FIGURE500");
         await expect(summary.getByText(/^Товары до скидки:/)).toContainText(original);
         await expect(summary.getByText(/^Скидка:/)).toContainText(discount);
-        await expect(summary.getByText(/^Товары:/)).toContainText(goods);
+        await expect(amountRow(summary, /^Товары:/)).toContainText(goods);
         if (id === 401) await expect(summary).toContainText("Стоимость доставки уточнит продавец");
         else {
           await expect(summary).toContainText("Бесплатно");
-          await expect(summary.getByText(/^Подтверждено оплачено:/)).toContainText(/1\s000,00/);
-          await expect(summary.getByText(/^Осталось оплатить:/)).toContainText(/1\s222,22/);
+          await expect(amountRow(summary, /^Подтверждено оплачено:/)).toContainText(/1\s000,00/);
+          await expect(amountRow(summary, /^Осталось оплатить:/)).toContainText(/1\s222,22/);
         }
         await dialog.getByRole("button", { name: "Закрыть детали заказа" }).click();
       }
@@ -68,7 +70,7 @@ for (const role of ["purchase", "sales"] as const) {
         const dialog = await openDetail(page, id);
         const summary = dialog.getByTestId("order-payment-breakdown");
         await expect(summary.getByTestId("order-promotion")).toHaveCount(0);
-        if (id === 403) await expect(summary.getByText(/^Товары:/)).toContainText("$");
+        if (id === 403) await expect(amountRow(summary, /^Товары:/)).toContainText("$");
         else await expect(summary).toContainText("по старым данным");
         await dialog.getByRole("button", { name: "Закрыть детали заказа" }).click();
       }
@@ -79,7 +81,7 @@ for (const role of ["purchase", "sales"] as const) {
       const summary = large.getByTestId("order-payment-breakdown");
       await expect(summary.getByTestId("order-promotion")).toContainText("X".repeat(64));
       await expect(summary.getByText(/^Товары до скидки:/)).toContainText(/9\s007\s199\s254\s740\s993,99\s*€/);
-      await expect(summary.getByText(/^Осталось оплатить:/)).toContainText(/0,00\s*€/);
+      await expect(amountRow(summary, /^Осталось оплатить:/)).toContainText(/0,00\s*€/);
       await expect(large.getByRole("button", { name: "Подтвердить оплату", exact: true })).toHaveCount(0);
       expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await large.getByRole("button", { name: "Закрыть детали заказа" }).click();
@@ -130,7 +132,7 @@ test("delivery change brings the new server total and retains the historical sna
   await expect(page.getByText("Условия доставки обновлены", { exact: true })).toBeVisible();
   const summary = page.getByTestId("order-payment-breakdown");
   await expect(summary.getByText(/^Скидка:/)).toContainText("222,22");
-  await expect(summary.getByText(/^Осталось оплатить:/)).toContainText("777,78");
+  await expect(amountRow(summary, /^Осталось оплатить:/)).toContainText("777,78");
   await expect(summary).toContainText("Бесплатно");
   expect(puts).toBe(1);
 });
@@ -153,7 +155,7 @@ test("payment approval retains the discount and displays zero remainder", async 
   const details = await openDetail(page, 51);
   const summary = details.getByTestId("order-payment-breakdown");
   await expect(summary.getByText(/^Скидка:/)).toContainText("500,00");
-  await expect(summary.getByText(/^Осталось оплатить:/)).toContainText(/0,00/);
-  await expect(summary.getByText(/^Подтверждено оплачено:/)).toContainText(/4\s500,00/);
+  await expect(amountRow(summary, /^Осталось оплатить:/)).toContainText(/0,00/);
+  await expect(amountRow(summary, /^Подтверждено оплачено:/)).toContainText(/4\s500,00/);
   expect(fixture.posts).toHaveLength(1);
 });

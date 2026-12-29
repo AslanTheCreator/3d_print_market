@@ -41,7 +41,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: CR-01 latest d
   await page.getByRole("button", { name: "Подробнее о заказе №43" }).click();
   const dialog = page.getByRole("dialog", { name: "Детали заказа №43" });
   const breakdown = dialog.getByTestId("order-payment-breakdown");
-  await expect(dialog.getByText("Версия условий: 0", { exact: true })).toBeVisible();
+  await expect(breakdown).toHaveAttribute("data-terms-version", "0");
   await expect(breakdown).toContainText("4 500,00 ₽");
   if (role === "sales") {
     await dialog.getByRole("button", { name: "Изменить условия доставки" }).click();
@@ -51,7 +51,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: CR-01 latest d
     calculation: orderCalculation({ deliveryAmount: "800.00", totalAmount: "4800.00", remainingAmount: "3800.00" }) };
   state[key] = [updated];
   await refetchScopedOrders(page, role);
-  await expect(dialog.getByText("Версия условий: 1", { exact: true })).toBeVisible();
+  await expect(breakdown).toHaveAttribute("data-terms-version", "1");
   await expect(dialog.getByText("Ожидает оплату", { exact: true }).first()).toBeVisible();
   await expect(breakdown).toContainText("4 800,00 ₽");
   await expect(breakdown).toContainText("3 800,00 ₽");
@@ -59,7 +59,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: CR-01 latest d
   await refetchScopedOrders(page, role);
   const warning = dialog.getByRole("alert").filter({ hasText: "Заказ отсутствует в актуальном списке" });
   await expect(warning).toBeVisible();
-  await expect(dialog.getByText("Версия условий: 1", { exact: true })).toBeVisible();
+  await expect(breakdown).toHaveAttribute("data-terms-version", "1");
   await expect(dialog.getByText("Ожидает оплату", { exact: true }).first()).toBeVisible();
   await expect(breakdown).toContainText("4 800,00 ₽");
   await expect(breakdown).toContainText("3 800,00 ₽");
@@ -76,7 +76,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: CR-01 latest d
   state[key] = [{ ...updated, termsVersion: 2 }];
   await warning.getByRole("button", { name: "Повторить загрузку" }).click();
   await expect(warning).toHaveCount(0);
-  await expect(dialog.getByText("Версия условий: 2", { exact: true })).toBeVisible();
+  await expect(breakdown).toHaveAttribute("data-terms-version", "2");
   if (role === "sales") {
     await expect(dialog.getByLabel("Причина изменения")).toHaveValue("Сохранить черновик");
     await expect(dialog.getByRole("button", { name: "Начать с актуальных условий" })).toBeEnabled();

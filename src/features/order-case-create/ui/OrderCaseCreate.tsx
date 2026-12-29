@@ -21,9 +21,10 @@ interface Props {
   userRole: OrderUserRole;
   cases: OrderCaseDetail[];
   available: boolean;
+  cancellationLaunchedElsewhere?: boolean;
 }
 
-export function OrderCaseCreate({ order, userRole, cases, available }: Props) {
+export function OrderCaseCreate({ order, userRole, cases, available, cancellationLaunchedElsewhere }: Props) {
   const free = getOrderPaymentBreakdown(order).freeOrder;
   const action = useOrderCaseCreate(order.orderId, userRole, available, order.product.sellerId,
     userRole === "seller" ? order.userInfo.id : undefined, free ? cancellationSnapshot(order) : undefined);
@@ -33,16 +34,21 @@ export function OrderCaseCreate({ order, userRole, cases, available }: Props) {
   const form = useForm<{ comment: string }>({ defaultValues: { comment: state.comment } });
   const availableKinds = available && action.profile.isSuccess ? getAvailableOrderCaseKinds(order, cases, { userId: action.userId, role: userRole, inOwnList: true }) : [];
   const kinds = availableKinds.filter(kind => kind !== "PAYMENT_APPEAL" || !action.appealExists);
+  const visibleKinds = kinds.filter(kind => kind !== "CANCELLATION_REQUEST" || !cancellationLaunchedElsewhere);
   const frozen = state.busy || state.outcome !== "draft";
   const canSubmit = !!state.kind && kinds.includes(state.kind) && !frozen && !action.blocked;
-  return <Stack spacing={1.5} data-testid="order-case-create">
+  if (!visibleKinds.length && !state.kind && !state.message && state.outcome === "draft" && !state.appealExists && !action.profile.isPending && !action.profile.isError) {
+    return <Stack data-testid="order-case-create" sx={{ display: "none" }} />;
+  }
+  return <Stack spacing={1} data-testid="order-case-create" data-order-problem-content>
     <RequestFeedback pending={action.profile.isPending} error={action.profile.error} retry={() => void action.profile.refetch()} />
     {state.message && <Alert severity={state.outcome === "accepted" && state.checked ? "success" : "warning"} role="status">{state.message}</Alert>}
     {(state.outcome !== "draft" || state.appealExists) && !state.checked && <Button sx={{ minHeight: 44 }} disabled={state.busy} onClick={() => void action.checkResult()}>Проверить результат обращения</Button>}
     {state.outcome === "accepted" && state.checked && <Button sx={{ minHeight: 44 }} disabled={state.busy} onClick={() => { action.finish(); form.reset({ comment: "" }); }}>Завершить</Button>}
     {state.outcome === "draft" && <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-      {kinds.map(kind => <Button key={kind} variant={state.kind === kind ? "contained" : "outlined"} sx={{ minHeight: 44 }} disabled={state.busy} onClick={() => action.select(kind)}>{labels[kind]}</Button>)}
+      {visibleKinds.map(kind => <Button key={kind} variant={state.kind === kind ? "contained" : "outlined"} sx={{ minHeight: 44 }} disabled={state.busy || action.blocked} onClick={() => action.select(kind)}>{labels[kind]}</Button>)}
     </Stack>}
+    {state.outcome === "draft" && visibleKinds.length > 0 && action.blocked && !state.busy && !state.kind && <Typography variant="body2">Создание временно недоступно. Дождитесь окончания операции или проверьте актуальные данные.</Typography>}
     {state.kind && <Stack component="form" aria-label={labels[state.kind]} spacing={1.5} onSubmit={form.handleSubmit(({ comment }) => action.submit(comment))}>
       <Typography fontWeight={700}>{labels[state.kind]}</Typography>
       <TextField

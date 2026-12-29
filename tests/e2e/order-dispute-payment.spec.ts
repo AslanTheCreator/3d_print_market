@@ -105,7 +105,9 @@ for (const width of [393, 1280]) test(`buyer attaches proof, keeps DISPUTED, ref
   expect(state.imageReads).toBeGreaterThan(1);
   await expect(submit(page)).toBeDisabled(); await expectNoOverflow(page);
   await payment(page).getByRole("button", { name: "Закрыть", exact: true }).click();
-  await expect(page.getByTestId("order-case-card").getByRole("link", { name: "Подтверждение оплаты, файл #101" })).toBeVisible();
+  const proofLink = page.getByTestId("order-case-card").getByRole("link", { name: "Посмотреть подтверждение оплаты" });
+  await expect(proofLink).toHaveAttribute("href", "#order-1-payment-proof-101");
+  await proofLink.click();
   await expect(page.locator("#order-1-payment-proof-101").getByRole("img").first()).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Детали заказа №1" })).toContainText("На рассмотрении");
 });

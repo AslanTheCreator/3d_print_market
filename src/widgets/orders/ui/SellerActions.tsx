@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button, Stack, Box } from "@mui/material";
 import { CheckCircle, LocalShipping, Cancel } from "@mui/icons-material";
 import { ListOrdersModel, getSellerOrderActionFlags, promoCancellationMode, useOrderCaseEvidence } from "@/entities/order";
@@ -15,16 +16,17 @@ import ShippingDialog from "./ShippingDialog";
 import { OrderCaseViewDialog } from "./OrderCaseViewDialog";
 import { useRetainedMount } from "@/shared/hooks";
 
-import { useOrderActionsRecovery } from "../model/orderActionsContext";
+import { useOrderActionsRecovery, type OrderDetailTargets } from "../model/orderActionsContext";
 
 interface SellerActionsProps {
   order: ListOrdersModel;
   secondaryAction?: React.ReactNode;
   offPage?: boolean;
   onActivityChange?: (active: boolean) => void;
+  detailTargets?: OrderDetailTargets;
 }
 
-export const SellerActions = ({ order, secondaryAction, offPage = false, onActivityChange }: SellerActionsProps) => {
+export const SellerActions = ({ order, secondaryAction, offPage = false, onActivityChange, detailTargets }: SellerActionsProps) => {
   const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
@@ -56,14 +58,14 @@ export const SellerActions = ({ order, secondaryAction, offPage = false, onActiv
   const canCancelFree = order.actualStatus === "ASSEMBLING" && promoCancellationMode(order, "seller") === "direct";
   const canCancel = canCancelBooking || canCancelFree;
 
-  const primaryAction = canConfirmOrder
+  const primaryAction = (detail = false) => canConfirmOrder
     ? (
         <Button
           variant="contained"
           color="primary"
           startIcon={<CheckCircle />}
           onClick={() => openAction(confirmationAction.open)}
-          disabled={!actionsAvailable || confirmationAction.mutation.isPending}
+          disabled={!actionsAvailable || detail && !detailTargets?.available || confirmationAction.mutation.isPending}
           size="small"
           fullWidth={true}
         >
@@ -80,7 +82,7 @@ export const SellerActions = ({ order, secondaryAction, offPage = false, onActiv
             variant="contained"
             color="secondary"
             startIcon={<LocalShipping />}
-            disabled={!actionsAvailable}
+            disabled={!actionsAvailable || detail && !detailTargets?.available}
             onClick={() => openAction(() => setShippingDialogOpen(true))}
             size="small"
             fullWidth={true}
@@ -90,13 +92,16 @@ export const SellerActions = ({ order, secondaryAction, offPage = false, onActiv
         )
       : null;
 
+  const recovery = order.actualStatus === "BOOKED" && !order.promotion && !promoAction.hasPromoState && cancelAction.requiresCheck && !cancelDialogOpen &&
+    <Button disabled={cancelAction.isPending} onClick={() => void cancelAction.checkResult()}>Проверить результат отмены</Button>;
+
   return (
     <>
       <Stack spacing={{ xs: 0.75, md: 0.5 }} sx={{ alignItems: { md: "flex-end" }, minWidth: 0 }}>
-        {!offPage && !conflicts && primaryAction}
-        <SellerPaymentReview order={order} available={actionsAvailable && !conflicts} blockedByCase={conflicts} onOpen={onReviewOpen} offPage={offPage} />
-        {offPage && order.actualStatus === "BOOKED" && !order.promotion && !promoAction.hasPromoState && cancelAction.requiresCheck && !cancelDialogOpen &&
-          <Button disabled={cancelAction.isPending} onClick={() => void cancelAction.checkResult()}>Проверить результат отмены</Button>}
+        {!offPage && !conflicts && primaryAction()}
+        <SellerPaymentReview order={order} available={actionsAvailable && !conflicts} blockedByCase={conflicts} onOpen={onReviewOpen} offPage={offPage}
+          actionTarget={detailTargets?.primary} detailAvailable={detailTargets?.available} />
+        {offPage && recovery}
         {!offPage && knownOpen?.id != null && <Button variant="outlined" color="warning" sx={{ minHeight: 44 }}
           onClick={() => openAction(() => setViewCaseId(knownOpen.id!))}>{knownOpen.kind === "CANCELLATION_REQUEST" ? "Запрос отмены открыт" : "Открытое обращение"}</Button>}
 
@@ -117,6 +122,16 @@ export const SellerActions = ({ order, secondaryAction, offPage = false, onActiv
           </Box>
         )}
       </Stack>
+
+      {detailTargets?.primary && !conflicts && createPortal(primaryAction(true), detailTargets.primary)}
+      {detailTargets?.problem && (canCancel && !conflicts || knownOpen?.id != null || recovery) && createPortal(
+        <Stack data-order-problem-content gap={0.75} direction={{ xs: "column", md: "row" }} flexWrap="wrap">
+          {canCancel && !conflicts && <Button variant="outlined" disabled={!actionsAvailable || !detailTargets.available || cancelBlocked}
+            onClick={() => { if (!cancelBlocked) openAction(() => setCancelDialogOpen(true)); }} sx={{ width: { xs: "100%", md: "auto" } }}>Отменить заказ</Button>}
+          {knownOpen?.id != null && <Button variant="outlined" color="warning" onClick={() => openAction(() => setViewCaseId(knownOpen.id!))}>
+            {knownOpen.kind === "CANCELLATION_REQUEST" ? "Запрос отмены открыт" : "Открытое обращение"}</Button>}
+          {recovery}
+        </Stack>, detailTargets.problem)}
 
       {confirmationMounted && <ConfirmationDialog
         actionsAvailable={actionsAvailable && !conflicts}
@@ -139,6 +154,7 @@ export const SellerActions = ({ order, secondaryAction, offPage = false, onActiv
         onClose={() => setCancelDialogOpen(false)}
         order={order}
         userRole="seller"
+        recoveryTarget={detailTargets?.problem}
       />
       {viewCaseId !== null && <OrderCaseViewDialog order={order} caseId={viewCaseId} role="seller" onClose={() => setViewCaseId(null)} />}
     </>

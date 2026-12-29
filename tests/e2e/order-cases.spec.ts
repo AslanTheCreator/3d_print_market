@@ -67,10 +67,10 @@ test("CR-C01-04 details retain known proof but do not classify conflicting image
   const view = dialog(page);
   await expect(view.getByText(/История условий неполна/)).toBeVisible();
   await expect(view.getByTestId("payment-proof")).toHaveCount(1);
-  await expect(view.getByText("Файл #77", { exact: true })).toBeVisible();
-  await expect(view.getByText("Файл #66", { exact: true })).toHaveCount(0);
-  await expect(view.getByText("Файл #88", { exact: true })).toHaveCount(0);
-  await expect(view.getByText(/Чек предъявлен/)).toHaveCount(0);
+  await expect(view.locator("#order-41-payment-proof-77")).toBeVisible();
+  await expect(view.locator("#order-41-payment-proof-66")).toHaveCount(0);
+  await expect(view.locator("#order-41-payment-proof-88")).toHaveCount(0);
+  await expect(view.getByText(/Файл #|Чек отправлен/)).toHaveCount(0);
 });
 
 for (const width of [1280, 393]) test(`C01-A seller shipment control and information view at ${width}px`, async ({ page, baseURL }) => {
@@ -164,8 +164,10 @@ for (const width of [1280, 393]) test(`C01-A buyer return history and open case 
   await page.reload();
   await open(page, 41);
   await expect(details.getByTestId("order-case-card").getByText("Обращение открыто", { exact: true })).toBeVisible();
-  await expect(details.getByText(/Чек возвращён · версия 1/)).toBeVisible();
-  await expect(details.getByText(/Чек принят · версия 3/)).toBeVisible();
+  await details.getByRole("button", { name: /^Подтверждения оплаты/ }).click();
+  await details.getByRole("button", { name: "История чеков (1)" }).click();
+  await expect(details.locator("#order-41-payment-proof-66").locator("..").getByText("Чек возвращён", { exact: true })).toBeVisible();
+  await expect(details.locator("#order-41-payment-proof-77").locator("..").getByText("Чек принят", { exact: true })).toBeVisible();
   await expect(details.getByTestId("payment-proof")).toHaveCount(2);
   await expect(details.getByTestId("payment-return-notice")).toHaveCount(0);
   await close(page);
@@ -230,10 +232,12 @@ test("C01-A unavailable terms history preserves known proof and reclassifies aft
   const details = dialog(page);
   await expect(details.getByTestId("payment-proof")).toHaveCount(1);
   await expect(details.getByText("На проверке (окончательная оплата)")).toBeVisible();
-  await expect(details.getByText(/Чек возвращён · версия/)).toHaveCount(0);
-  await details.getByRole("button", { name: "Повторить", exact: true }).click();
+  await expect(details.getByText("Чек возвращён", { exact: true })).toHaveCount(0);
+  await details.getByTestId("order-terms-feedback").getByRole("button", { name: "Повторить", exact: true }).click();
   await expect(details.getByTestId("payment-proof")).toHaveCount(2);
-  await expect(details.getByText(/Чек возвращён · версия 1.*Нечёткий чек/)).toBeVisible();
+  await details.getByRole("button", { name: "История чеков (1)" }).click();
+  await expect(details.locator("#order-41-payment-proof-66").locator("..").getByText("Чек возвращён", { exact: true })).toBeVisible();
+  await expect(details.getByText("Причина возврата: Нечёткий чек", { exact: true })).toBeVisible();
   await expect(details.getByTestId("payment-return-notice")).toHaveCount(0);
   expect(reads).toBe(2);
 });
@@ -264,8 +268,10 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: cases load onl
   const cases = page.getByTestId("order-cases");
   await expect(cases.getByTestId("order-case-card")).toHaveCount(3);
   await expect(cases.getByText("Обращение открыто", { exact: true })).toBeVisible();
+  await expect(cases.getByText("Ссылка на обсуждение пока не указана")).toHaveCount(0);
+  await cases.getByRole("button", { name: "Закрытые обращения (2)" }).click();
   await expect(cases.getByText("Автор: seller", { exact: true })).toHaveCount(2);
-  await expect(cases.getByText("Автор: Участник #777", { exact: true })).toBeVisible();
+  await expect(cases.getByText("Автор: Участник", { exact: true })).toBeVisible();
   await expect(cases.getByText("Решение: Решение по историческому спору", { exact: true })).toBeVisible();
   await expect(cases.getByText(/Обращение неизвестного типа/)).toBeVisible();
   await expect(cases.getByText("Комментарий решения: Отмена отклонена", { exact: true })).toBeVisible();
@@ -288,12 +294,14 @@ for (const status of [403, 500]) test(`cases ${status} stays an error, preserves
   await page.route("**/order/1/cases", route => fulfillJson(route, responseStatus === 200 ? cases : { message: "История недоступна" }, responseStatus));
   await page.goto("/dashboard/purchase"); await open(page);
   const section = page.getByTestId("order-cases");
-  await expect(section.getByText(status === 403 ? "Доступ запрещён" : "Ошибка сервера", { exact: true })).toBeVisible();
+  await expect(dialog(page).getByText(status === 403 ? "Доступ запрещён" : "Ошибка сервера", { exact: true })).toBeVisible();
   await expect(section.getByText("Обращений пока нет.", { exact: true })).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: /^Дополнительные вложения/ }).click();
   await expect(page.getByTestId("order-images").getByRole("img").first()).toBeVisible();
-  await expect(dialog(page).getByText("Контакты", { exact: true })).toBeVisible();
+  await expect(dialog(page).getByText("Контакты продавца", { exact: true })).toBeVisible();
   await expect(dialog(page).getByText(/Подтверждение оплаты не приложено/)).toHaveCount(0);
-  responseStatus = 200; await section.getByRole("button", { name: "Повторить", exact: true }).click();
+  responseStatus = 200; await dialog(page).getByRole("button", { name: "Повторить", exact: true }).click();
+  await dialog(page).getByRole("button", { name: /^Обращения Нет открытых/ }).click();
   await expect(section.getByText("Обращений пока нет.", { exact: true })).toBeVisible();
   await close(page); cases = [detail()]; await open(page);
   await expect(section.getByText("Обращение открыто", { exact: true })).toBeVisible();
@@ -334,10 +342,13 @@ for (const inside of [true, false]) test(`known payment proof is selected by ID,
   await page.goto("/dashboard/purchase"); await open(page);
   await expect(page.getByTestId("order-case-card")).toHaveCount(1);
   await expect(page.getByTestId("order-images")).toHaveCount(1);
+  const proofLink = page.getByTestId("order-case-card").getByRole("link", { name: "Посмотреть подтверждение оплаты", exact: true });
+  await expect(proofLink).toHaveAttribute("href", "#order-1-payment-proof-66");
+  expect((await proofLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await proofLink.click();
   await expect(page.getByTestId("payment-proof").getByRole("img").first()).toHaveAttribute("src", `data:image/svg+xml;base64,${imageData(66)}`);
   await expect(page.getByTestId("case-images").getByRole("img").first()).toBeVisible();
   expect(reads).toContain("55,77,88"); expect(reads).toContain("66"); expect(reads).toContain("99");
-  await expect(page.getByTestId("order-case-card").getByRole("link", { name: "Подтверждение оплаты, файл #66", exact: true })).toHaveAttribute("href", "#order-1-payment-proof-66");
 });
 
 for (const proof of [undefined, null, 0]) test(`proof=${proof} and empty history never imply missing payment; neutral files remain available`, async ({ page, baseURL }) => {
@@ -345,6 +356,8 @@ for (const proof of [undefined, null, 0]) test(`proof=${proof} and empty history
   state.customerOrders = [{ ...orderFixture(1, "AWAITING_PAYMENT", 1), images: [55], paymentProofImageId: proof } as ReturnType<typeof orderFixture>];
   await page.route("**/order/1/cases", route => fulfillJson(route, []));
   await page.goto("/dashboard/purchase"); await open(page);
+  await dialog(page).getByRole("button", { name: /^Обращения Нет открытых/ }).click();
+  await dialog(page).getByRole("button", { name: /^Дополнительные вложения/ }).click();
   await expect(page.getByTestId("order-cases").getByText("Обращений пока нет.", { exact: true })).toBeVisible();
   await expect(page.getByTestId("order-images").getByRole("img").first()).toBeVisible();
   await expect(page.getByTestId("payment-proof")).toHaveCount(0);
@@ -361,7 +374,10 @@ for (const historyStatus of [200, 500]) test(`registered proof before first-case
   });
   await page.route("**/order/1/cases", route => fulfillJson(route, historyStatus === 200 ? [] : { message: "Unavailable" }, historyStatus));
   await page.goto("/dashboard/purchase"); await open(page);
-  await expect(page.getByTestId("order-cases").getByText(historyStatus === 200 ? "Обращений пока нет." : "Ошибка сервера", { exact: true })).toBeVisible();
+  if (historyStatus === 200) await dialog(page).getByRole("button", { name: /^Обращения Нет открытых/ }).click();
+  await dialog(page).getByRole("button", { name: /^Подтверждения оплаты/ }).click();
+  await dialog(page).getByRole("button", { name: /^Дополнительные вложения/ }).click();
+  await expect(dialog(page).getByText(historyStatus === 200 ? "Обращений пока нет." : "Ошибка сервера", { exact: true })).toBeVisible();
   await expect(page.getByTestId("payment-proof").getByRole("img").first()).toBeVisible();
   await expect(page.getByTestId("order-images").getByRole("img").first()).toBeVisible();
   expect(groups).toContain("55"); expect(groups).toContain("66"); expect(groups).not.toContain("55,66");
@@ -373,6 +389,7 @@ test("appeal evidence remains case images when the order has no registered proof
   const item = detail(1, "CANCELLED"); item.orderCase = { ...item.orderCase, kind: "PAYMENT_APPEAL", state: "RESOLVED", outcome: "BUYER" }; item.paymentProofImageId = null; item.caseImages = [99];
   await page.route("**/order/1/cases", route => fulfillJson(route, [item]));
   await page.goto("/dashboard/purchase"); await open(page);
+  await dialog(page).getByRole("button", { name: /^Обращения Нет открытых/ }).click();
   await expect(page.getByTestId("case-images").getByRole("img").first()).toBeVisible();
   await expect(page.getByTestId("payment-proof")).toHaveCount(0);
 });
@@ -409,7 +426,7 @@ test("a foreign order in cases is rejected without rendering its comments or ima
   const state = await setupMobileAccount(page, baseURL); state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
   await page.route("**/order/1/cases", route => fulfillJson(route, [{ ...detail(2, "BOOKED", "Чужое обращение"), caseImages: [888] }]));
   await page.goto("/dashboard/purchase"); await open(page);
-  await expect(page.getByTestId("order-cases").getByText("Некорректный ответ истории обращений заказа", { exact: true })).toBeVisible();
+  await expect(dialog(page).getByText("Некорректный ответ истории обращений заказа", { exact: true })).toBeVisible();
   await expect(dialog(page).getByText(/Чужое обращение/)).toHaveCount(0);
   await expect(page.getByTestId("case-images")).toHaveCount(0);
 });
@@ -420,7 +437,7 @@ test("a successful but inconsistent list read keeps actions locked without an au
   page.on("request", request => { if (request.method() === "GET" && new URL(request.url()).pathname === "/order/customer") listReads++; });
   await page.route("**/order/1/cases", route => fulfillJson(route, [{ ...detail(1, caseStatus), orderStatus: omitStatus ? undefined : caseStatus }]));
   await page.goto("/dashboard/purchase"); await open(page);
-  await expect(page.getByTestId("order-cases").getByText("Статусы заказа и обращений расходятся. Повторите обновление или откройте детали заново.", { exact: true })).toBeVisible();
+  await expect(dialog(page).getByText("Статусы заказа и обращений расходятся. Повторите обновление или откройте детали заново.", { exact: true })).toBeVisible();
   expect(listReads).toBe(2);
   await close(page);
   await expect(page.getByRole("button", { name: "Отменить", exact: true })).toHaveCount(0);

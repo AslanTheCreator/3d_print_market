@@ -10,7 +10,7 @@ export function OrderCaseInformation({ order, detail, role }: { order: ListOrder
   const terms = useOrderTermsHistory(order.orderId, { role }, consistent && !!detail.caseImages?.length);
   if (!consistent) return <Alert severity="warning">Участники или номер заказа в обращении требуют сверки.</Alert>;
   const groups = getOrderCaseImageGroups(order, [detail], terms.data);
-  return <OrderCaseCard detail={detail} participants={[
+  return <OrderCaseCard detail={detail} participant participants={[
     { id: order.userInfo.id, login: order.userInfo.login },
     { id: order.product.sellerId, login: order.product.sellerLogin },
   ]}>

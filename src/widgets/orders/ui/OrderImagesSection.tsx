@@ -1,198 +1,55 @@
 "use client";
 
-import { useMemo } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Paper,
-  Skeleton,
-  Stack,
-  Typography,
-} from "@mui/material";
-import { Refresh } from "@mui/icons-material";
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { toOrderImageDataUrl, useOrderImagesQuery } from "@/entities/image";
-import {
-  ImageGallery,
-  type ImageGalleryImage,
-} from "@/shared/ui/image-gallery";
+import { CompactImageGallery, type ImageGalleryImage } from "@/shared/ui/image-gallery";
 
 interface OrderImagesSectionProps {
   orderId: number;
   imageIds: readonly number[];
   kind?: "order" | "case" | "payment";
   id?: string;
+  hideTitle?: boolean;
+  onIssueChange?: (issue: boolean) => void;
 }
 
 const labels = {
-  order: { title: "Изображения заказа", subject: "изображения заказа", genitive: "изображений заказа", testId: "order-images" },
-  case: { title: "Изображения обращения", subject: "изображения обращения", genitive: "изображений обращения", testId: "case-images" },
-  payment: { title: "Подтверждение оплаты", subject: "подтверждение оплаты", genitive: "подтверждения оплаты", testId: "payment-proof" },
+  order: { title: "Дополнительные вложения", subject: "вложения заказа", testId: "order-images" },
+  case: { title: "Доказательства обращения", subject: "изображения обращения", testId: "case-images" },
+  payment: { title: "Подтверждение оплаты", subject: "подтверждение оплаты", testId: "payment-proof" },
 };
 
-export const OrderImagesSection = ({
-  orderId,
-  imageIds,
-  kind = "order",
-  id,
-}: OrderImagesSectionProps) => {
+export const OrderImagesSection = ({ orderId, imageIds, kind = "order", id, hideTitle, onIssueChange }: OrderImagesSectionProps) => {
   const label = labels[kind];
-  const validImageIds = useMemo(
-    () => [
-      ...new Set(
-        imageIds.filter((imageId) => Number.isSafeInteger(imageId) && imageId > 0),
-      ),
-    ],
-    [imageIds],
-  );
-  const {
-    data: imageResponses,
-    isLoading,
-    isError,
-    isFetching,
-    refetch,
-  } = useOrderImagesQuery(orderId, validImageIds);
-  const galleryImages = useMemo<ImageGalleryImage[]>(
-    () =>
-      (imageResponses ?? []).flatMap((image) => {
-        const source = toOrderImageDataUrl(image);
+  const validImageIds = useMemo(() => [...new Set(imageIds.filter(imageId => Number.isSafeInteger(imageId) && imageId > 0))], [imageIds]);
+  const { data: imageResponses, isPending, isError, isFetching, refetch } = useOrderImagesQuery(orderId, validImageIds);
+  const ambiguousProof = kind === "payment" && (validImageIds.length !== 1 || (imageResponses?.length ?? 0) > 1);
+  const galleryImages = useMemo<ImageGalleryImage[]>(() => (ambiguousProof ? [] : imageResponses ?? []).flatMap(image => {
+    const source = toOrderImageDataUrl(image);
+    return source ? [{ previewSrc: source, thumbnailSrc: source, originalSrc: source, unoptimized: true }] : [];
+  }), [ambiguousProof, imageResponses]);
+  const [decodeIssue, setDecodeIssue] = useState(false);
+  const issue = validImageIds.length > 0 && (isError || !isPending && galleryImages.length < validImageIds.length || galleryImages.length > 0 && decodeIssue);
+  useEffect(() => { onIssueChange?.(issue); }, [issue, onIssueChange]);
 
-        return source
-          ? [
-              {
-                previewSrc: source,
-                thumbnailSrc: source,
-                originalSrc: source,
-              },
-            ]
-          : [];
-      }),
-    [imageResponses],
-  );
+  if (!validImageIds.length) return null;
+  const retry = <Button color="inherit" aria-label={`Повторить загрузку: ${label.subject}`} disabled={isFetching} onClick={() => void refetch()} sx={{ minHeight: 44, whiteSpace: "nowrap" }}>Повторить</Button>;
 
-  const content = (() => {
-    if (validImageIds.length === 0) {
-      return (
-        <Alert severity="info">
-          {kind === "order" ? "Изображения заказа пока отсутствуют." : "Изображения обращения пока отсутствуют."}
-        </Alert>
-      );
-    }
-
-    if (isLoading) {
-      return (
-        <Stack
-          spacing={1.5}
-          aria-label={`Загрузка ${label.genitive}`}
-          aria-busy="true"
-        >
-          <Skeleton
-            variant="rounded"
-            sx={{
-              width: "100%",
-              aspectRatio: { xs: "4/3", sm: "16/10", md: "3/2" },
-              borderRadius: { xs: 2, sm: 2.5, md: 3 },
-            }}
-          />
-          {validImageIds.length > 1 && (
-            <Paper
-              elevation={0}
-              sx={{
-                borderRadius: { xs: 2, sm: 2.5, md: 3 },
-                p: { xs: 2, sm: 2.5, md: 3 },
-              }}
-            >
-              <Stack
-                direction="row"
-                spacing={{ xs: 1, sm: 1.5, md: 2 }}
-                sx={{
-                  overflowX: "auto",
-                  pb: { xs: 1, sm: 1.5 },
-                }}
-              >
-                {validImageIds.map((imageId) => (
-                  <Skeleton
-                    key={imageId}
-                    variant="rounded"
-                    sx={{
-                      flexShrink: 0,
-                      width: { xs: 60, sm: 80, md: 100 },
-                      height: { xs: 60, sm: 80, md: 100 },
-                      borderRadius: { xs: 1, sm: 1.25, md: 1.5 },
-                    }}
-                  />
-                ))}
-              </Stack>
-            </Paper>
-          )}
-          <Stack direction="row" spacing={1} alignItems="center">
-            <CircularProgress size={18} />
-            <Typography variant="body2" color="text.secondary">
-              Загружаем {label.subject}...
-            </Typography>
-          </Stack>
-        </Stack>
-      );
-    }
-
-    if (isError) {
-      return (
-        <Alert
-          severity="error"
-          action={
-            <Button
-              color="inherit"
-              size="small"
-              startIcon={
-                isFetching ? <CircularProgress size={16} /> : <Refresh />
-              }
-              disabled={isFetching}
-              onClick={() => void refetch()}
-            >
-              Повторить
-            </Button>
-          }
-        >
-          Не удалось загрузить {label.subject}.
-        </Alert>
-      );
-    }
-
-    if (galleryImages.length === 0) {
-      return (
-        <Alert severity="info">
-          В ответе сервера нет доступных {label.genitive}.
-        </Alert>
-      );
-    }
-
-    return (
-      <ImageGallery
-        images={galleryImages}
-        alt={`${label.title} #${orderId}`}
-      />
-    );
-  })();
-
-  return (
-    <Paper
-      component="section"
-      data-testid={label.testId}
-      id={id}
-      variant="outlined"
-      sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 2 }}
-    >
-      <Box sx={{ mb: 2 }}>
-        <Typography component="h3" variant="h6" fontWeight={700}>
-          {label.title}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Заказ #{orderId}
-        </Typography>
-      </Box>
-
-      {content}
-    </Paper>
-  );
+  return <Stack component="section" data-testid={label.testId} id={id} tabIndex={id ? -1 : undefined}
+    spacing={0.75} sx={{ minWidth: 0, scrollMarginTop: 16 }}>
+    {!hideTitle && <Typography component="h4" variant="body2" fontWeight={600}>{label.title}</Typography>}
+    {isPending ? <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }} aria-label={`Загрузка: ${label.subject}`} aria-busy="true">
+      {validImageIds.slice(0, 4).map(imageId => <Skeleton key={imageId} variant="rounded" width={96} height={96} />)}
+    </Box> : isError ? <Alert severity="error"><Stack alignItems="flex-start" spacing={0.75}>Не удалось загрузить {label.subject}.{retry}</Stack></Alert> : <>
+      {galleryImages.length > 0 && <CompactImageGallery key={validImageIds.join(",")} images={galleryImages}
+        alt={`${label.title} #${orderId}`} dialogLabel={`Полноэкранный просмотр — ${label.title}`}
+        onRetry={() => void refetch()} retryPending={isFetching} onDecodeIssueChange={setDecodeIssue} />}
+      {galleryImages.length < validImageIds.length && <Alert severity="warning"><Stack alignItems="flex-start" spacing={0.75}>
+        {ambiguousProof ? "Не удалось однозначно определить файл подтверждения оплаты." :
+          galleryImages.length ? "Часть запрошенных файлов недоступна." : "В ответе сервера нет доступных файлов."}
+        {retry}
+      </Stack></Alert>}
+    </>}
+  </Stack>;
 };

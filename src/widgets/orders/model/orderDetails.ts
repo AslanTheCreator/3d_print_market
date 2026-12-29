@@ -21,6 +21,7 @@ export const getSafeTrackingUrl = (value: string): string | null => {
 
 export const sortOrderHistories = (
   histories: readonly OrderHistory[],
+  newestFirst = false,
 ): OrderHistory[] =>
   histories
     .map((history, index) => ({
@@ -36,7 +37,7 @@ export const sortOrderHistories = (
       if (!firstIsValid) return first.index - second.index;
 
       return (
-        (first.timestamp as number) - (second.timestamp as number) ||
+        (newestFirst ? -1 : 1) * ((first.timestamp as number) - (second.timestamp as number)) ||
         first.index - second.index
       );
     })

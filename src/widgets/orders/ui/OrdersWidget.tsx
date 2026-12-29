@@ -30,6 +30,9 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
   const [sort, setSort] = useState<OrdersSortId>("attention");
   const [requestedPage, setRequestedPage] = useState(1);
   const [selected, setSelected] = useState<ListOrdersModel | null>(null);
+  const [detailPrimary, setDetailPrimary] = useState<HTMLDivElement | null>(null);
+  const [detailProblem, setDetailProblem] = useState<HTMLDivElement | null>(null);
+  const [detailWarning, setDetailWarning] = useState<HTMLDivElement | null>(null);
   const [retained, setRetained] = useState<Record<number, Retained>>({});
   const { data: orders, isLoading, error, refetch, isFetching } = query;
   const imageIds = useMemo(() => orders?.map(order => order.product.imageId), [orders]);
@@ -90,7 +93,7 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
   if (retainedChanged) setRetained(retainedNext);
   const pageIds = useMemo(() => new Set(page.orders.map(order => order.orderId)), [page.orders]);
   const entries = useMemo(() => [...page.orders, ...observedOrders.filter(order => !pageIds.has(order.orderId) &&
-    (retained[order.orderId]?.active || signals[order.orderId]?.operation))], [page.orders, pageIds, observedOrders, retained, signals]);
+    (selected?.orderId === order.orderId || retained[order.orderId]?.active || signals[order.orderId]?.operation))], [page.orders, pageIds, observedOrders, retained, signals, selected?.orderId]);
 
   const focusOrigin = useRef<{ element: HTMLElement | null; scroll: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -161,7 +164,14 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
         </Paper>}
         <Stack spacing={1}>
           {entries.map(order => <OrderListEntry key={order.orderId} order={order} role={userRole} signal={listSignals[order.orderId]}
-            visible={pageIds.has(order.orderId)} onOpenDetails={openDetails} onActivityChange={onActivityChange} />)}
+            visible={pageIds.has(order.orderId)} onOpenDetails={openDetails} onActivityChange={onActivityChange}
+            detailTargets={selectedOrder?.orderId === order.orderId ? {
+              primary: detailPrimary?.dataset.orderActionFor === String(order.orderId) ? detailPrimary : null,
+              problem: detailProblem?.dataset.orderActionFor === String(order.orderId) ? detailProblem : null,
+              warning: detailWarning?.dataset.orderActionFor === String(order.orderId) ? detailWarning : null,
+              available: casesState.history.isSuccess && !casesState.history.isFetching && !casesState.blocked &&
+                !listSignals[order.orderId]?.pending && !listSignals[order.orderId]?.blocked,
+            } : undefined} />)}
         </Stack>
         {page.pageCount > 1 && <Pagination count={page.pageCount} page={page.page} onChange={(_, value) => {
           setRequestedPage(value);
@@ -171,7 +181,8 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
           aria-label="Страницы заказов" siblingCount={0} boundaryCount={1}
           getItemAriaLabel={(type, item, selected) => type === "page" ? `${selected ? "Текущая страница" : "Страница"} ${item}` : type === "previous" ? "Предыдущая страница" : type === "next" ? "Следующая страница" : "Другие страницы"}
           sx={{ alignSelf: "center", "& .MuiPaginationItem-root": { minWidth: 44, minHeight: 44, mx: 0 } }} />}
-        {selectedOrder && <OrderDetailsDialog open order={selectedOrder} userRole={userRole} casesState={casesState} onClose={closeDetails} />}
+        {selectedOrder && <OrderDetailsDialog key={selectedOrder.orderId} open order={selectedOrder} userRole={userRole} casesState={casesState}
+          signal={listSignals[selectedOrder.orderId]} onClose={closeDetails} primaryRef={setDetailPrimary} problemRef={setDetailProblem} warningRef={setDetailWarning} />}
       </Stack>
     </OrderActionsContext.Provider>
   );

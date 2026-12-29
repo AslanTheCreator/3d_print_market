@@ -354,11 +354,13 @@ test.describe("order details", () => {
       name: "Детали заказа №101",
     });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("Контакты", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Контакты продавца", { exact: true })).toBeVisible();
     await expect(dialog.getByText("Доставка", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("История заказа", { exact: true }),
     ).toBeVisible();
+    await dialog.getByRole("button", { name: "Контакты продавца", exact: true }).click();
+    await dialog.getByRole("button", { name: "История заказа", exact: true }).click();
     await expect(dialog.getByTestId("order-contacts")).toContainText(
       "seller-contact@example.com",
     );
@@ -379,8 +381,9 @@ test.describe("order details", () => {
     await expect(trackingLink).toHaveAttribute("target", "_blank");
     await expect(trackingLink).toHaveAttribute("rel", /noopener/);
     await expect(trackingLink).toHaveAttribute("rel", /noreferrer/);
-    await expect(dialog.getByTestId("order-images")).toBeVisible();
+    await expect(dialog.getByTestId("order-images").getByRole("alert")).toContainText("В ответе сервера нет доступных файлов.");
     await expect(dialog.getByTestId("order-cases").getByText("Обращения", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: /^Обращения Нет открытых/ }).click();
     await expect(dialog.getByTestId("order-cases").getByText("Обращений пока нет.", { exact: true })).toBeVisible();
     await expect.poll(() => requestedProofIds).toEqual([701]);
     await expect(dialog.getByText("Подтверждение оплаты", { exact: true })).toHaveCount(0);
@@ -471,16 +474,17 @@ test.describe("order details", () => {
       name: "Детали заказа №202",
     });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("Контакты", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Контакты покупателя", { exact: true })).toBeVisible();
     await expect(dialog.getByText("Доставка", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("История заказа", { exact: true }),
     ).toBeVisible();
+    await dialog.getByRole("button", { name: /^Дополнительные вложения/ }).click();
     await expect(dialog.getByTestId("order-images")).toBeVisible();
 
     const proofImage = dialog
       .getByRole("img", {
-        name: "Изображения заказа #202 1",
+        name: "Дополнительные вложения #202 1",
         exact: true,
       })
       .first();
@@ -493,7 +497,7 @@ test.describe("order details", () => {
     await expect.poll(() => requestedProofIds.includes(802)).toBe(true);
 
     await dialog
-      .getByRole("button", { name: "Закрыть", exact: true })
+      .getByRole("button", { name: "Закрыть детали заказа", exact: true })
       .click();
     await expect(dialog).toHaveCount(0);
 
@@ -507,9 +511,9 @@ test.describe("order details", () => {
       name: "Детали заказа №203",
     });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("order-images")).toContainText(
-      "Изображения заказа пока отсутствуют.",
-    );
+    await dialog.getByRole("button", { name: /^Обращения Нет открытых/ }).click();
+    await expect(dialog.getByTestId("order-cases").getByText("Обращений пока нет.")).toBeVisible();
+    await expect(dialog.getByTestId("order-images")).toHaveCount(0);
     await expect(
       dialog.getByRole("img", { name: /Подтверждение оплаты/ }),
     ).toHaveCount(0);

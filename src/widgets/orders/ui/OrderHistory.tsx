@@ -2,19 +2,21 @@
 
 import { Alert, Box, Stack, Typography } from "@mui/material";
 import { HistoryOutlined } from "@mui/icons-material";
-import { OrderStatusChip, type ListOrdersModel } from "@/entities/order";
+import { getOrderStatusMeta, type ListOrdersModel } from "@/entities/order";
 import { formatOrderDate } from "../model/dashboardOrders";
 import { sortOrderHistories } from "../model/orderDetails";
 import { OrderDetailsSection } from "./OrderDetailsSection";
 
 export const OrderHistory = ({ order }: { order: ListOrdersModel }) => {
-  const histories = sortOrderHistories(order.histories);
+  const histories = sortOrderHistories(order.histories, true);
 
   return (
     <OrderDetailsSection
       title="История заказа"
-      icon={<HistoryOutlined />}
       testId="order-history"
+      collapsible
+      compact
+      icon={<HistoryOutlined fontSize="small" />}
     >
       {histories.length === 0 ? (
         <Alert severity="info">История заказа пока пуста.</Alert>
@@ -43,7 +45,7 @@ export const OrderHistory = ({ order }: { order: ListOrdersModel }) => {
                       width: 8,
                       height: 8,
                       borderRadius: "50%",
-                      bgcolor: "primary.main",
+                      bgcolor: "text.secondary",
                     },
                     ...(!isLast && {
                       "&::after": {
@@ -52,20 +54,20 @@ export const OrderHistory = ({ order }: { order: ListOrdersModel }) => {
                         top: 20,
                         bottom: 0,
                         left: 5.5,
-                        width: 1,
+                        width: "1px",
                         bgcolor: "divider",
                       },
                     }),
                   }}
                 />
-                <Box sx={{ minWidth: 0, flex: 1, pb: isLast ? 0 : 2 }}>
+                <Box sx={{ minWidth: 0, flex: 1, pb: isLast ? 0 : 1 }}>
                   <Stack
                     direction={{ xs: "column", sm: "row" }}
                     spacing={{ xs: 0.5, sm: 1 }}
                     alignItems={{ xs: "flex-start", sm: "center" }}
                     justifyContent="space-between"
                   >
-                    <OrderStatusChip status={history.status} />
+                    <Typography variant="body2" fontWeight={600}>{getOrderStatusMeta(history.status).label}</Typography>
                     <Typography variant="caption" color="text.secondary">
                       {formatOrderDate(history.changedAt)}
                     </Typography>

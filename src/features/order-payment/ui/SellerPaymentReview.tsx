@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Typography } from "@mui/material";
 import { toOrderImageDataUrl, useOrderImagesQuery } from "@/entities/image";
@@ -15,7 +16,8 @@ import { PaymentReviewDialog } from "./PaymentReviewDialog";
 type Props = { order: ListOrdersModel | AdminOrderDto; available: boolean };
 type Review = ReturnType<typeof usePaymentReview>;
 
-type SellerReviewProps = { order: ListOrdersModel; available: boolean; blockedByCase?: boolean; onOpen?: (open: boolean) => void; offPage?: boolean };
+type SellerReviewProps = { order: ListOrdersModel; available: boolean; blockedByCase?: boolean; onOpen?: (open: boolean) => void; offPage?: boolean;
+  actionTarget?: HTMLElement | null; detailAvailable?: boolean };
 
 export function SellerPaymentReview(props: SellerReviewProps) {
   const client = useQueryClient();
@@ -51,8 +53,9 @@ export function AdminPaymentReview({ order, available, session, filter, onOpen, 
     order={order} available={available} context={context} review={review} onOpen={onOpen} onDismiss={onDismiss} />;
 }
 
-function ReviewAction({ order, available, review, context, onOpen, onDismiss, blockedByCase, offPage }: Props & {
+function ReviewAction({ order, available, review, context, onOpen, onDismiss, blockedByCase, offPage, actionTarget, detailAvailable }: Props & {
   review: Review; context: ReviewContext; onOpen?: (open: boolean) => void; onDismiss?: () => void; blockedByCase?: boolean; offPage?: boolean;
+  actionTarget?: HTMLElement | null; detailAvailable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -65,14 +68,19 @@ function ReviewAction({ order, available, review, context, onOpen, onDismiss, bl
   if (blockedByCase && !state?.blocked && !open) return null;
   if (!review.current() || (context.role === "admin" && state?.blocked && state.actor !== review.actor)) {
     if (reviewing && context.role === "admin") return <Typography role="status">Обновите данные заказа и полномочия администратора.</Typography>;
-    if (reviewing && !offPage) return <Button disabled>{prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>;
+    if (reviewing) {
+      const disabled = <Button disabled>{prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>;
+      return <>{!offPage && disabled}{actionTarget && createPortal(disabled, actionTarget)}</>;
+    }
     return null;
   }
   if (!reviewing && !state?.blocked && !open) return null;
+  const trigger = (detail = false) => <Button variant="contained" fullWidth={detail}
+    disabled={!state?.blocked && (!available || detail && !detailAvailable || review.otherBusy || !order.calculation?.known)}
+    onClick={() => { if (context.role === "seller") onOpen?.(true); setOpen(true); }}>{state?.blocked ? "Проверить результат" : prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>;
   return <>
-    {(!blockedByCase || state?.blocked) && (!offPage || state?.blocked) && <Button variant="contained" disabled={!state?.blocked && (!available || review.otherBusy || !order.calculation?.known)}
-      onClick={() => { if (context.role === "seller") onOpen?.(true); setOpen(true); }}>{state?.blocked ? "Проверить результат" : prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>
-    }
+    {(!blockedByCase || state?.blocked) && (!offPage || state?.blocked) && trigger()}
+    {actionTarget && (!blockedByCase || state?.blocked) && createPortal(trigger(true), actionTarget)}
     {open && review.current() && <OpenReview context={context} order={order} review={review} close={() => { setOpen(false); onDismiss?.(); }} />}
   </>;
 }

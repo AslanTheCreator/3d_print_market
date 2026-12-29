@@ -16,6 +16,7 @@ interface FullscreenImageViewerProps {
   onClose: () => void;
   alt?: string;
   dialogLabel?: string;
+  orderControls?: boolean;
 }
 
 export function FullscreenImageViewer({
@@ -25,6 +26,7 @@ export function FullscreenImageViewer({
   onClose,
   alt = "Изображение товара",
   dialogLabel = "Полноэкранная галерея изображений товара",
+  orderControls = false,
 }: FullscreenImageViewerProps) {
   const viewer = useFullscreenImageViewer({
     images,
@@ -46,6 +48,7 @@ export function FullscreenImageViewer({
           bgcolor: "rgba(0, 0, 0, 0.95)",
           m: 0,
           maxWidth: "none",
+          ...(orderControls && { "& .MuiIconButton-root": { minWidth: 44, minHeight: 44 } }),
         },
       }}
       TransitionComponent={Fade}

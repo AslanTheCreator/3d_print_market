@@ -1,40 +1,28 @@
 "use client";
 
-import { Alert, Button, Stack, Typography } from "@mui/material";
-import { LocalShippingOutlined, OpenInNew } from "@mui/icons-material";
+import { Alert, Button, Stack } from "@mui/material";
+import { OpenInNew } from "@mui/icons-material";
 import { getSafeTrackingUrl } from "../model/orderDetails";
-import { OrderDetailsSection } from "./OrderDetailsSection";
 
 export const OrderTracking = ({ deliveryUrl }: { deliveryUrl: string }) => {
   const rawTrackingUrl = deliveryUrl.trim();
   const trackingUrl = getSafeTrackingUrl(rawTrackingUrl);
 
   return (
-    <OrderDetailsSection
-      title="Отслеживание"
-      icon={<LocalShippingOutlined />}
-      testId="order-tracking"
-    >
+    <Stack data-testid="order-tracking" spacing={0.75}>
       {trackingUrl ? (
-        <Stack spacing={1.25} alignItems="flex-start">
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ overflowWrap: "anywhere" }}
-          >
-            {trackingUrl}
-          </Typography>
           <Button
             component="a"
             href={trackingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            variant="contained"
+            variant="outlined"
+            fullWidth
+            sx={{ minHeight: 44, borderColor: "divider" }}
             endIcon={<OpenInNew />}
           >
             Отследить отправление
           </Button>
-        </Stack>
       ) : (
         <Alert severity={rawTrackingUrl ? "warning" : "info"}>
           {rawTrackingUrl
@@ -42,6 +30,6 @@ export const OrderTracking = ({ deliveryUrl }: { deliveryUrl: string }) => {
             : "Продавец пока не добавил ссылку для отслеживания."}
         </Alert>
       )}
-    </OrderDetailsSection>
+    </Stack>
   );
 };

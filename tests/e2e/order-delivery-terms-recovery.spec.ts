@@ -48,7 +48,7 @@ for (const conflict of [false, true]) {
     await released.wait;
     await expect(page.getByText("Причина: Новое событие")).toBeVisible();
     if (conflict) await expect(page.getByLabel("Причина изменения")).toHaveValue("Согласовано");
-    await expect(page.getByText("Версия условий: 1", { exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId("order-payment-breakdown")).toHaveAttribute("data-terms-version", "1");
     await expect(page.getByTestId("order-payment-breakdown")).toContainText(/3\s?000,00/);
     expect({ gets, puts }).toEqual({ gets: 2, puts: 1 });
     expect(requests).toEqual(["GET", "PUT", "GET"]);
@@ -86,7 +86,7 @@ test("ошибка чтения истории после PUT допускает
   expect({ reads, puts }).toEqual({ reads: 2, puts: 1 });
   await error.getByRole("button", { name: "Повторить" }).click();
   await expect(page.getByText("Изменение доставки", { exact: true })).toBeVisible();
-  await expect(page.getByText("Версия условий: 1", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("order-payment-breakdown")).toHaveAttribute("data-terms-version", "1");
   await expect(page.getByTestId("order-payment-breakdown")).toContainText(/3\s?000,00/);
   expect({ reads, puts }).toEqual({ reads: 3, puts: 1 });
   expect(requests).toEqual(["GET", "PUT", "GET", "GET"]);
@@ -249,7 +249,7 @@ for (const version of [1, 2]) test(`ADMIN → Покупки: защита оп�
   await button("Подробнее о заказе №201").click();
   await page.getByTestId("order-payment-breakdown").getByRole("button", { name: "Обновить заказ" }).click();
   await expect(page.getByTestId("order-payment-breakdown")).toContainText(/3\s?000,00/);
-  await expect(page.getByRole("dialog").getByText(`Версия условий: ${version}`, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("order-payment-breakdown")).toHaveAttribute("data-terms-version", String(version));
   await button("Закрыть детали заказа").click();
   await button("Подтвердить оплату").click();
   await expect(page.getByRole("dialog").getByText(/^Осталось оплатить:/)).toContainText(/3\s?000,00/);

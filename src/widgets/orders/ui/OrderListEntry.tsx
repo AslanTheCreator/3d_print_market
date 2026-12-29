@@ -9,6 +9,7 @@ import { CustomerActions } from "./CustomerActions";
 import { SellerActions } from "./SellerActions";
 import { OrderProductPreview } from "./OrderProductPreview";
 import { OrderRefreshWarning } from "./OrderRefreshWarning";
+import type { OrderDetailTargets } from "../model/orderActionsContext";
 
 interface OrderListEntryProps {
   order: ListOrdersModel;
@@ -17,9 +18,10 @@ interface OrderListEntryProps {
   visible: boolean;
   onOpenDetails: (order: ListOrdersModel, trigger: HTMLElement) => void;
   onActivityChange: (id: number, active: boolean) => void;
+  detailTargets?: OrderDetailTargets;
 }
 
-export const OrderListEntry = memo(function OrderListEntry({ order, role, signal, visible, onOpenDetails, onActivityChange }: OrderListEntryProps) {
+export const OrderListEntry = memo(function OrderListEntry({ order, role, signal, visible, onOpenDetails, onActivityChange, detailTargets }: OrderListEntryProps) {
   const activity = useCallback((active: boolean) => onActivityChange(order.orderId, active), [onActivityChange, order.orderId]);
   const calculation = getOrderPaymentBreakdown(order);
   const customerPayment = role === "customer" && (order.actualStatus === "AWAITING_PAYMENT" || order.actualStatus === "AWAITING_PREPAYMENT");
@@ -74,8 +76,8 @@ export const OrderListEntry = memo(function OrderListEntry({ order, role, signal
           "& .MuiButton-fullWidth": { width: { md: "auto" } },
           "& .MuiAlert-root, & .MuiAlert-message": { minWidth: { md: 0 }, maxWidth: { md: "100%" }, overflowWrap: { md: "anywhere" } },
           "& .MuiButton-startIcon": { display: { xs: "none", sm: "inline-flex" } } }}>
-          {role === "seller" ? <SellerActions order={order} offPage={!visible} onActivityChange={activity} secondaryAction={details} /> :
-            <CustomerActions order={order} offPage={!visible} onActivityChange={activity} secondaryAction={details} />}
+          {role === "seller" ? <SellerActions order={order} offPage={!visible} onActivityChange={activity} secondaryAction={details} detailTargets={detailTargets} /> :
+            <CustomerActions order={order} offPage={!visible} onActivityChange={activity} secondaryAction={details} detailTargets={detailTargets} />}
         </Box>
       </Box>
     </Paper>

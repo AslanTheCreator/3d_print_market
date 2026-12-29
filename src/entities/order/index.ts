@@ -48,7 +48,8 @@ export {
 export { OrderStatusChip } from "./ui/OrderStatusChip";
 export { OrdersEmptyState } from "./ui/OrdersEmptyState";
 export { OrderProductThumbnail } from "./ui/OrderProductThumbnail";
-export { OrderCalculationSummary } from "./ui/OrderCalculationSummary";
+export { OrderCalculationSummary, OrderDetailCalculation } from "./ui/OrderCalculationSummary";
+export { OrderDetailGroup } from "./ui/OrderDetailGroup";
 export { OrderPromotion } from "./ui/OrderPromotion";
 export { OrderDeliverySnapshot } from "./ui/OrderDeliverySnapshot";
 export { deliveryCarrierLabels, deliveryAddressMaxLength, getDeliveryFieldErrors, getOrderDeliveryAddress } from "./lib/orderDelivery";

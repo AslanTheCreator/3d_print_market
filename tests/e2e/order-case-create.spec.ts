@@ -191,9 +191,17 @@ async function setup(page: Page, baseURL: string | undefined, kind: OrderCaseKin
 
 for (const role of ["purchase", "sales"] as const) for (const [kind, status] of [
   ["CANCELLATION_REQUEST", "ASSEMBLING"], ["DISPUTE", "ASSEMBLING"], ["DISPUTE", "ON_THE_WAY"],
-] as const) test(`F19 free order ${role}: ${kind} in ${status} without a check`, async ({ page, baseURL }) => {
+] as const) test(`F19 free order ${role}: ${kind === "CANCELLATION_REQUEST" ? "direct cancellation without duplicate request" : kind} in ${status} without a check`, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: role === "sales" ? 1280 : 393, height: 900 });
   const state = await setup(page, baseURL, kind, role, undefined, status);
+  if (kind === "CANCELLATION_REQUEST") {
+    const problem = page.getByTestId("order-problem");
+    await expect(problem.getByRole("button", { name: "Отменить заказ", exact: true })).toBeEnabled();
+    await expect(problem.getByRole("button", { name: "Запросить отмену", exact: true })).toHaveCount(0);
+    await expect(problem.getByRole("button", { name: "Открыть спор", exact: true })).toBeEnabled();
+    expect(state.posts).toHaveLength(0);
+    return;
+  }
   if (kind === "DISPUTE" && status === "ON_THE_WAY") state.lost = true;
   await form(page).getByRole("button", { name: labels[kind], exact: true }).click();
   await form(page).getByLabel("Комментарий обращения").fill(comment);

@@ -21,6 +21,7 @@ interface OrderProductPreviewProps {
   nameLines?: 2 | "all";
   zoomable?: boolean;
   summary?: ReactNode;
+  participantDetails?: boolean;
 }
 
 export const OrderProductPreview = ({
@@ -32,6 +33,7 @@ export const OrderProductPreview = ({
   nameLines,
   zoomable,
   summary,
+  participantDetails = false,
 }: OrderProductPreviewProps) => {
   const categoryName = order.product.categories?.[0]?.name ?? "Без категории";
   const quantity = order.product.count;
@@ -63,7 +65,8 @@ export const OrderProductPreview = ({
         </Typography>}
 
         <Typography
-          variant="body2"
+          variant={participantDetails ? "subtitle1" : "body2"}
+          component={participantDetails ? "h3" : "p"}
           color="text.primary"
           sx={{
             overflow: "hidden",
@@ -84,7 +87,11 @@ export const OrderProductPreview = ({
           {order.product.name}
         </Typography>
 
-        <Stack
+        {participantDetails ? <Stack spacing={0.25} sx={{ mt: 0.5, overflowWrap: "anywhere" }}>
+          <Typography data-testid={`order-quantity-${order.orderId}`} variant="body2">Количество: {quantity} шт.</Typography>
+          <Typography variant="body2" color="text.secondary">{getOrderPeerLabel(userRole)}: {order.userInfo.login}</Typography>
+          {getOrderReviewState(order, userRole) === "published" && <Typography variant="body2" color="text.secondary">Отзыв оставлен</Typography>}
+        </Stack> : <Stack
           direction="row"
           spacing={0.75}
           alignItems="center"
@@ -111,7 +118,7 @@ export const OrderProductPreview = ({
           {getOrderReviewState(order, userRole) === "published" && (
             <Typography variant="caption" color="text.secondary">Отзыв оставлен</Typography>
           )}
-        </Stack>
+        </Stack>}
       </Box>
       {summary && <Box sx={{ gridColumn: { xs: "1 / -1", md: "2" }, minWidth: 0 }}>{summary}</Box>}
     </Stack>

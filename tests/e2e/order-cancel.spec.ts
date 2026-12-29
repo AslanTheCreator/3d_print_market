@@ -22,6 +22,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: desktop cancel
   await expect(desktop.getByText("Спор решён в пользу покупателя", { exact: true })).toHaveCount(0);
   await desktop.getByRole("button", { name: /Подробнее/ }).click();
   const history = page.getByTestId("order-history");
+  await history.getByRole("button", { name: "История заказа", exact: true }).click();
   await expect(history.getByText("Спор решён в пользу покупателя", { exact: true })).toBeVisible();
   await expect(history.getByText("Отменён", { exact: true })).toBeVisible();
   const bodyIncludesOrderId: "orderId" extends keyof OrderCancel ? true : false = false;

@@ -47,7 +47,7 @@ test("B: вторая вкладка получает 409 после прове�
   const reads = state.ordersReads;
   await second.getByLabel("Адрес или ПВЗ").fill("Черновик второй вкладки");
   await saveFreeDelivery(second);
-  await expect(second.getByText("Версия условий: 1", {exact:true})).toBeVisible();
+  await expect(second.getByTestId("order-payment-breakdown")).toHaveAttribute("data-terms-version", "1");
   await expect(second.getByLabel("Адрес или ПВЗ")).toHaveValue("Черновик второй вкладки");
   await expect(second.getByRole("button", {name:"Сохранить условия"})).toBeDisabled();
   expect(state.ordersReads).toBeGreaterThanOrEqual(reads + 2);
@@ -69,12 +69,12 @@ for (const failure of ["потерян ответ", "неверный ID"]) test
   await expect.poll(() => puts).toBe(1);
   await page.getByRole("button", {name:"Закрыть детали заказа"}).click();
   await page.getByTestId("orders-list").getByRole("button", {name:"Подробнее о заказе №43"}).first().click();
-  await expect(page.getByRole("button", {name:"Изменить условия доставки"})).toBeDisabled();
+  await expect(page.getByRole("button", {name:"Изменить условия доставки"})).toHaveCount(0);
   release();
   await expect(page.getByText(/Результат изменения неизвестен/)).toBeVisible();
-  await page.getByRole("button", {name:"Проверить актуальные условия"}).click();
-  await expect(page.getByRole("button", {name:"Проверить актуальные условия"})).toBeEnabled();
-  await expect(page.getByRole("button", {name:"Изменить условия доставки"})).toBeDisabled();
+  await page.getByRole("button", {name:"Проверить результат изменения"}).click();
+  await expect(page.getByRole("button", {name:"Проверить результат изменения"})).toBeEnabled();
+  await expect(page.getByRole("button", {name:"Изменить условия доставки"})).toHaveCount(0);
   expect(puts).toBe(1);
 });
 
@@ -98,11 +98,11 @@ test("401: refresh восстанавливает сессию без повто
   });
   await saveFreeDelivery(page);
   await expect(page.getByText("Срок токена истёк", { exact:true })).toBeVisible();
-  await expect(page.getByRole("button", {name:"Проверить актуальные условия"})).toBeEnabled();
+  await expect(page.getByTestId("order-delivery").getByRole("button", {name:"Обновить данные"})).toBeEnabled();
   expect({puts, refreshes}).toEqual({puts:1, refreshes:1});
 });
 
-test("принятый PUT и ошибка GET: доступна только контрольная проверка", async ({page, baseURL}) => {
+test("принятый PUT и ошибка GET: доступна только контрольная проверка", async ({page, baseURL}, testInfo) => {
   const {state, order} = await openSeller(page, baseURL);
   let puts = 0;
   await page.route("**/order/43/delivery", route => {
@@ -118,8 +118,10 @@ test("принятый PUT и ошибка GET: доступна только к
   await expect(page.getByText(/Не удалось подтвердить актуальные условия/)).toBeVisible();
   await expect(page.getByText(/Изменение принято/)).toBeVisible();
   await expect(page.getByRole("button",{name:"Сохранить условия"})).toBeDisabled();
+  await page.getByTestId("order-delivery").getByRole("button", { name: "Проверить результат изменения" }).scrollIntoViewIfNeeded();
+  await page.screenshot({path: testInfo.outputPath("delivery-recovery.png")});
   state.ordersStatus = 200;
-  await page.getByRole("button",{name:"Проверить актуальные условия"}).click();
+  await page.getByRole("button",{name:"Проверить результат изменения"}).click();
   await expect(page.getByText("Условия доставки обновлены",{exact:true})).toBeVisible();
   expect(puts).toBe(1);
 });

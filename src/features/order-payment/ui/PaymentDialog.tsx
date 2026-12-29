@@ -37,6 +37,7 @@ import { useCustomerPaymentAttempt } from "../model/useCustomerPaymentAttempt";
 import { DisputePaymentDialog, type DisputePaymentDialogProps } from "./DisputePaymentDialog";
 import { PaymentReturnNotice } from "./PaymentReturnNotice";
 import { customerPaymentAttemptKey } from "../model/customerPaymentState";
+import { createPortal } from "react-dom";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Типы
@@ -52,6 +53,7 @@ interface PaymentDialogProps {
   onClose: () => void;
   order: ListOrdersModel;
   paymentType: Exclude<PaymentType, "dispute">;
+  recoveryTarget?: HTMLElement | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -109,6 +111,7 @@ const NormalPaymentDialog = ({
   onClose,
   order,
   paymentType,
+  recoveryTarget,
 }: PaymentDialogProps) => {
   const [seenTerms, setSeenTerms] = useState("");
   const [selection, setSelection] = useState<{ file: File; version: number; preview: string } | null>(null);
@@ -263,6 +266,8 @@ const NormalPaymentDialog = ({
     <>
     {!open && recovery}
     {!open && receiptConfirmation}
+    {!open && recoveryTarget && recovery && createPortal(recovery, recoveryTarget)}
+    {!open && recoveryTarget && receiptConfirmation && createPortal(receiptConfirmation, recoveryTarget)}
     <Dialog
       open={open}
       onClose={() => void handleClose()}

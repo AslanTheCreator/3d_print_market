@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Button,
   Dialog,
@@ -36,7 +37,7 @@ import { LeaveReviewDialog } from "./LeaveReviewDialog";
 import { OrderRefreshWarning } from "./OrderRefreshWarning";
 import { OrderCaseViewDialog } from "./OrderCaseViewDialog";
 
-import { useOrderActionsRecovery } from "../model/orderActionsContext";
+import { useOrderActionsRecovery, type OrderDetailTargets } from "../model/orderActionsContext";
 import { useLeaveReview } from "../model/useLeaveReview";
 import { useRetainedMount } from "@/shared/hooks";
 
@@ -45,9 +46,10 @@ interface CustomerActionsProps {
   secondaryAction?: React.ReactNode;
   offPage?: boolean;
   onActivityChange?: (active: boolean) => void;
+  detailTargets?: OrderDetailTargets;
 }
 
-export const CustomerActions = ({ order, secondaryAction, offPage = false, onActivityChange }: CustomerActionsProps) => {
+export const CustomerActions = ({ order, secondaryAction, offPage = false, onActivityChange, detailTargets }: CustomerActionsProps) => {
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
   const [cancelConsent, setCancelConsent] = useState<string | null>(null);
   const cancelMode = customerCancellation(order);
@@ -104,13 +106,13 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
     );
   };
 
-  const primaryAction = coveredPaymentStage || conflicts ? null : canPay
+  const primaryAction = (detail = false) => coveredPaymentStage || conflicts ? null : canPay
     ? (
         <Button
           variant="contained"
           color="primary"
           startIcon={<Payment />}
-          disabled={!actionsAvailable || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
+          disabled={!actionsAvailable || detail && !detailTargets?.available || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
           onClick={() => openAction(paymentAction.open)}
           size="small"
           fullWidth={true}
@@ -124,7 +126,7 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
             variant="contained"
             color="primary"
             startIcon={<Payment />}
-            disabled={!actionsAvailable || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
+            disabled={!actionsAvailable || detail && !detailTargets?.available || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
             onClick={() => openAction(prepaymentAction.open)}
             size="small"
             fullWidth={true}
@@ -139,7 +141,7 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
               color="success"
               startIcon={<ThumbUp />}
               onClick={() => openAction(receiptAction.open)}
-              disabled={!actionsAvailable || receiptAction.mutation.isPending}
+              disabled={!actionsAvailable || detail && !detailTargets?.available || receiptAction.mutation.isPending}
               size="small"
               fullWidth={true}
             >
@@ -151,14 +153,14 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
         : review.canLeaveReview
           ? (
               <Button
-                variant="contained"
+                variant={detail ? "outlined" : "contained"}
                 color="primary"
                 startIcon={<RateReview />}
-                disabled={!actionsAvailable}
+                disabled={!actionsAvailable || detail && !detailTargets?.available}
                 onClick={() => openAction(() => setReviewDialogOpen(true))}
                 size="small"
                 fullWidth={true}
-                sx={(theme) => ({
+                sx={(theme) => detail ? { color: "text.secondary", borderColor: "divider" } : ({
                   [theme.breakpoints.up("md")]: {
                     bgcolor: "transparent", color: "text.secondary", boxShadow: "none", border: "1px solid", borderColor: "divider",
                     "&:hover": { bgcolor: "action.hover", boxShadow: "none" },
@@ -171,44 +173,54 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
             )
           : null;
 
+  const cancel = (detail = false) => canCancel && <Button variant={detail ? "outlined" : "text"}
+    color={detail ? "primary" : "error"} startIcon={detail ? undefined : <Cancel />}
+    disabled={!knownOpen && (!actionsAvailable || detail && !detailTargets?.available)}
+    onClick={() => openAction(() => knownOpen?.id != null ? setViewCaseId(knownOpen.id) : setCancelConsent(cancellationSnapshot(order)))}
+    size="small" sx={detail ? { minHeight: 44, width: { xs: "100%", md: "auto" } } : { px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}>
+    {knownRequest ? "Запрос отмены открыт" : knownOpen ? "Открытое обращение" : evidence?.cancelled ? "Проверить отмену" : cancelMode === "request" ? "Запросить отмену" : detail ? "Отменить заказ" : "Отменить"}
+  </Button>;
+  const reviewRecovery = <>
+    {review.isChecking && <Typography variant="caption" role="status">Проверяем состояние отзыва…</Typography>}
+    {review.needsCheck && <Button sx={{ minHeight: 44 }} onClick={() => void review.checkResult()}>Проверить состояние отзыва</Button>}
+  </>;
+
   return (
     <>
       <Stack spacing={{ xs: 0.75, md: 0.5 }} sx={{ alignItems: { md: "flex-end" }, minWidth: 0 }}>
         {!offPage && returned && <PaymentReturnNotice reason={returned.reason} />}
-        {!offPage && primaryAction}
+        {!offPage && primaryAction()}
         {!offPage && cancelMode === "reconcile" && <Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>}
         {!offPage && paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
         {!offPage && coveredPaymentStage && <Button disabled={retryPending} onClick={retry}>Обновить заказ</Button>}
         {!offPage && review.publishedHere && <Typography variant="caption">Отзыв оставлен</Typography>}
-        {review.isChecking && <Typography variant="caption" role="status">Проверяем состояние отзыва…</Typography>}
-        {review.needsCheck && (
-          <Button sx={{ minHeight: 44 }} onClick={() => void review.checkResult()}>
-            Проверить состояние отзыва
-          </Button>
-        )}
+        {reviewRecovery}
 
         {!offPage && (secondaryAction || canCancel) && (
           <Box>
             <Stack direction="row" spacing={0.5} flexWrap="wrap" justifyContent={{ xs: "space-between", md: "flex-end" }}>
-              {canCancel && (
-                <Button
-                  variant="text"
-                  color="error"
-                  startIcon={<Cancel />}
-                  disabled={!knownOpen && !actionsAvailable}
-                  onClick={() => openAction(() => knownOpen?.id != null ? setViewCaseId(knownOpen.id) : setCancelConsent(cancellationSnapshot(order)))}
-                  size="small"
-                  sx={{ px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}
-                >
-                  {knownRequest ? "Запрос отмены открыт" : knownOpen ? "Открытое обращение" : evidence?.cancelled ? "Проверить отмену" : cancelMode === "request" ? "Запросить отмену" : "Отменить"}
-                </Button>
-              )}
+              {cancel()}
 
               {secondaryAction}
             </Stack>
           </Box>
         )}
       </Stack>
+
+      {detailTargets?.warning && returned && createPortal(<PaymentReturnNotice reason={returned.reason} />, detailTargets.warning)}
+      {detailTargets?.primary && createPortal(<Stack spacing={0.75} minWidth={0}>
+        {primaryAction(true)}
+        {paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
+        {coveredPaymentStage && <Button disabled={retryPending} onClick={retry}>Обновить заказ</Button>}
+        {review.publishedHere && <Typography variant="caption">Отзыв оставлен</Typography>}
+        {reviewRecovery}
+      </Stack>, detailTargets.primary)}
+      {detailTargets?.problem && (canCancel || cancelMode === "reconcile") && createPortal(
+        <Stack data-order-problem-content spacing={0.5} direction={{ xs: "column", md: "row" }} flexWrap="wrap" alignItems={{ md: "center" }}>
+          {cancel(true)}
+          {cancelMode === "reconcile" && <><Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>
+            <Button disabled={retryPending} onClick={retry}>Обновить данные</Button></>}
+        </Stack>, detailTargets.problem)}
 
       <PaymentDialog
         actionsAvailable={actionsAvailable && !conflicts}
@@ -218,6 +230,7 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
         onClose={paymentAction.close}
         order={order}
         paymentType="payment"
+        recoveryTarget={detailTargets?.primary}
       />
 
       <PaymentDialog
@@ -228,6 +241,7 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
         onClose={prepaymentAction.close}
         order={order}
         paymentType="prepayment"
+        recoveryTarget={detailTargets?.primary}
       />
 
       {receiptMounted && <Dialog
@@ -301,6 +315,7 @@ export const CustomerActions = ({ order, secondaryAction, offPage = false, onAct
         onClose={() => setCancelConsent(null)}
         order={order}
         userRole="customer"
+        recoveryTarget={detailTargets?.problem}
       />
 
       {reviewMounted && <LeaveReviewDialog

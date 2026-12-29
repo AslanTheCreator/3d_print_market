@@ -4,40 +4,35 @@ import React, { useState } from "react";
 import {
   Box,
   IconButton,
-  Paper,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 import { CheckCircleOutline, ContentCopy } from "@mui/icons-material";
+import { OrderDetailGroup } from "@/entities/order";
 
 interface OrderDetailsSectionProps {
   title: string;
-  icon: React.ReactNode;
   children: React.ReactNode;
   testId?: string;
+  collapsible?: boolean;
+  icon?: React.ReactNode;
+  summary?: React.ReactNode;
+  compact?: boolean;
 }
 
 export const OrderDetailsSection = ({
   title,
-  icon,
   children,
   testId,
+  collapsible,
+  icon,
+  summary,
+  compact,
 }: OrderDetailsSectionProps) => (
-  <Paper
-    component="section"
-    variant="outlined"
-    data-testid={testId}
-    sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 2, height: "100%" }}
-  >
-    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-      <Box sx={{ color: "primary.main", display: "flex" }}>{icon}</Box>
-      <Typography variant="subtitle1" fontWeight={700}>
-        {title}
-      </Typography>
-    </Stack>
+  <OrderDetailGroup title={title} testId={testId} collapsible={collapsible} icon={icon} summary={summary} compact={compact}>
     {children}
-  </Paper>
+  </OrderDetailGroup>
 );
 
 export const CopyableOrderDetail = ({
@@ -94,6 +89,7 @@ export const CopyableOrderDetail = ({
             size="small"
             onClick={() => void handleCopy()}
             aria-label={`Копировать: ${label}`}
+            sx={{ minWidth: 44, minHeight: 44 }}
           >
             {copied ? (
               <CheckCircleOutline color="success" fontSize="small" />

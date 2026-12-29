@@ -49,7 +49,7 @@ function Thumbnail({ image, name, size, zoomable, src: source }: OrderProductThu
       {thumbnail && zoomable ? (
         <ButtonBase
           aria-label={`Открыть фото товара: ${name}`}
-          onClick={() => setOpen(true)}
+          onClick={event => { event.currentTarget.focus(); setOpen(true); }}
           sx={{ width: "100%", height: "100%", "&.Mui-focusVisible": { outline: "2px solid", outlineOffset: -2 } }}
         >
           {thumbnail}
@@ -60,6 +60,7 @@ function Thumbnail({ image, name, size, zoomable, src: source }: OrderProductThu
           open
           onClose={() => setOpen(false)}
           alt={name}
+          orderControls
           images={[{
             thumbnailSrc: src,
             previewSrc: getImageUrl(image, "medium") ?? src,

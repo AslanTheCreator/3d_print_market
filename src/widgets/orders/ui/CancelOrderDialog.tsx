@@ -1,5 +1,6 @@
 "use client";
 import React, { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Dialog,
   DialogTitle,
@@ -38,6 +39,7 @@ interface CancelOrderDialogProps {
   userRole: UserRole;
   consent?: string | null;
   onConsent?: () => void;
+  recoveryTarget?: HTMLElement | null;
 }
 
 // Быстрые причины отмены для удобства
@@ -100,7 +102,7 @@ function SellerCancelForm(props: CancelOrderDialogProps & { cancelOrderAction: C
     historyError={history.isError} retryHistory={() => void history.refetch()} />;
 }
 
-const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancelOrderAction, ready, mode, openCase, historyError, retryHistory, party, partyConflict }:
+const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancelOrderAction, ready, mode, openCase, historyError, retryHistory, party, partyConflict, recoveryTarget }:
   CancelOrderDialogProps & { cancelOrderAction: CancelAction; ready: boolean; mode: CustomerCancellation;
     openCase?: OrderCaseDetail; historyError?: boolean; retryHistory?: () => void; party: OrderCaseParty; partyConflict: boolean }) => {
   const actionsAvailable = useOrderActionsAvailable(order.orderId);
@@ -174,12 +176,16 @@ const CancelForm = ({ open, onClose, order, userRole, consent, onConsent, cancel
       if (lifecycle.isCurrent(generation)) onClose();
     });
   };
+  const recoveryButton = !open && (buyer || order.actualStatus !== "BOOKED" || promoAction?.hasPromoState) && cancelOrderAction.requiresCheck &&
+    <Button disabled={cancelOrderAction.isPending} onClick={handleCheckResult}>Проверить результат отмены</Button>;
 
   return (
     <>
-      {!open && (buyer || order.actualStatus !== "BOOKED" || promoAction?.hasPromoState) && cancelOrderAction.requiresCheck && (
-        <Button disabled={cancelOrderAction.isPending} onClick={handleCheckResult}>Проверить результат отмены</Button>
-      )}
+      {recoveryButton}
+      {recoveryTarget && recoveryButton && createPortal(<Stack data-order-problem-content spacing={0.75}>
+        {cancelOrderAction.recoveryMessage && <Typography variant="body2" color="text.secondary">{cancelOrderAction.recoveryMessage}</Typography>}
+        {recoveryButton}
+      </Stack>, recoveryTarget)}
     <Dialog
       open={open}
       TransitionProps={{ onExited: lifecycle.onExited }}

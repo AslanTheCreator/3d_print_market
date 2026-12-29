@@ -1,11 +1,13 @@
 "use client";
-import { Button, Divider, Stack, Typography } from "@mui/material";
+import { Alert, Button, Stack, Typography } from "@mui/material";
 import { AdminImages, type ImageMetadata } from "@/entities/image";
 import {
   getOrderStatusMeta,
   getOrderReviewState,
   OrderProductThumbnail,
-  OrderCalculationSummary,
+  OrderDetailCalculation,
+  OrderDetailGroup,
+  getOrderCaseImageGroups,
   OrderDeliverySnapshot,
   OrderDeliveryTermsHistory,
   hasAgentId,
@@ -60,30 +62,22 @@ export function AdminOrderDetail({
   close: () => void;
 }) {
   const trackingUrl = safeUrl(order.deliveryUrl ?? "");
+  const files = getOrderCaseImageGroups(order, []);
   return (
-    <Stack spacing={2} sx={{ p: { xs: 2, md: 4 } }}>
+    <Stack spacing={1.5} sx={{ p: { xs: 1.5, md: 2.5 }, minWidth: 0, overflowWrap: "anywhere" }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography component="h2" variant="h5">
+        <Typography component="h2" variant="h6" fontWeight={800}>
           Заказ #{order.orderId}
         </Typography>
         <Button disabled={locked} onClick={close}>
           Закрыть
         </Button>
       </Stack>
-      <OrderStatusChip status={order.actualStatus} />
-      <Stack direction="row" spacing={1.5} alignItems="center">
-        <OrderProductThumbnail image={productImage} name={order.product.name} size={84} zoomable />
-        <Stack minWidth={0} sx={{ overflowWrap: "anywhere" }}>
-          <Typography variant="h6">{order.product.name}</Typography>
-          {getOrderReviewState(order, "admin") === "published" && (
-            <Typography variant="body2" color="text.secondary">Отзыв оставлен</Typography>
-          )}
-          <Typography>Количество: {order.product.count}</Typography>
-        </Stack>
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+        <OrderStatusChip status={order.actualStatus} />
+        <Typography variant="caption" color="text.secondary">Создан {formatDateTime(order.createdAt)}</Typography>
       </Stack>
-      <Typography>
-        Бот: {order.sellerLogin} (#{order.sellerId})
-      </Typography>
+      {(readError || !inCurrentList) && <Alert severity="warning">{readError ? "Не удалось обновить заказ. Проверьте актуальные данные." : "Заказ отсутствует в текущей выборке"}</Alert>}
       {reviewAgentValid ? <AdminPaymentReview order={order} session={session} filter={filter} onOpen={onReviewing} onDismiss={() => { if (!inCurrentList) close(); }}
         available={!locked && !readError && inCurrentList} /> : <Typography role="status">Обновите выбор агента для проверки платежа.</Typography>}
       <AdminOrderActions
@@ -93,17 +87,26 @@ export function AdminOrderDetail({
         inCurrentList={inCurrentList}
         lockPanel={lockPanel}
       />
-      <Divider />
-      <Typography variant="h6">Покупатель</Typography>
-      <Typography>{order.userInfo.login}</Typography>
-      <Typography>{order.userInfo.phoneNumber}</Typography>
-      <Typography>{order.userInfo.mail}</Typography>
-      <Divider />
-      <Typography variant="h6">Оплата</Typography>
-      {inCurrentList || locatedForDelivery ? <OrderCalculationSummary order={order} onRefresh={refresh} refreshDisabled={locked} /> : <Typography>Заказ отсутствует в текущей выборке</Typography>}
-      <Divider />
-      <Typography variant="h6">Доставка</Typography>
-      <OrderDeliverySnapshot order={order} />
+      <Stack direction="row" spacing={1.5} alignItems="center">
+        <OrderProductThumbnail image={productImage} name={order.product.name} size={96} zoomable />
+        <Stack minWidth={0} spacing={0.25}>
+          <Typography variant="subtitle1" fontWeight={700}>{order.product.name}</Typography>
+          <Typography variant="body2">Количество: {order.product.count}</Typography>
+          <Typography variant="body2" color="text.secondary">Бот: {order.sellerLogin} (#{order.sellerId})</Typography>
+          <Typography variant="body2" color="text.secondary">Покупатель: {order.userInfo.login}</Typography>
+          {getOrderReviewState(order, "admin") === "published" && <Typography variant="caption">Отзыв оставлен</Typography>}
+        </Stack>
+      </Stack>
+      <OrderDetailGroup title="Оплата">
+      {inCurrentList || locatedForDelivery ? <OrderDetailCalculation order={order} onRefresh={refresh} refreshDisabled={locked} /> : <Typography>Актуальный расчёт недоступен</Typography>}
+      {files.proofIds.map(id => <Stack key={id} spacing={0.5}>
+        <Typography fontWeight={600} variant="body2">Подтверждение оплаты · файл #{id}</Typography>
+        <AdminImages ids={[id]} session={session} compact singleKnownFile viewerLabel="Подтверждение оплаты" />
+      </Stack>)}
+      <Alert severity="info">Полная история подтверждений оплаты обычного заказа недоступна администратору. Назначение остальных файлов и результаты их проверки могут быть неизвестны.</Alert>
+      </OrderDetailGroup>
+      <OrderDetailGroup title="Доставка">
+      <OrderDeliverySnapshot order={order} showCost />
       {hasAgentId(order.sellerId) ? <>
         <DeliveryTermsEditor order={order} context={{ role: "admin", agentId: order.sellerId, filter }} onEditing={onEditing}
           available={!locked && !readError && inCurrentList} />
@@ -115,17 +118,18 @@ export function AdminOrderDetail({
           Отследить доставку
         </Button>
       )}
-      <Divider />
-      <Typography variant="h6">Подтверждения оплаты</Typography>
-      {order.images.length ? (
-        <AdminImages ids={order.images} session={session} />
-      ) : (
-        <Typography color="text.secondary">Изображений пока нет</Typography>
-      )}
-      <Divider />
-      <Typography variant="h6">История</Typography>
+      </OrderDetailGroup>
+      <OrderDetailGroup title="Контакты покупателя" collapsible>
+        <Typography>{order.userInfo.login}</Typography>
+        <Typography>{order.userInfo.phoneNumber}</Typography>
+        <Typography>{order.userInfo.mail}</Typography>
+      </OrderDetailGroup>
+      {files.orderImageIds.length > 0 && <OrderDetailGroup title="Дополнительные вложения">
+        <AdminImages ids={files.orderImageIds} session={session} compact viewerLabel="Файлы заказа" />
+      </OrderDetailGroup>}
+      <OrderDetailGroup title="История заказа" collapsible>
       {order.histories.map((history, index) => (
-        <Stack key={`${history.changedAt}-${index}`} spacing={0.5}>
+        <Stack key={`${history.changedAt}-${index}`} spacing={0.25} sx={{ borderLeft: 2, borderColor: "divider", pl: 1 }}>
           <Typography fontWeight={600}>
             {getOrderStatusMeta(history.status)?.label ?? history.status}
           </Typography>
@@ -139,6 +143,7 @@ export function AdminOrderDetail({
           )}
         </Stack>
       ))}
+      </OrderDetailGroup>
     </Stack>
   );
 }
