@@ -5,12 +5,12 @@ import { PageHeader } from "@/shared/ui/page-header";
 export const OrdersLoadingSkeleton = ({ icon, title }: { icon: ReactNode; title: string; userRole: "seller" | "customer" }) => (
   <Stack role="status" aria-label={`Загрузка раздела «${title}»`} spacing={1.5} sx={{ width: "100%", py: { xs: 0.5, sm: 2 } }}>
     <Box sx={{ display: { xs: "none", md: "block" } }}><PageHeader title={title} icon={icon} /></Box>
-    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-      {[66, 156, 100, 120, 110, 82].map(width => <Skeleton key={width} variant="rounded" width={width} height={44} />)}
+    <Box sx={{ display: "flex", flexWrap: { xs: "nowrap", md: "wrap" }, overflow: "hidden", gap: 0.75 }}>
+      {[66, 156, 100, 120, 110, 82].map(width => <Skeleton key={width} variant="rounded" width={width} height={44} sx={{ flexShrink: 0 }} />)}
     </Box>
-    <Stack direction="row" flexWrap="wrap" justifyContent="space-between" gap={1}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
       <Skeleton width={132} height={28} />
-      <Skeleton variant="rounded" sx={{ width: { xs: "100%", sm: 220 } }} height={44} />
+      <Skeleton variant="rounded" sx={{ width: { xs: 184, sm: 220 }, flexShrink: 0 }} height={44} />
     </Stack>
     {[0, 1].map(item => <Paper key={item} variant="outlined" sx={{ p: { xs: 1.5, md: 1.25 }, borderRadius: 2 }}>
       <Box sx={{ display: "grid", rowGap: 0.75, columnGap: 2, alignItems: "center", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) auto" } }}>

@@ -8,13 +8,14 @@ import { formatOrderDate, getOrderActionHint, needsListAction, type OrderListSig
 import { CustomerActions } from "./CustomerActions";
 import { SellerActions } from "./SellerActions";
 import { OrderProductPreview } from "./OrderProductPreview";
+import { OrderRefreshWarning } from "./OrderRefreshWarning";
 
 interface OrderListEntryProps {
   order: ListOrdersModel;
   role: OrdersUserRole;
   signal?: OrderListSignal;
   visible: boolean;
-  onOpenDetails: (order: ListOrdersModel) => void;
+  onOpenDetails: (order: ListOrdersModel, trigger: HTMLElement) => void;
   onActivityChange: (id: number, active: boolean) => void;
 }
 
@@ -22,7 +23,7 @@ export const OrderListEntry = memo(function OrderListEntry({ order, role, signal
   const activity = useCallback((active: boolean) => onActivityChange(order.orderId, active), [onActivityChange, order.orderId]);
   const calculation = getOrderPaymentBreakdown(order);
   const customerPayment = role === "customer" && (order.actualStatus === "AWAITING_PAYMENT" || order.actualStatus === "AWAITING_PREPAYMENT");
-  const details = visible ? <Button variant="outlined" onClick={() => onOpenDetails(order)} aria-label={`Подробнее о заказе №${order.orderId}`}
+  const details = visible ? <Button variant="outlined" onClick={event => onOpenDetails(order, event.currentTarget)} aria-label={`Подробнее о заказе №${order.orderId}`}
     endIcon={<ChevronRightRounded />} sx={{ ml: "auto", flexShrink: 0, color: { md: "text.secondary" },
       borderColor: { md: "transparent" }, "&:hover": { borderColor: { md: "transparent" }, bgcolor: { md: "action.hover" } },
       "& .MuiButton-endIcon": { display: { xs: "none", md: "inline-flex" }, ml: 0.25 },
@@ -49,6 +50,7 @@ export const OrderListEntry = memo(function OrderListEntry({ order, role, signal
             <Box sx={{ minWidth: 0, maxWidth: "100%", "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 24 }, "& .MuiChip-label": { whiteSpace: "normal", py: 0.25 } }}><OrderStatusChip status={order.actualStatus} /></Box>
             <Typography variant="caption" color="text.secondary" sx={{ ml: "auto", textAlign: "right" }}>№{order.orderId} · {formatOrderDate(order.createdAt)}</Typography>
         </Stack>}
+        {!visible && <OrderRefreshWarning orderId={order.orderId} missingOnly />}
         {visible ? <Stack key="summary" spacing={{ xs: 0.75, md: 0.5 }} minWidth={0}>
           <OrderProductPreview order={order} userRole={role} imageSize={72} showCategory={false} showOrderId={false} nameLines="all"
             summary={<Stack direction="row" flexWrap="wrap" gap={{ xs: 1, md: 0.75 }} alignItems="baseline" justifyContent={{ xs: "space-between", md: "flex-start" }}>
@@ -61,11 +63,10 @@ export const OrderListEntry = memo(function OrderListEntry({ order, role, signal
           <OrderPromotion order={order} compact />
           {hint && (needsListAction(order, role, signal) || signal?.openCase || signal?.recovery || signal?.pending || signal?.blocked) &&
             <Typography variant="body2" color={signal?.recovery || signal?.openCase ? "warning.main" : "text.secondary"}
-              sx={{ display: { xs: "block", md: desktopHint ? "block" : "none" },
-                ...(signal?.recovery || signal?.openCase ? { color: { md: "warning.contrastText" } } : {}) }}>{hint}</Typography>}
+              sx={{ display: { xs: "block", md: desktopHint ? "block" : "none" } }}>{hint}</Typography>}
         </Stack> : <Stack key="operation" direction="row" gap={1} flexWrap="wrap" alignItems="center" justifyContent="space-between">
           <Typography variant="body2">Незавершённая операция по заказу №{order.orderId}</Typography>
-          <Button sx={{ minHeight: 44 }} onClick={() => onOpenDetails(order)}>Подробнее о заказе</Button>
+          <Button sx={{ minHeight: 44 }} onClick={event => onOpenDetails(order, event.currentTarget)}>Подробнее о заказе</Button>
         </Stack>}
         <Box key="actions" sx={{ minWidth: 0, maxWidth: "100%", mt: { xs: 0.5, md: 0 },
           justifySelf: visible ? { md: "end" } : undefined,

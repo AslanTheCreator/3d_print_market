@@ -47,6 +47,7 @@ import { OrderProductPreview } from "./OrderProductPreview";
 import { useOrderActionsRecovery } from "../model/orderActionsContext";
 import { OrderTracking } from "./OrderTracking";
 import { DeliveryTermsEditor } from "@/features/order-delivery-terms";
+import { OrderRefreshWarning } from "./OrderRefreshWarning";
 
 interface OrderDetailsDialogProps {
   open: boolean;
@@ -63,7 +64,7 @@ export const OrderDetailsDialog = ({
   userRole,
   casesState,
 }: OrderDetailsDialogProps) => {
-  const { retry, retryPending, actionsAvailable } = useOrderActionsRecovery(order.orderId);
+  const { retry, retryPending, actionsAvailable, missing } = useOrderActionsRecovery(order.orderId);
   const peerLabel = getOrderPeerLabel(userRole);
   const showTracking = shouldShowTrackingForRole(
     order.actualStatus,
@@ -113,6 +114,7 @@ export const OrderDetailsDialog = ({
 
       <DialogContent dividers sx={{ bgcolor: "grey.50" }}>
         <Stack spacing={2}>
+          {missing && <OrderRefreshWarning orderId={order.orderId} />}
           <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 2 }}>
             <OrderProductPreview
               order={order}

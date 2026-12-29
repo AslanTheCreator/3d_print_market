@@ -64,6 +64,7 @@ test("purchases keep one prioritised list, fit the first action and preserve det
   state.customerOrders = [Object.assign(orderFixture(1, "COMPLETED", 25), { reviewId: 1 }), orderFixture(2, "BOOKED", 20), orderFixture(3, "ON_THE_WAY", 15)];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 393, height: 727 });
   await page.goto("/dashboard/purchase");
   await expect(page.getByRole("article")).toHaveCount(3);
   expect(await page.getByRole("article").evaluateAll((elements) => elements.map((element) => element.getAttribute("aria-label")))).toEqual(["Заказ №3", "Заказ №2", "Заказ №1"]);
@@ -71,10 +72,11 @@ test("purchases keep one prioritised list, fit the first action and preserve det
   await expect(page.getByTestId("orders-list")).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Основная навигация" }).getByRole("link", { name: "Профиль" })).toHaveAttribute("aria-current", "page");
   const first = page.getByRole("article").first();
-  await first.scrollIntoViewIfNeeded();
   const bottom = await page.getByRole("navigation", { name: "Основная навигация" }).boundingBox();
-  const card = await first.boundingBox();
-  expect(card!.height).toBeLessThanOrEqual(bottom!.y);
+  const action = await first.getByRole("button", { name: "Подтвердить получение" }).boundingBox();
+  expect(action!.y).toBeGreaterThan(0);
+  expect(action!.y + action!.height).toBeLessThanOrEqual(bottom!.y);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   for (const button of await first.getByRole("button").all()) {
     const bounds = await button.boundingBox();
     expect(bounds!.width).toBeGreaterThanOrEqual(44);
@@ -104,6 +106,75 @@ test("purchases keep one prioritised list, fit the first action and preserve det
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   expect(errors).toEqual([]);
+});
+
+for (const role of ["purchase", "sales"] as const) test(`${role}: CR-03 compact filters and first action at 393×727`, async ({ page, baseURL }, testInfo) => {
+  const state = await setupMobileAccount(page, baseURL);
+  const customer = role === "purchase";
+  const active = Object.assign(orderFixture(41, customer ? "ON_THE_WAY" : "ASSEMBLING", 1), { canCancel: false, hasConfirmedPayment: true });
+  active.product.name = "Коллекционная фигурка дракона";
+  const completed = Object.assign(orderFixture(42, "COMPLETED", 2), { reviewId: null, canLeaveReview: true });
+  completed.product.name = "Миниатюра рыцаря";
+  state[customer ? "customerOrders" : "sellerOrders"] = [active, completed];
+  await page.setViewportSize({ width: 393, height: 727 });
+  await page.goto(`/dashboard/${role}`);
+  const card = page.getByRole("article", { name: "Заказ №41", exact: true });
+  const primary = card.getByRole("button", { name: customer ? "Подтвердить получение" : "Отправить товар" });
+  const filters = page.getByRole("button", { name: "Фильтры и сортировка" });
+  const bottom = page.getByRole("navigation", { name: "Основная навигация" });
+  await expect(primary).toBeVisible();
+  await expect(filters).toBeInViewport({ ratio: 1 });
+  await expectNoOverflow(page);
+  const actionBounds = (await primary.boundingBox())!;
+  expect(actionBounds.y + actionBounds.height).toBeLessThanOrEqual((await bottom.boundingBox())!.y);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath(`${role}-mobile.png`) });
+  const last = page.getByRole("button", { name: "Спорные 0" });
+  await last.focus();
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  for (const control of [last, filters, primary, page.getByRole("combobox", { name: "Сортировка заказов" })]) {
+    const box = (await control.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height, await control.getAttribute("aria-label") ?? await control.textContent() ?? "control").toBeGreaterThanOrEqual(44);
+  }
+  await last.press("Enter");
+  await expect(page.getByRole("heading", { name: "Заказы не найдены" })).toBeVisible();
+  await filters.click();
+  await expect(page.getByRole("radio", { name: /Все \(2\)/ })).toBeVisible();
+  await page.getByRole("radio", { name: /Все \(2\)/ }).check();
+  await page.getByRole("button", { name: "Применить" }).click();
+  await expect(card).toBeVisible();
+});
+
+test("CR-03 manual page changes scroll to the list and details restore mobile scroll and focus", async ({ page, baseURL }) => {
+  const state = await setupMobileAccount(page, baseURL);
+  state.customerOrders = Array.from({ length: 21 }, (_, index) => Object.assign(orderFixture(index + 1, "COMPLETED", index + 1), { reviewId: 1 }));
+  await page.setViewportSize({ width: 393, height: 727 });
+  await page.goto("/dashboard/purchase");
+  const list = page.getByTestId("orders-list");
+  const cards = list.getByTestId("order-card");
+  const pagination = list.getByRole("navigation", { name: "Страницы заказов" });
+  const second = pagination.getByRole("button", { name: "Страница 2", exact: true });
+  await second.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(727);
+  await second.tap();
+  await expect(cards.first()).toHaveAttribute("aria-label", "Заказ №1");
+  await expect(list).toBeFocused();
+  await expect.poll(async () => (await cards.first().boundingBox())!.y).toBeLessThan(300);
+  await pagination.getByRole("button", { name: "Страница 1", exact: true }).tap();
+  await expect(cards).toHaveCount(20);
+  const details = cards.nth(6).getByRole("button", { name: /Подробнее/ });
+  await details.scrollIntoViewIfNeeded();
+  const scroll = await page.evaluate(() => window.scrollY);
+  expect(scroll).toBeGreaterThan(727);
+  await details.tap();
+  const dialog = page.getByRole("dialog", { name: /Детали заказа/ });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Закрыть детали заказа" }).tap();
+  await expect(dialog).toBeHidden();
+  await expect(details).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
 });
 
 test("filters apply explicitly, cancel drafts, reset and show empty results", async ({ page, baseURL }) => {

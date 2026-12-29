@@ -46,7 +46,6 @@ export interface OrderListSignal {
   recovery: boolean;
   pending: boolean;
   blocked: boolean;
-  reviewAvailable: boolean;
   operation: boolean;
   caseAction: boolean;
 }
@@ -223,7 +222,6 @@ export function needsListAction(order: ListOrdersModel, role: OrdersUserRole, si
   if (signal?.recovery) return true;
   if (signal?.caseAction && !signal.pending) return true;
   if (signal?.openCase || signal?.blocked || signal?.pending) return false;
-  if (role === "customer" && signal?.reviewAvailable) return true;
   if (!orderNeedsAttention(order.actualStatus, role)) return false;
   // A list observation without a scope snapshot is only a status hint.
   if (!signal) return true;

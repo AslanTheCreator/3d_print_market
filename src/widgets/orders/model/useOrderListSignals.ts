@@ -2,7 +2,7 @@ import { replaceEqualDeep, useQueryClient, type QueryClient, type QueryKey } fro
 import { useMemo, useSyncExternalStore } from "react";
 import {
   cancellationReservationKeys, cancellationReserved, competingOrderWrite, competingOrderWriteDependencies,
-  getDisputePaymentCase, getOrderReviewState, orderCaseEvidence, orderQueryKeys, type ListOrdersModel, type OrderCaseDetail,
+  getDisputePaymentCase, orderCaseEvidence, orderQueryKeys, type ListOrdersModel, type OrderCaseDetail,
 } from "@/entities/order";
 import { userKeys, type UserProfileModel } from "@/entities/user";
 import { subscribeToCache, usePrivateScope, type PrivateScope } from "@/shared/lib/query";
@@ -55,8 +55,6 @@ function readSignal(client: QueryClient, scope: PrivateScope, order: ListOrdersM
         competingOrderWrite(client, scope, id, seller, buyer) || role === "seller" &&
         (order.actualStatus === "AWAITING_PAYMENT_APPROVAL" || order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL") &&
         (actor !== seller || client.getQueryState(scope.key(userKeys.profile()))?.status !== "success"),
-      reviewAvailable: getOrderReviewState(order, role) === "available" && (!review || review.state === "idle" ||
-        review.state === "legacy-published" && order.reviewId === null && order.canLeaveReview === true),
       operation: pending || !!ownRecovery || caseRecovery,
       caseAction,
     };

@@ -44,6 +44,8 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
   }, [ordersList, retained, byId]);
   const signals = useOrderListSignals(observedOrders, userRole);
   const selectedOrder = selected ? byId.get(selected.orderId) ?? selected : null;
+  // Keep the latest observed snapshot for the lifetime of the open details.
+  if (selectedOrder !== selected) setSelected(selectedOrder);
   const casesState = useOrderCaseHistory(selectedOrder, query, userRole);
   const { forOrder, blockedOrderIds } = casesState;
   const listSignals = useMemo<OrderListSignals>(() => {
@@ -92,8 +94,8 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
 
   const focusOrigin = useRef<{ element: HTMLElement | null; scroll: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const openDetails = useCallback((order: ListOrdersModel) => {
-    focusOrigin.current = { element: document.activeElement instanceof HTMLElement ? document.activeElement : null, scroll: window.scrollY };
+  const openDetails = useCallback((order: ListOrdersModel, trigger: HTMLElement) => {
+    focusOrigin.current = { element: trigger, scroll: window.scrollY };
     setSelected(order);
     onActivityChange(order.orderId, true);
   }, [onActivityChange]);
@@ -109,8 +111,11 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
   }, [selected, onActivityChange]);
   const orderActions = useCallback((orderId: number) => {
     const recovery = forOrder(orderId);
-    return { actionsAvailable: !error && byId.has(orderId) && !recovery.blocked, retry: recovery.retryOrders, retryPending: isFetching || recovery.syncing };
-  }, [forOrder, error, isFetching, byId]);
+    const missing = !byId.has(orderId);
+    return { actionsAvailable: !error && !missing && !recovery.blocked, missing,
+      retry: missing && !recovery.blocked ? () => void refetch() : recovery.retryOrders,
+      retryPending: isFetching || recovery.syncing };
+  }, [forOrder, error, isFetching, byId, refetch]);
   const changeControls = (filter: OrdersFilterId, nextSort: OrdersSortId) => {
     if (filter !== activeFilter || nextSort !== sort) setRequestedPage(1);
     setActiveFilter(filter);
@@ -130,7 +135,7 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
 
   return (
     <OrderActionsContext.Provider value={orderActions}>
-      <Stack data-testid="orders-list" ref={listRef} tabIndex={-1} aria-label={title} spacing={1.5} sx={{ width: "100%", minWidth: 0, py: { xs: 0.5, sm: 2 } }}>
+      <Stack data-testid="orders-list" ref={listRef} tabIndex={-1} aria-label={title} spacing={1.5} sx={{ width: "100%", minWidth: 0, py: { xs: 0.5, sm: 2 }, scrollMarginTop: "calc(var(--shell-sticky-top) + 8px)" }}>
         {refreshWarning}
         {[...new Set([...blockedOrderIds, ...(selectedOrder && casesState.blocked ? [selectedOrder.orderId] : [])])].map(id => {
           const recovery = forOrder(id);
@@ -158,7 +163,11 @@ export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
           {entries.map(order => <OrderListEntry key={order.orderId} order={order} role={userRole} signal={listSignals[order.orderId]}
             visible={pageIds.has(order.orderId)} onOpenDetails={openDetails} onActivityChange={onActivityChange} />)}
         </Stack>
-        {page.pageCount > 1 && <Pagination count={page.pageCount} page={page.page} onChange={(_, value) => setRequestedPage(value)}
+        {page.pageCount > 1 && <Pagination count={page.pageCount} page={page.page} onChange={(_, value) => {
+          setRequestedPage(value);
+          listRef.current?.scrollIntoView({ block: "start" });
+          listRef.current?.focus({ preventScroll: true });
+        }}
           aria-label="Страницы заказов" siblingCount={0} boundaryCount={1}
           getItemAriaLabel={(type, item, selected) => type === "page" ? `${selected ? "Текущая страница" : "Страница"} ${item}` : type === "previous" ? "Предыдущая страница" : type === "next" ? "Следующая страница" : "Другие страницы"}
           sx={{ alignSelf: "center", "& .MuiPaginationItem-root": { minWidth: 44, minHeight: 44, mx: 0 } }} />}

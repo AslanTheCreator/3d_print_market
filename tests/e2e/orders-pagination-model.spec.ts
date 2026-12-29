@@ -27,10 +27,14 @@ test("counts use the full list and pages preserve the entire sorted result", () 
 
 test("passive OPEN is disputed and only concrete recovery or action belongs in attention", () => {
   const rows = orders.slice(1, 4);
+  Object.assign(rows[2], { reviewId: null, canLeaveReview: true });
   const idle: OrderListSignal = { openCase: false, recovery: false, pending: false, blocked: false,
-    reviewAvailable: false, operation: false, caseAction: false };
-  const signals = { 2: { ...idle, openCase: true }, 3: { ...idle, recovery: true }, 4: { ...idle, reviewAvailable: true } };
+    operation: false, caseAction: false };
+  const signals = { 2: { ...idle, openCase: true }, 3: { ...idle, recovery: true }, 4: idle };
   expect(filterOrdersByStatus(rows, "disputed", "customer", signals).map(row => row.orderId)).toEqual([2]);
-  expect(filterOrdersByStatus(rows, "attention", "customer", signals).map(row => row.orderId)).toEqual([3, 4]);
-  expect(sortOrders(rows, "attention", "customer", signals).map(row => row.orderId)).toEqual([4, 3, 2]);
+  expect(filterOrdersByStatus(rows, "attention", "customer", signals).map(row => row.orderId)).toEqual([3]);
+  expect(sortOrders(rows, "attention", "customer", signals).map(row => row.orderId)).toEqual([3, 2, 4]);
+  const withReviewRecovery = { ...signals, 4: { ...idle, recovery: true, operation: true } };
+  expect(filterOrdersByStatus(rows, "attention", "customer", withReviewRecovery).map(row => row.orderId)).toEqual([3, 4]);
+  expect(sortOrders(rows, "attention", "customer", withReviewRecovery).map(row => row.orderId)).toEqual([4, 3, 2]);
 });

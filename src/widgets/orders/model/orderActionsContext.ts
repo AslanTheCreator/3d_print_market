@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 
 interface OrderActionsRecovery {
   actionsAvailable: boolean;
+  missing?: boolean;
   retry?: () => void;
   retryPending: boolean;
 }
