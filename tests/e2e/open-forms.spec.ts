@@ -33,7 +33,7 @@ async function tryPendingClose(page: Page, dialog: Locator, closeName: string) {
   await expect(dialog).toBeVisible();
 }
 
-test("seller prepayment confirmation survives close attempts and remount during one POST", async ({ page, baseURL }) => {
+test("seller prepayment confirmation survives close attempts and disappearance of its order during one POST", async ({ page, baseURL }) => {
   const { fixture, dialog, approve, checkbox } = await reviewFixture(page, baseURL, true);
   const gate = deferred();
   fixture.gate = gate.promise;
@@ -47,15 +47,13 @@ test("seller prepayment confirmation survives close attempts and remount during 
     await tryPendingClose(page, dialog, "Закрыть");
     fixture.account.sellerOrders = [{ ...fixture.order, orderId: 12 }];
     await reconnect(page);
-    await expect(dialog).toBeHidden();
-    await open.click();
-    const next = page.getByRole("dialog", { name: "Проверка платежа по заказу №12" });
-    await next.getByRole("checkbox").check();
-    await expect(next.getByRole("button", { name: "Подтвердить оплату" })).toBeEnabled();
-    await next.getByRole("button", { name: "Закрыть", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId("orders-list").locator('[aria-label="Заказ №12"]')).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Закрыть", exact: true })).toBeDisabled();
     fixture.account.sellerOrders = [fixture.order];
     await reconnect(page);
-    await page.getByRole("button", { name: "Проверить результат", exact: true }).last().click();
+    await expect(dialog).toBeVisible();
     await expect(approve).toBeDisabled();
     expect(fixture.posts).toHaveLength(1);
   } finally { gate.resolve(); }
@@ -68,7 +66,7 @@ test("seller prepayment confirmation survives close attempts and remount during 
   expect(fixture.legacy).toBe(0);
 });
 
-for (const status of [503, 200]) test(`remounted buyer form hides payment instructions during pending and handles late HTTP ${status}`, async ({ page, baseURL }) => {
+for (const status of [503, 200]) test(`retained buyer form hides payment instructions during pending and handles late HTTP ${status}`, async ({ page, baseURL }) => {
   const state = await setupMobileAccount(page, baseURL);
   const order = orderFixture(41, "AWAITING_PAYMENT", 1);
   const uploads = countBuyerUploads(page);
@@ -98,10 +96,11 @@ for (const status of [503, 200]) test(`remounted buyer form hides payment instru
     await expect.poll(() => posts).toBe(1);
     state.customerOrders = [];
     await reconnect(page);
-    await expect(dialog).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId("order-card")).toHaveCount(0);
     state.customerOrders = [order];
     await reconnect(page);
-    await open.click();
+    await expect(dialog).toBeVisible();
     await expect(dialog.getByText("Чек уже отправляется", { exact: true })).toBeVisible();
     await expect(dialog.getByText("TEST", { exact: true })).toBeHidden();
     await expect(dialog.getByRole("button", { name: /Скопировать/ })).toHaveCount(0);
@@ -111,7 +110,7 @@ for (const status of [503, 200]) test(`remounted buyer form hides payment instru
     await expect(dialog.getByRole("button", { name: "Подтверждение...", exact: true })).toBeDisabled();
   } finally { gate.resolve(); }
   if (status === 200) {
-    await expect(page.getByTestId("desktop-orders").getByText("Ожидает подтверждения полной оплаты", { exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId("orders-list").getByText("Ожидает подтверждения полной оплаты", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Чек уже отправляется", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Результат отправки чека неизвестен/)).toHaveCount(0);
     expect([uploads(), posts]).toEqual([1, 1]);

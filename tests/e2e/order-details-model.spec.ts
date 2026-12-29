@@ -18,14 +18,13 @@ import {
   sortOrders,
   filterOrdersByStatus,
   getOrdersFilters,
-  getOrdersStatCounts,
+  getOrdersFilterCount,
 } from "@/widgets/orders/model/dashboardOrders";
 import {
   getSafeTrackingUrl,
   sortOrderHistories,
 } from "@/widgets/orders/model/orderDetails";
 import { parseOrderDateTimestamp } from "@/widgets/orders/model/orderDate";
-import { filterMobileOrders, sortMobileOrders } from "@/widgets/orders/model/mobileOrders";
 
 type OrderHistory = ListOrdersModel["histories"][number];
 
@@ -43,10 +42,10 @@ test.describe("order details model", () => {
     const statuses = ["BOOKED", "AWAITING_PREPAYMENT", "AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT", "ASSEMBLING", "ON_THE_WAY", "DISPUTED", "COMPLETED", "CANCELLED", "FAILED"] as const;
     const orders = statuses.map((actualStatus, orderId) => ({ orderId, actualStatus })) as ListOrdersModel[];
     for (const role of ["seller", "customer"] as const) {
-      expect(getOrdersFilters(role).find(item => item.id === "cancelled")?.label).toBe("Отменены");
+      expect(getOrdersFilters(role).find(item => item.id === "cancelled")?.label).toBe("Отменённые");
       expect(filterOrdersByStatus(orders, "cancelled", role).map(item => item.actualStatus)).toEqual(["CANCELLED"]);
-      expect(filterMobileOrders(orders, "disputed", role).map(item => item.actualStatus)).toEqual(["DISPUTED", "FAILED"]);
-      expect(filterMobileOrders(orders, "cancelled", role).map(item => item.actualStatus)).toEqual(["CANCELLED"]);
+      expect(filterOrdersByStatus(orders, "disputed", role).map(item => item.actualStatus)).toEqual(["DISPUTED", "FAILED"]);
+      expect(filterOrdersByStatus(orders, "cancelled", role).map(item => item.actualStatus)).toEqual(["CANCELLED"]);
     }
     expect(adminOrderStatuses).toContain("CANCELLED");
     for (const status of statuses) {
@@ -100,17 +99,21 @@ test.describe("order details model", () => {
       expect(getAdminOrderActionFlags(value)).toEqual(sellerActions);
     }
 
-    expect(getOrdersStatCounts(orders, "customer")).toEqual({
-      active: 7, attention: 3, completed: 1, sellerConfirm: 3, sellerShipping: 1, customerShipping: 1,
-    });
-    expect(getOrdersStatCounts(orders, "seller")).toEqual({ ...getOrdersStatCounts(orders, "customer"), attention: 4 });
-    expect(filterMobileOrders(orders, "active", "customer").map(item => item.actualStatus)).toEqual(active);
+    for (const role of ["customer", "seller"] as const) {
+      expect(getOrdersFilterCount(orders, "active", role)).toBe(7);
+      expect(getOrdersFilterCount(orders, "attention", role)).toBe(role === "seller" ? 4 : 3);
+      expect(getOrdersFilterCount(orders, "completed", role)).toBe(1);
+      expect(getOrdersFilterCount(orders, "confirmation", role)).toBe(3);
+      expect(getOrdersFilterCount(orders, "assembling", role)).toBe(1);
+      expect(getOrdersFilterCount(orders, "shipping", role)).toBe(1);
+    }
+    expect(filterOrdersByStatus(orders, "active", "customer").map(item => item.actualStatus)).toEqual(active);
     expect(filterOrdersByStatus(orders, "paymentApproval", "seller").map(item => item.actualStatus)).toEqual([status]);
     expect(filterOrdersByStatus(orders, "processing", "customer").map(item => item.actualStatus))
       .toEqual(["BOOKED", "AWAITING_PREPAYMENT_APPROVAL", status, "ASSEMBLING"]);
     expect(filterOrdersByStatus(orders, "payment", "customer").map(item => item.actualStatus))
       .toEqual(["AWAITING_PREPAYMENT", "AWAITING_PAYMENT"]);
-    expect(filterMobileOrders(orders, "assembling", "seller").map(item => item.actualStatus)).toEqual(["ASSEMBLING"]);
+    expect(filterOrdersByStatus(orders, "assembling", "seller").map(item => item.actualStatus)).toEqual(["ASSEMBLING"]);
     for (const hasPrepayment of [false, true]) {
       expect(shouldShowOrderProgress(status, hasPrepayment)).toBe(true);
       expect(getOrderProgressSteps(hasPrepayment).find(step => step.key === status))
@@ -124,10 +127,10 @@ test.describe("order details model", () => {
       { orderId: 3, actualStatus: "ON_THE_WAY", createdAt: "2026-07-20T10:00:00Z" },
       { orderId: 4, actualStatus: "AWAITING_PREPAYMENT_APPROVAL", createdAt: "2026-07-21T10:00:00Z" },
     ] as ListOrdersModel[];
-    expect(sortMobileOrders(orders, "attention", "customer").map((order) => order.orderId)).toEqual([3, 2, 4, 1]);
-    expect(sortMobileOrders(orders, "newest", "customer").map((order) => order.orderId)).toEqual([1, 2, 4, 3]);
-    expect(filterMobileOrders(orders, "confirmation", "seller").map((order) => order.orderId)).toEqual([2, 4]);
-    expect(filterMobileOrders(orders, "active", "customer")).toHaveLength(3);
+    expect(sortOrders(orders, "attention", "customer").map((order) => order.orderId)).toEqual([3, 2, 4, 1]);
+    expect(sortOrders(orders, "newest", "customer").map((order) => order.orderId)).toEqual([1, 2, 4, 3]);
+    expect(filterOrdersByStatus(orders, "confirmation", "seller").map((order) => order.orderId)).toEqual([2, 4]);
+    expect(filterOrdersByStatus(orders, "active", "customer")).toHaveLength(3);
     expect(orders.map((order) => order.orderId)).toEqual([1, 2, 3, 4]);
   });
   test("allows only absolute HTTP tracking links", () => {

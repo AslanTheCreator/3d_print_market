@@ -154,7 +154,7 @@ test("F19 expired booking blocks stale seller confirmation without a mutation", 
   recordCancellation(order);
   await dialog.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
   await expect(page.getByText("Отменён", { exact: true }).first()).toBeVisible();
-  await expect(page.getByTestId("desktop-orders").getByRole("button", { name: /Подтвердить заказ/ })).toHaveCount(0);
+  await expect(page.getByTestId("orders-list").getByRole("button", { name: /Подтвердить заказ/ })).toHaveCount(0);
   expect(posts).toBe(0);
 });
 

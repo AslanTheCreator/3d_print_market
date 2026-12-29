@@ -10,7 +10,7 @@ for (const width of [393, 1280]) test(`order with missing category keeps the lis
   account.customerOrders = [legacy, orderFixture(9, "CANCELLED", 2)];
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   await page.goto("/dashboard/purchase");
-  const region = page.getByTestId(width < 900 ? "mobile-orders" : "desktop-orders");
+  const region = page.getByTestId("orders-list");
   await expect(region).toBeVisible();
   await region.getByRole("button", { name: "Подробнее о заказе №8", exact: true }).first().click();
   await expect(page.getByTestId("order-cases")).toBeVisible();

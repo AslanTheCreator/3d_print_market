@@ -17,7 +17,7 @@ const secondCalculation = orderCalculation({
 });
 
 async function openDetail(page: Page, id: number) {
-  const list = page.locator('[data-testid="desktop-orders"]:visible, [data-testid="mobile-orders"]:visible');
+  const list = page.getByTestId("orders-list");
   await list.getByRole("button", { name: `Подробнее о заказе №${id}` }).first().click();
   return page.getByRole("dialog", { name: `Детали заказа №${id}` });
 }
@@ -43,7 +43,7 @@ for (const role of ["purchase", "sales"] as const) {
       const promoRequests: string[] = [];
       page.on("request", req => { if (/promocode|\/order\/promo\//.test(req.url())) promoRequests.push(req.url()); });
       await page.goto(`/dashboard/${role}`);
-      const list = page.locator('[data-testid="desktop-orders"]:visible, [data-testid="mobile-orders"]:visible');
+      const list = page.getByTestId("orders-list");
       await expect(list.getByTestId("order-promotion").filter({ hasText: /222,22/ })).toHaveCount(1);
       await expect(list.getByTestId("order-promotion").filter({ hasText: /277,78/ })).toHaveCount(1);
       for (const [id, original, discount, goods] of [

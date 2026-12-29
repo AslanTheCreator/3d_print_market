@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -43,9 +43,11 @@ import { useRetainedMount } from "@/shared/hooks";
 interface CustomerActionsProps {
   order: ListOrdersModel;
   secondaryAction?: React.ReactNode;
+  offPage?: boolean;
+  onActivityChange?: (active: boolean) => void;
 }
 
-export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps) => {
+export const CustomerActions = ({ order, secondaryAction, offPage = false, onActivityChange }: CustomerActionsProps) => {
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
   const [cancelConsent, setCancelConsent] = useState<string | null>(null);
   const cancelMode = customerCancellation(order);
@@ -64,6 +66,13 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
   const receiptAction = useOrderReceiptAction();
   const receiptMounted = useRetainedMount(receiptAction.isOpen);
   const reviewMounted = useRetainedMount(reviewDialogOpen);
+  const active = paymentAction.isOpen || prepaymentAction.isOpen || receiptAction.isOpen ||
+    reviewDialogOpen || cancelConsent !== null || viewCaseId !== null;
+  useLayoutEffect(() => { onActivityChange?.(active); }, [active, onActivityChange]);
+  const openAction = (open: () => void) => {
+    onActivityChange?.(true);
+    open();
+  };
   const receiptErrorMessage = receiptAction.mutation.error
     ? transformToApiError(receiptAction.mutation.error).message
     : null;
@@ -102,7 +111,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
           color="primary"
           startIcon={<Payment />}
           disabled={!actionsAvailable || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
-          onClick={paymentAction.open}
+          onClick={() => openAction(paymentAction.open)}
           size="small"
           fullWidth={true}
         >
@@ -116,7 +125,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
             color="primary"
             startIcon={<Payment />}
             disabled={!actionsAvailable || !!paymentBlock || !!knownOpen || evidence?.incomplete || evidence?.cancelled}
-            onClick={prepaymentAction.open}
+            onClick={() => openAction(prepaymentAction.open)}
             size="small"
             fullWidth={true}
           >
@@ -129,7 +138,7 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
               variant="contained"
               color="success"
               startIcon={<ThumbUp />}
-              onClick={receiptAction.open}
+              onClick={() => openAction(receiptAction.open)}
               disabled={!actionsAvailable || receiptAction.mutation.isPending}
               size="small"
               fullWidth={true}
@@ -146,9 +155,16 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
                 color="primary"
                 startIcon={<RateReview />}
                 disabled={!actionsAvailable}
-                onClick={() => setReviewDialogOpen(true)}
+                onClick={() => openAction(() => setReviewDialogOpen(true))}
                 size="small"
                 fullWidth={true}
+                sx={(theme) => ({
+                  [theme.breakpoints.up("md")]: {
+                    bgcolor: "transparent", color: "text.secondary", boxShadow: "none", border: "1px solid", borderColor: "divider",
+                    "&:hover": { bgcolor: "action.hover", boxShadow: "none" },
+                    "&.Mui-disabled": { bgcolor: "transparent", color: "action.disabled" },
+                  },
+                })}
               >
                 Оставить отзыв
               </Button>
@@ -157,13 +173,13 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
 
   return (
     <>
-      <Stack spacing={0.75}>
-        {returned && <PaymentReturnNotice reason={returned.reason} />}
-        {primaryAction}
-        {cancelMode === "reconcile" && <Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>}
-        {paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
-        {coveredPaymentStage && <Button disabled={retryPending} onClick={retry}>Обновить заказ</Button>}
-        {review.publishedHere && <Typography variant="caption">Отзыв оставлен</Typography>}
+      <Stack spacing={{ xs: 0.75, md: 0.5 }} sx={{ alignItems: { md: "flex-end" }, minWidth: 0 }}>
+        {!offPage && returned && <PaymentReturnNotice reason={returned.reason} />}
+        {!offPage && primaryAction}
+        {!offPage && cancelMode === "reconcile" && <Typography variant="caption">Для отмены требуется сверка данных заказа.</Typography>}
+        {!offPage && paymentBlock && <Typography variant="caption">{paymentBlock}</Typography>}
+        {!offPage && coveredPaymentStage && <Button disabled={retryPending} onClick={retry}>Обновить заказ</Button>}
+        {!offPage && review.publishedHere && <Typography variant="caption">Отзыв оставлен</Typography>}
         {review.isChecking && <Typography variant="caption" role="status">Проверяем состояние отзыва…</Typography>}
         {review.needsCheck && (
           <Button sx={{ minHeight: 44 }} onClick={() => void review.checkResult()}>
@@ -171,16 +187,16 @@ export const CustomerActions = ({ order, secondaryAction }: CustomerActionsProps
           </Button>
         )}
 
-        {(secondaryAction || canCancel) && (
+        {!offPage && (secondaryAction || canCancel) && (
           <Box>
-            <Stack direction="row" spacing={0.5} flexWrap="wrap" justifyContent="space-between">
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" justifyContent={{ xs: "space-between", md: "flex-end" }}>
               {canCancel && (
                 <Button
                   variant="text"
                   color="error"
                   startIcon={<Cancel />}
                   disabled={!knownOpen && !actionsAvailable}
-                  onClick={() => knownOpen?.id != null ? setViewCaseId(knownOpen.id) : setCancelConsent(cancellationSnapshot(order))}
+                  onClick={() => openAction(() => knownOpen?.id != null ? setViewCaseId(knownOpen.id) : setCancelConsent(cancellationSnapshot(order)))}
                   size="small"
                   sx={{ px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}
                 >

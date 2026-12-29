@@ -21,6 +21,9 @@ export type OrdersUserRole = "seller" | "customer";
 
 export type OrdersFilterId =
   | "all"
+  | "attention"
+  | "active"
+  | "confirmation"
   | "new"
   | "payment"
   | "paymentApproval"
@@ -38,35 +41,43 @@ export interface OrdersFilterOption {
   label: string;
 }
 
-export interface OrdersStatCounts {
-  attention: number;
-  active: number;
-  completed: number;
-  sellerConfirm: number;
-  sellerShipping: number;
-  customerShipping: number;
+export interface OrderListSignal {
+  openCase: boolean;
+  recovery: boolean;
+  pending: boolean;
+  blocked: boolean;
+  reviewAvailable: boolean;
+  operation: boolean;
+  caseAction: boolean;
 }
 
-const SELLER_FILTERS: readonly OrdersFilterOption[] = [
+export type OrderListSignals = Readonly<Record<number, OrderListSignal>>;
+export const ORDERS_PAGE_SIZE = 20;
+
+export const MAIN_ORDERS_FILTERS: readonly OrdersFilterOption[] = [
   { id: "all", label: "Все" },
+  { id: "attention", label: "Требуют действия" },
+  { id: "active", label: "Активные" },
+  { id: "completed", label: "Завершённые" },
+  { id: "cancelled", label: "Отменённые" },
+  { id: "disputed", label: "Спорные" },
+];
+
+const SELLER_FILTERS: readonly OrdersFilterOption[] = [
+  ...MAIN_ORDERS_FILTERS,
+  { id: "confirmation", label: "Нужно подтвердить" },
   { id: "new", label: "Новые" },
   { id: "payment", label: "Ожидают оплату" },
   { id: "paymentApproval", label: "На проверке оплаты" },
   { id: "assembling", label: "Собрать" },
   { id: "shipping", label: "В пути" },
-  { id: "completed", label: "Завершены" },
-  { id: "cancelled", label: "Отменены" },
-  { id: "disputed", label: "Спорные" },
 ];
 
 const CUSTOMER_FILTERS: readonly OrdersFilterOption[] = [
-  { id: "all", label: "Все" },
+  ...MAIN_ORDERS_FILTERS,
   { id: "payment", label: "К оплате" },
   { id: "processing", label: "В обработке" },
   { id: "shipping", label: "В пути" },
-  { id: "completed", label: "Завершены" },
-  { id: "cancelled", label: "Отменены" },
-  { id: "disputed", label: "Спорные" },
 ];
 
 const SELLER_FILTER_STATUSES: Record<
@@ -74,6 +85,9 @@ const SELLER_FILTER_STATUSES: Record<
   readonly OrderStatus[] | undefined
 > = {
   all: undefined,
+  attention: undefined,
+  active: undefined,
+  confirmation: ["BOOKED", "AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT_APPROVAL"],
   new: ORDER_NEW_STATUSES,
   payment: ORDER_PAYMENT_STATUSES,
   paymentApproval: ["AWAITING_PAYMENT_APPROVAL"],
@@ -90,6 +104,9 @@ const CUSTOMER_FILTER_STATUSES: Record<
   readonly OrderStatus[] | undefined
 > = {
   all: undefined,
+  attention: undefined,
+  active: undefined,
+  confirmation: ["BOOKED", "AWAITING_PREPAYMENT_APPROVAL", "AWAITING_PAYMENT_APPROVAL"],
   new: ORDER_NEW_STATUSES,
   payment: ORDER_PAYMENT_STATUSES,
   paymentApproval: ["AWAITING_PAYMENT_APPROVAL"],
@@ -123,9 +140,6 @@ export function getOrderActionHint(order: ListOrdersModel, role: OrdersUserRole)
   return getOrderStatusActionHint(order.actualStatus, role, hasOrderPrepayment(order));
 }
 
-export const formatOrderPrice = (order: ListOrdersModel) =>
-  getOrderPaymentBreakdown(order).totalLabel;
-
 export const formatOrderDate = (date: string) => {
   const timestamp = parseOrderDateTimestamp(date);
 
@@ -142,35 +156,16 @@ export const getOrderPeerLabel = (userRole: OrdersUserRole) =>
 export const getOrdersFilters = (userRole: OrdersUserRole) =>
   userRole === "seller" ? SELLER_FILTERS : CUSTOMER_FILTERS;
 
-export const getOrdersStatCounts = (
-  orders: readonly ListOrdersModel[],
-  userRole: OrdersUserRole,
-): OrdersStatCounts => ({
-  attention: orders.filter((order) =>
-    orderNeedsAttention(order.actualStatus, userRole),
-  ).length,
-  active: orders.filter((order) => isActiveOrderStatus(order.actualStatus))
-    .length,
-  completed: orders.filter((order) =>
-    ORDER_COMPLETED_STATUSES.includes(order.actualStatus),
-  ).length,
-  sellerConfirm: orders.filter((order) =>
-    ORDER_NEW_STATUSES.includes(order.actualStatus) ||
-    order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL" || order.actualStatus === "AWAITING_PAYMENT_APPROVAL",
-  ).length,
-  sellerShipping: orders.filter((order) =>
-    ORDER_ASSEMBLING_STATUSES.includes(order.actualStatus),
-  ).length,
-  customerShipping: orders.filter((order) =>
-    ORDER_SHIPPING_STATUSES.includes(order.actualStatus),
-  ).length,
-});
 
 export const filterOrdersByStatus = (
   orders: readonly ListOrdersModel[],
   filterId: OrdersFilterId,
   userRole: OrdersUserRole,
+  signals?: OrderListSignals,
 ) => {
+  if (filterId === "attention") return orders.filter(order => needsListAction(order, userRole, signals?.[order.orderId]));
+  if (filterId === "active") return orders.filter(order => isActiveOrderStatus(order.actualStatus));
+  if (filterId === "disputed") return orders.filter(order => ORDER_DISPUTED_STATUSES.includes(order.actualStatus) || signals?.[order.orderId]?.openCase);
   const statuses =
     userRole === "seller"
       ? SELLER_FILTER_STATUSES[filterId]
@@ -187,39 +182,33 @@ export const sortOrders = (
   orders: readonly ListOrdersModel[],
   sortId: OrdersSortId,
   userRole: OrdersUserRole,
+  signals?: OrderListSignals,
 ) => {
+  const priorities = sortId === "attention" ? new Map(orders.map(order => [order.orderId,
+    needsListAction(order, userRole, signals?.[order.orderId]) ? 0 : signals?.[order.orderId]?.openCase ? 1 : isActiveOrderStatus(order.actualStatus) ? 2 : 3])) : undefined;
+  const dates = new Map(orders.map(order => [order.orderId, parseOrderDateTimestamp(order.createdAt)]));
   return [...orders].sort((first, second) => {
-    if (sortId === "attention") {
-      const firstNeedsAttention = orderNeedsAttention(
-        first.actualStatus,
-        userRole,
-      );
-      const secondNeedsAttention = orderNeedsAttention(
-        second.actualStatus,
-        userRole,
-      );
-
-      if (firstNeedsAttention !== secondNeedsAttention) {
-        return firstNeedsAttention ? -1 : 1;
-      }
+    if (priorities) {
+      const difference = priorities.get(first.orderId)! - priorities.get(second.orderId)!;
+      if (difference) return difference;
     }
 
-    const firstCreatedAt = parseOrderDateTimestamp(first.createdAt);
-    const secondCreatedAt = parseOrderDateTimestamp(second.createdAt);
+    const firstCreatedAt = dates.get(first.orderId) ?? null;
+    const secondCreatedAt = dates.get(second.orderId) ?? null;
 
     if (firstCreatedAt === null || secondCreatedAt === null) {
       if (firstCreatedAt === secondCreatedAt) {
-        return 0;
+        return first.orderId - second.orderId;
       }
 
       return firstCreatedAt === null ? 1 : -1;
     }
 
     if (sortId === "oldest") {
-      return firstCreatedAt - secondCreatedAt;
+      return firstCreatedAt - secondCreatedAt || first.orderId - second.orderId;
     }
 
-    return secondCreatedAt - firstCreatedAt;
+    return secondCreatedAt - firstCreatedAt || first.orderId - second.orderId;
   });
 };
 
@@ -227,14 +216,27 @@ export const getOrdersFilterCount = (
   orders: readonly ListOrdersModel[],
   filterId: OrdersFilterId,
   userRole: OrdersUserRole,
-) => filterOrdersByStatus(orders, filterId, userRole).length;
+  signals?: OrderListSignals,
+) => filterOrdersByStatus(orders, filterId, userRole, signals).length;
 
-export const getAttentionOrders = (
-  orders: readonly ListOrdersModel[],
-  userRole: OrdersUserRole,
-) =>
-  sortOrders(
-    orders.filter((order) => orderNeedsAttention(order.actualStatus, userRole)),
-    "newest",
-    userRole,
-  );
+export function needsListAction(order: ListOrdersModel, role: OrdersUserRole, signal?: OrderListSignal) {
+  if (signal?.recovery) return true;
+  if (signal?.caseAction && !signal.pending) return true;
+  if (signal?.openCase || signal?.blocked || signal?.pending) return false;
+  if (role === "customer" && signal?.reviewAvailable) return true;
+  if (!orderNeedsAttention(order.actualStatus, role)) return false;
+  // A list observation without a scope snapshot is only a status hint.
+  if (!signal) return true;
+  const calculation = getOrderPaymentBreakdown(order);
+  if (role === "customer" && order.actualStatus === "AWAITING_PAYMENT") return calculation.fullyCovered || !calculation.paymentBlock;
+  if (role === "customer" && order.actualStatus === "AWAITING_PREPAYMENT") return calculation.fullyCovered || !calculation.prepaymentSubmitBlock;
+  if (role === "seller" && (order.actualStatus === "AWAITING_PAYMENT_APPROVAL" || order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL")) return !!order.calculation?.known;
+  return true;
+}
+
+export function getOrdersPage(orders: readonly ListOrdersModel[], requestedPage: number) {
+  const pageCount = Math.max(1, Math.ceil(orders.length / ORDERS_PAGE_SIZE));
+  const page = Math.max(1, Math.min(requestedPage, pageCount));
+  const start = (page - 1) * ORDERS_PAGE_SIZE;
+  return { page, pageCount, orders: orders.slice(start, start + ORDERS_PAGE_SIZE) };
+}

@@ -12,13 +12,13 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: desktop cancel
   ];
   state[role === "purchase" ? "customerOrders" : "sellerOrders"] = orders;
   await page.goto(`/dashboard/${role}`);
-  const desktop = page.getByTestId("desktop-orders");
+  const desktop = page.getByTestId("orders-list");
   await expect(desktop.getByText("Отменён", { exact: true }).first()).toBeVisible();
   await expect(desktop.getByText("Спор решён в пользу покупателя", { exact: true }).first()).toBeVisible();
   await expect(desktop.getByText("На рассмотрении", { exact: true }).first()).toBeVisible();
   await expect(desktop.getByText("Этапы появятся после оплаты", { exact: true })).toHaveCount(0);
   await expect(desktop.getByRole("button", { name: /Отменить|Подтвердить|Отправить/ })).toHaveCount(0);
-  await desktop.getByRole("button", { name: /Отменены/ }).click();
+  await desktop.getByRole("button", { name: /Отменённые/ }).click();
   await expect(desktop.getByText("Спор решён в пользу покупателя", { exact: true })).toHaveCount(0);
   await desktop.getByRole("button", { name: /Подробнее/ }).click();
   const history = page.getByTestId("order-history");

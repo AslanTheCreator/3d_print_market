@@ -1,111 +1,83 @@
 "use client";
 
-import React from "react";
+import { useState } from "react";
+import { TuneRounded } from "@mui/icons-material";
 import {
-  Box,
-  Button,
-  Chip,
-  MenuItem,
-  Stack,
-  TextField,
+  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
+  FormControlLabel, FormLabel, MenuItem, Radio, RadioGroup, Stack, TextField, Typography,
 } from "@mui/material";
-import type {
-  OrdersFilterId,
-  OrdersFilterOption,
-  OrdersSortId,
-} from "../model/dashboardOrders";
+import { MAIN_ORDERS_FILTERS, type OrdersFilterId, type OrdersFilterOption, type OrdersSortId } from "../model/dashboardOrders";
 
 interface OrdersControlsProps {
   filters: readonly OrdersFilterOption[];
   filterCounts: Record<OrdersFilterId, number>;
   activeFilter: OrdersFilterId;
-  onFilterChange: (filterId: OrdersFilterId) => void;
   sort: OrdersSortId;
-  onSortChange: (sortId: OrdersSortId) => void;
+  resultCount: number;
+  onChange: (filter: OrdersFilterId, sort: OrdersSortId) => void;
 }
 
-export const OrdersControls = ({
-  filters,
-  filterCounts,
-  activeFilter,
-  onFilterChange,
-  sort,
-  onSortChange,
-}: OrdersControlsProps) => {
+const sorts: readonly { id: OrdersSortId; label: string }[] = [
+  { id: "attention", label: "Сначала важные" },
+  { id: "newest", label: "Сначала новые" },
+  { id: "oldest", label: "Сначала старые" },
+];
+
+export const OrdersControls = ({ filters, filterCounts, activeFilter, sort, resultCount, onChange }: OrdersControlsProps) => {
+  const [open, setOpen] = useState(false);
+  const [draftFilter, setDraftFilter] = useState(activeFilter);
+  const [draftSort, setDraftSort] = useState(sort);
+  const extraFilter = !MAIN_ORDERS_FILTERS.some(filter => filter.id === activeFilter);
+
   return (
-    <Stack
-      direction={{ xs: "column", md: "row" }}
-      spacing={1.5}
-      alignItems={{ xs: "stretch", md: "center" }}
-      justifyContent="space-between"
-    >
-      <Box
-        sx={{
-          display: "flex",
-          gap: 1,
-          overflowX: "auto",
-          pb: 0.5,
-          minWidth: 0,
-          flexGrow: 1,
-        }}
-      >
-        {filters.map((filter) => {
-          const isActive = filter.id === activeFilter;
-          const count = filterCounts[filter.id];
-
-          return (
-            <Button
-              key={filter.id}
-              variant={isActive ? "contained" : "outlined"}
-              color={isActive ? "primary" : "inherit"}
-              onClick={() => onFilterChange(filter.id)}
-              size="small"
-              sx={{
-                flexShrink: 0,
-                borderRadius: 1.5,
-                textTransform: "none",
-                fontWeight: 600,
-              }}
-            >
-              <Stack direction="row" spacing={0.75} alignItems="center">
-                <span>{filter.label}</span>
-                {count > 0 && (
-                  <Chip
-                    label={count}
-                    size="small"
-                    color={isActive ? "default" : "primary"}
-                    sx={{
-                      height: 18,
-                      minWidth: 18,
-                      fontSize: "0.68rem",
-                      fontWeight: 700,
-                    }}
-                  />
-                )}
-              </Stack>
-            </Button>
-          );
-        })}
+    <Stack spacing={1}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+        {MAIN_ORDERS_FILTERS.map(({ id, label }) => (
+          <Button key={id} size="small" variant={id === activeFilter ? "contained" : "outlined"}
+            aria-label={`${label} ${filterCounts[id]}`} aria-pressed={id === activeFilter} onClick={() => onChange(id, sort)}
+            sx={{ minHeight: 44, minWidth: 44, px: 1, gap: 0.75, textTransform: "none" }}>
+            {label}<Box component="span" sx={{ fontSize: "0.75rem", fontWeight: 700 }}>{filterCounts[id]}</Box>
+          </Button>
+        ))}
+        <Button variant={extraFilter ? "contained" : "outlined"} aria-label="Фильтры и сортировка"
+          aria-haspopup="dialog" onClick={() => { setDraftFilter(activeFilter); setDraftSort(sort); setOpen(true); }}
+          startIcon={<TuneRounded />} sx={{ minHeight: 44, textTransform: "none" }}>
+          {extraFilter ? filters.find(filter => filter.id === activeFilter)?.label : "Ещё фильтры"}
+        </Button>
       </Box>
-
-      <TextField
-        select
-        label="Сортировка заказов"
-        value={sort}
-        onChange={(event) => onSortChange(event.target.value as OrdersSortId)}
-        size="small"
-        sx={{
-          width: { xs: "100%", sm: 220 },
-          flexShrink: 0,
-          "& .MuiSelect-select": {
-            pr: 4,
-          },
-        }}
-      >
-        <MenuItem value="attention">Сначала важные</MenuItem>
-        <MenuItem value="newest">Сначала новые</MenuItem>
-        <MenuItem value="oldest">Сначала старые</MenuItem>
-      </TextField>
+      <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center" justifyContent="space-between">
+        <Typography color="text.secondary" variant="body2" role="status">Найдено заказов: {resultCount}</Typography>
+        <TextField select label="Сортировка заказов" value={sort}
+          onChange={event => onChange(activeFilter, event.target.value as OrdersSortId)} size="small"
+          sx={{ width: { xs: "100%", sm: 220 }, "& .MuiInputBase-root": { minHeight: 44 } }}>
+          {sorts.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
+        </TextField>
+      </Stack>
+      {open && <Dialog open onClose={() => setOpen(false)} aria-labelledby="orders-filters-title" fullWidth maxWidth="xs">
+        <DialogTitle id="orders-filters-title">Фильтры и сортировка</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <FormControl>
+              <FormLabel id="orders-filter-label">Статус заказа</FormLabel>
+              <RadioGroup aria-labelledby="orders-filter-label" value={draftFilter} onChange={(_, value) => setDraftFilter(value as OrdersFilterId)}>
+                {filters.map(item => <FormControlLabel key={item.id} value={item.id} control={<Radio />}
+                  label={`${item.label} (${filterCounts[item.id]})`} sx={{ minHeight: 44 }} />)}
+              </RadioGroup>
+            </FormControl>
+            <FormControl>
+              <FormLabel id="orders-sort-label">Сортировка заказов</FormLabel>
+              <RadioGroup aria-labelledby="orders-sort-label" value={draftSort} onChange={(_, value) => setDraftSort(value as OrdersSortId)}>
+                {sorts.map(item => <FormControlLabel key={item.id} value={item.id} control={<Radio />} label={item.label} sx={{ minHeight: 44 }} />)}
+              </RadioGroup>
+            </FormControl>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ flexWrap: "wrap", "& .MuiButton-root": { minHeight: 44 } }}>
+          <Button onClick={() => { setDraftFilter("all"); setDraftSort("attention"); }}>Сбросить</Button>
+          <Button onClick={() => setOpen(false)}>Закрыть</Button>
+          <Button variant="contained" onClick={() => { onChange(draftFilter, draftSort); setOpen(false); }}>Применить</Button>
+        </DialogActions>
+      </Dialog>}
     </Stack>
   );
 };

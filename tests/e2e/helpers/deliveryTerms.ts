@@ -7,7 +7,7 @@ export async function openSeller(page: Page, baseURL: string | undefined, order 
   state.sellerOrders.push(order);
   await configure?.();
   await page.goto("/dashboard/sales");
-  const list = page.locator('[data-testid="desktop-orders"]:visible, [data-testid="mobile-orders"]:visible');
+  const list = page.getByTestId("orders-list");
   await list.getByRole("button", { name: "Подробнее о заказе №43" }).first().click();
   await page.getByRole("button", { name: "Изменить условия доставки" }).click();
   await expect(page.getByLabel("Адрес или ПВЗ")).toHaveValue(order.deliveryAddress);

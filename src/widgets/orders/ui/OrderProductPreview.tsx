@@ -1,6 +1,7 @@
 "use client";
 
 import { Box, Chip, Stack, Typography } from "@mui/material";
+import type { ReactNode } from "react";
 import {
   getOrderReviewState,
   OrderProductThumbnail,
@@ -19,6 +20,7 @@ interface OrderProductPreviewProps {
   showOrderId?: boolean;
   nameLines?: 2 | "all";
   zoomable?: boolean;
+  summary?: ReactNode;
 }
 
 export const OrderProductPreview = ({
@@ -29,12 +31,20 @@ export const OrderProductPreview = ({
   showOrderId = true,
   nameLines,
   zoomable,
+  summary,
 }: OrderProductPreviewProps) => {
   const categoryName = order.product.categories?.[0]?.name ?? "Без категории";
   const quantity = order.product.count;
 
   return (
-    <Stack direction="row" spacing={1.5} alignItems="center" minWidth={0}>
+    <Stack direction="row" spacing={summary ? 0 : 1.5} alignItems="center" minWidth={0}
+      sx={summary ? {
+        display: "grid",
+        gridTemplateColumns: "auto minmax(0, 1fr)",
+        columnGap: 1.5,
+        rowGap: { xs: 0.75, md: 0.25 },
+        "& > :first-child": { gridRow: { md: "1 / span 2" } },
+      } : undefined}>
       <OrderProductThumbnail image={order.product.image?.[0]} name={order.product.name} size={imageSize} zoomable={zoomable} />
 
       <Box minWidth={0}>
@@ -103,6 +113,7 @@ export const OrderProductPreview = ({
           )}
         </Stack>
       </Box>
+      {summary && <Box sx={{ gridColumn: { xs: "1 / -1", md: "2" }, minWidth: 0 }}>{summary}</Box>}
     </Stack>
   );
 };

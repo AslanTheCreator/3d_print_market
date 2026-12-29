@@ -19,12 +19,11 @@ for (const [role, width] of [["purchase", 1280], ["sales", 393]] as const) {
     });
     state[role === "purchase" ? "customerOrders" : "sellerOrders"].push(snapshot);
     await page.goto(`/dashboard/${role}`);
-    const list = page.getByTestId(width === 393 ? "mobile-orders" : "desktop-orders");
-    await expect(list.getByText("Служба доставки: Яндекс", { exact: true }).first()).toBeVisible();
-    await expect(list.getByText("Точный адрес ПВЗ №404", { exact: true }).first()).toBeVisible();
-    await expect(list.getByText("Стоимость доставки уточнит продавец", { exact: true }).first()).toBeVisible();
+    const list = page.getByTestId("orders-list");
+    await expect(list.getByText("Точный адрес ПВЗ №404", { exact: true })).toHaveCount(0);
     await list.getByRole("button", { name: "Подробнее о заказе №404" }).first().click();
     const detail = page.getByRole("dialog");
+    await expect(detail.getByTestId("order-delivery")).toContainText("Служба доставки: Яндекс");
     await expect(detail.getByTestId("order-delivery")).toContainText("Точный адрес ПВЗ №404");
     await expect(detail.getByTestId("order-delivery")).not.toContainText("Старый адрес");
     await expect(detail.getByTestId("order-payment-breakdown")).toContainText("Стоимость доставки уточнит продавец");
@@ -46,22 +45,22 @@ for (const role of ["purchase", "sales"] as const) {
     state[role === "purchase" ? "customerOrders" : "sellerOrders"] = orders;
 
     await page.goto(`/dashboard/${role}`);
-    const active = page.getByText(role === "purchase" ? "Активные" : "Активные продажи", { exact: true });
-    await expect(active.locator("..").getByText("3", { exact: true })).toBeVisible();
-    const list = page.getByText(role === "purchase" ? "Все покупки" : "Все продажи", { exact: true }).locator("..");
+    const list = page.getByTestId("orders-list");
+    await expect(list.getByRole("button", { name: /Активные 3/ })).toBeVisible();
     const detailButton = (orderId: number) => list.getByRole("button", { name: `Подробнее о заказе №${orderId}`, exact: true });
     await expect(detailButton(403)).toBeVisible();
     await expect(detailButton(404)).toBeVisible();
     if (role === "sales") {
-      await expect(detailButton(403).locator("../..").getByRole("button", { name: "Отправить товар", exact: true })).toBeVisible();
+      await expect(list.getByRole("article", { name: "Заказ №403", exact: true }).getByRole("button", { name: "Отправить товар", exact: true })).toBeVisible();
     }
-    await page.getByRole("button", { name: role === "purchase" ? /В обработке/ : /На проверке оплаты/ }).click();
+    await list.getByRole("button", { name: "Фильтры и сортировка" }).click();
+    await page.getByRole("radio", { name: role === "purchase" ? /В обработке/ : /На проверке оплаты/ }).check();
+    await page.getByRole("button", { name: "Применить", exact: true }).click();
     await expect(detailButton(404)).toHaveCount(0);
     for (const orderId of [401, 402]) {
-      const card = detailButton(orderId).locator("../../..");
+      const card = list.getByRole("article", { name: `Заказ №${orderId}`, exact: true });
       await expect(card.getByText(label, { exact: true })).toBeVisible();
-      await expect(card.locator('[aria-current="step"]')).toHaveText("Проверка оплаты");
-      await expect(card.getByText("Сборка", { exact: true })).not.toHaveAttribute("aria-current", "step");
+      await expect(card.locator('[aria-current="step"]')).toHaveCount(0);
       await expect(card.getByRole("button")).toHaveCount(role === "sales" ? 2 : 1);
       if (role === "sales") await expect(card.getByRole("button", { name: "Проверить оплату" })).toBeDisabled();
     }

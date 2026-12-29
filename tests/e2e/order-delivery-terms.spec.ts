@@ -68,7 +68,7 @@ for (const failure of ["потерян ответ", "неверный ID"]) test
   await page.getByRole("button", {name:"Сохранить условия"}).dblclick({force:true});
   await expect.poll(() => puts).toBe(1);
   await page.getByRole("button", {name:"Закрыть детали заказа"}).click();
-  await page.getByTestId("desktop-orders").getByRole("button", {name:"Подробнее о заказе №43"}).first().click();
+  await page.getByTestId("orders-list").getByRole("button", {name:"Подробнее о заказе №43"}).first().click();
   await expect(page.getByRole("button", {name:"Изменить условия доставки"})).toBeDisabled();
   release();
   await expect(page.getByText(/Результат изменения неизвестен/)).toBeVisible();
@@ -194,7 +194,7 @@ test("попытка A с потерянным ответом не блокир�
   await page.getByRole("button",{name:"Войти",exact:true}).click();
   await expect(page).not.toHaveURL(/\/auth\/login/);
   if (!new URL(page.url()).pathname.endsWith("/dashboard/sales")) await page.goto("/dashboard/sales");
-  await page.getByTestId("desktop-orders").getByRole("button",{name:"Подробнее о заказе №43"}).first().click();
+  await page.getByTestId("orders-list").getByRole("button",{name:"Подробнее о заказе №43"}).first().click();
   await page.getByRole("button",{name:"Изменить условия доставки"}).click();
   await expect(page.getByLabel("Адрес или ПВЗ")).toHaveValue("Заказ другого продавца");
   await expect(page.getByLabel("Причина изменения")).toHaveValue("");

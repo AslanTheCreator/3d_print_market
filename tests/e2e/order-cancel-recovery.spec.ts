@@ -11,7 +11,7 @@ const expectRecovery = async (dialog: Locator) => {
   await submit.dispatchEvent("click");
 };
 
-for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellation + GET BOOKED survives ${role === "purchase" ? "filter remount" : "another cancellation button"}`, async ({ page, baseURL }) => {
+for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellation + GET BOOKED survives ${role === "purchase" ? "filter change" : "reopening the unique cancellation action"}`, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
   const orders = [buyerOrderFixture(1, "BOOKED", 1)];
@@ -23,7 +23,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellat
     return route.abort("connectionfailed");
   });
   await page.goto(`/dashboard/${role}`);
-  const desktop = page.getByTestId("desktop-orders");
+  const desktop = page.getByTestId("orders-list");
   const buttons = desktop.getByRole("button", { name: "Отменить", exact: true });
   await buttons.first().click();
   const dialog = page.getByRole("dialog");
@@ -36,13 +36,13 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellat
   await dialog.getByRole("button", { name: "Закрыть окно отмены заказа", exact: true }).click();
   await expect(dialog).toBeHidden();
   if (role === "purchase") {
-    await desktop.getByRole("button", { name: /Завершены/ }).click();
+    await desktop.getByRole("button", { name: /Завершённые/ }).click();
     await expect(buttons).toHaveCount(0);
     await desktop.getByRole("button", { name: /^Все/ }).click();
     await buttons.first().click();
   } else {
-    await expect(buttons).toHaveCount(2);
-    await buttons.nth(1).click();
+    await expect(buttons).toHaveCount(1);
+    await buttons.first().click();
   }
   await expectRecovery(dialog);
   await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();
@@ -54,7 +54,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: lost cancellat
   expect(writes).toBe(1);
 });
 
-test("pending cancellation survives form unmount, blocks the replacement, and settles after the lost response", async ({ page, baseURL }) => {
+test("pending cancellation retains the form through a filter change and settles after the lost response", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
   state.customerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
@@ -67,7 +67,7 @@ test("pending cancellation survives form unmount, blocks the replacement, and se
     await route.abort("connectionfailed");
   });
   await page.goto("/dashboard/purchase");
-  const desktop = page.getByTestId("desktop-orders");
+  const desktop = page.getByTestId("orders-list");
   await desktop.getByRole("button", { name: "Отменить", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Причина отмены").fill("Сохранённая причина");
@@ -75,11 +75,12 @@ test("pending cancellation survives form unmount, blocks the replacement, and se
   await dialog.getByRole("button", { name: "Отменить заказ", exact: true }).click();
   try {
     await expect.poll(() => writes).toBe(1);
-    // Вынужденный unmount владельца диалога при ещё выполняющемся POST.
-    await desktop.getByRole("button", { name: /Завершены/, includeHidden: true }).evaluate(button => (button as HTMLButtonElement).click());
-    await expect(dialog).toBeHidden();
-    await desktop.getByRole("button", { name: /^Все/ }).click();
-    await desktop.getByRole("button", { name: "Отменить", exact: true }).click();
+    // Уход строки из выдачи при ещё выполняющемся POST не закрывает диалог.
+    await desktop.getByRole("button", { name: /Завершённые/, includeHidden: true }).evaluate(button => (button as HTMLButtonElement).click());
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Причина отмены")).toHaveValue("Сохранённая причина");
+    await expect(desktop.getByTestId("order-card")).toHaveCount(0);
+    await desktop.getByRole("button", { name: /^Все/, includeHidden: true }).evaluate(button => (button as HTMLButtonElement).click());
     await expect(dialog.getByRole("button", { name: "Отмена...", exact: true })).toBeDisabled();
   } finally { release(); }
   await expectRecovery(dialog);
@@ -181,7 +182,7 @@ test("accepted cancellation still blocks a stale BOOKED form after filter remoun
     writes++; return fulfillJson(route, 1);
   });
   await page.goto("/dashboard/purchase");
-  const desktop = page.getByTestId("desktop-orders");
+  const desktop = page.getByTestId("orders-list");
   await desktop.getByRole("button", { name: "Отменить", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Причина отмены").fill("Принятая отмена");
@@ -189,7 +190,7 @@ test("accepted cancellation still blocks a stale BOOKED form after filter remoun
   await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await desktop.getByRole("button", { name: /Завершены/ }).click();
+  await desktop.getByRole("button", { name: /Завершённые/ }).click();
   await desktop.getByRole("button", { name: /^Все/ }).click();
   await desktop.getByRole("button", { name: "Отменить", exact: true }).click();
   await expect(dialog.getByText(/Результат отмены не подтверждён/)).toBeVisible();
@@ -200,7 +201,7 @@ test("accepted cancellation still blocks a stale BOOKED form after filter remoun
   expect(writes).toBe(1);
 });
 
-test("confirmed refusal preserves input across another seller button and allows explicit retry after GET BOOKED", async ({ page, baseURL }) => {
+test("confirmed refusal preserves input on reopening and allows explicit retry after GET BOOKED", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
   state.sellerOrders = [buyerOrderFixture(1, "BOOKED", 1)];
@@ -215,7 +216,7 @@ test("confirmed refusal preserves input across another seller button and allows 
     return fulfillJson(route, 1);
   });
   await page.goto("/dashboard/sales");
-  const buttons = page.getByTestId("desktop-orders").getByRole("button", { name: "Отменить", exact: true });
+  const buttons = page.getByTestId("orders-list").getByRole("button", { name: "Отменить", exact: true });
   await buttons.first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Причина отмены").fill("Подтверждённый отказ");
@@ -225,8 +226,9 @@ test("confirmed refusal preserves input across another seller button and allows 
   await expect(dialog).toBeHidden();
   state.ordersStatus = 200;
   await page.getByRole("button", { name: "Повторить", exact: true }).click();
-  await expect(buttons.nth(1)).toBeEnabled();
-  await buttons.nth(1).click();
+  await expect(buttons).toHaveCount(1);
+  await expect(buttons.first()).toBeEnabled();
+  await buttons.first().click();
   await expect(dialog.getByLabel("Причина отмены")).toHaveValue("Подтверждённый отказ");
   await expect(dialog.getByRole("button", { name: "Отменить заказ", exact: true })).toBeDisabled();
   await dialog.getByRole("button", { name: "Проверить результат", exact: true }).click();

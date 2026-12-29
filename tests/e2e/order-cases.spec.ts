@@ -93,7 +93,7 @@ for (const width of [1280, 393]) test(`C01-A seller shipment control and informa
   await page.goto("/dashboard/sales");
   await expect(page.getByRole("button", { name: "Подробнее о заказе №41", exact: true }).first()).toBeVisible();
   expect([reads, terms]).toEqual([0, 0]);
-  const view = width === 393 ? page.getByTestId("mobile-orders") : page.getByTestId("desktop-orders");
+  const view = page.getByTestId("orders-list");
   await view.getByRole("button", { name: "Отправить товар", exact: true }).first().click();
   const shipping = page.getByRole("dialog");
   await shipping.getByLabel("Ссылка для отслеживания").fill("https://example.test/track/41");
@@ -155,7 +155,7 @@ for (const width of [1280, 393]) test(`C01-A buyer return history and open case 
   expect(imageReads).not.toContain("55,66");
   expect([termsReads, caseReads]).toEqual([1, 1]);
   await close(page);
-  const view = width === 393 ? page.getByTestId("mobile-orders") : page.getByTestId("desktop-orders");
+  const view = page.getByTestId("orders-list");
   await expect(view.getByRole("button", { name: "Загрузить новый чек" }).first()).toBeVisible();
   events.push({ id: 3, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":2,"imageId":77}' },
     { id: 4, actor_id: 10, kind: "PAYMENT_APPROVED", payload: '{"request":{"expectedVersion":3},"imageId":77,"confirmedPaidAmount":"4500.00"}' });

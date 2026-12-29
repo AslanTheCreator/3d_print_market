@@ -56,13 +56,13 @@ test("header reads core only and order image retry reuses the core cache", async
   expect(state.metadata).toEqual([]);
   await page.locator('a[href="/dashboard"]:visible').first().click();
   await page.locator('a[href="/dashboard/purchase"]:visible').first().click();
-  await expect(page.getByTestId("desktop-orders").getByText("Товар Stage 15").first()).toBeVisible();
+  await expect(page.getByTestId("orders-list").getByText("Товар Stage 15").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Повторить загрузку изображений" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Нет фото" }).first()).toBeVisible();
   const reads = state.reads["/order/customer"];
   state.imageStatus = 200;
   await page.getByRole("button", { name: "Повторить загрузку изображений" }).click();
-  await expect(page.getByTestId("desktop-orders").getByRole("img", { name: "Товар Stage 15" }).first()).toBeVisible();
+  await expect(page.getByTestId("orders-list").getByRole("img", { name: "Товар Stage 15" }).first()).toBeVisible();
   expect(state.reads["/order/customer"]).toBe(reads);
   expect(reads).toBe(1);
 });

@@ -67,22 +67,19 @@ for (const width of [393, 1280]) {
   });
 }
 
-test("warning summaries in purchases and sales use amber accents with readable counts", async ({ page, baseURL }, testInfo) => {
+test("order attention filters show readable counts and a distinct active state", async ({ page, baseURL }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const state = await setupMobileAccount(page, baseURL);
   state.customerOrders = [orderFixture(1, "ON_THE_WAY", 1)];
   state.sellerOrders = [orderFixture(2, "ASSEMBLING", 1)];
-  for (const [path, label] of [["purchase", "В пути"], ["sales", "К отправке"]]) {
+  for (const path of ["purchase", "sales"]) {
     await page.goto(`/dashboard/${path}`);
-    const summary = page.getByTestId("desktop-orders").locator(".MuiPaper-root")
-      .filter({ has: page.locator("p", { hasText: new RegExp(`^${label}$`) }) });
-    await expect(summary).toHaveCount(1);
-    const count = summary.getByRole("heading", { name: "1", exact: true });
-    await expectReadable(count);
-    expect((await renderedColors(count)).foreground).toEqual([33, 33, 33]);
-    const icon = summary.locator("svg");
-    expect((await renderedColors(icon)).background).toEqual([255, 176, 32]);
-    await expectReadable(icon);
+    const filter = page.getByTestId("orders-list").getByRole("button", { name: /Требуют действия 1/ });
+    await expect(filter).toBeVisible();
+    await expectReadable(filter);
+    await filter.click();
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+    await expectReadable(filter);
     await page.screenshot({ path: testInfo.outputPath(`warning-${path}.png`) });
   }
 });

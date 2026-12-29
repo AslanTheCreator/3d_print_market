@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useLayoutEffect, useState } from "react";
 import { Button, Stack, Box } from "@mui/material";
 import { CheckCircle, LocalShipping, Cancel } from "@mui/icons-material";
 import { ListOrdersModel, getSellerOrderActionFlags, promoCancellationMode, useOrderCaseEvidence } from "@/entities/order";
@@ -20,13 +20,16 @@ import { useOrderActionsRecovery } from "../model/orderActionsContext";
 interface SellerActionsProps {
   order: ListOrdersModel;
   secondaryAction?: React.ReactNode;
+  offPage?: boolean;
+  onActivityChange?: (active: boolean) => void;
 }
 
-export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) => {
+export const SellerActions = ({ order, secondaryAction, offPage = false, onActivityChange }: SellerActionsProps) => {
   const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
   const { actionsAvailable, retry, retryPending } = useOrderActionsRecovery(order.orderId);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [viewCaseId, setViewCaseId] = useState<number | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const evidence = useOrderCaseEvidence(order.orderId);
   const knownOpen = evidence?.open[0]?.orderCase;
   const conflicts = !!knownOpen || !!evidence?.incomplete || !!evidence?.cancelled;
@@ -37,6 +40,16 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
   const confirmationAction = useOrderConfirmationAction();
   const confirmationMounted = useRetainedMount(confirmationAction.isOpen);
   const shippingMounted = useRetainedMount(shippingDialogOpen);
+  const active = confirmationAction.isOpen || shippingDialogOpen || cancelDialogOpen || viewCaseId !== null || reviewOpen;
+  useLayoutEffect(() => { onActivityChange?.(active); }, [active, onActivityChange]);
+  const openAction = (open: () => void) => {
+    onActivityChange?.(true);
+    open();
+  };
+  const onReviewOpen = useCallback((open: boolean) => {
+    if (open) onActivityChange?.(true);
+    setReviewOpen(open);
+  }, [onActivityChange]);
   const isPreorder = order.product.availability === "PREORDER";
   const { canConfirmOrder, canShipOrder, canCancel: canCancelBooking } =
     getSellerOrderActionFlags(order.actualStatus);
@@ -49,7 +62,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
           variant="contained"
           color="primary"
           startIcon={<CheckCircle />}
-          onClick={confirmationAction.open}
+          onClick={() => openAction(confirmationAction.open)}
           disabled={!actionsAvailable || confirmationAction.mutation.isPending}
           size="small"
           fullWidth={true}
@@ -68,7 +81,7 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
             color="secondary"
             startIcon={<LocalShipping />}
             disabled={!actionsAvailable}
-            onClick={() => setShippingDialogOpen(true)}
+            onClick={() => openAction(() => setShippingDialogOpen(true))}
             size="small"
             fullWidth={true}
           >
@@ -79,20 +92,22 @@ export const SellerActions = ({ order, secondaryAction }: SellerActionsProps) =>
 
   return (
     <>
-      <Stack spacing={0.75}>
-        {!conflicts && primaryAction}
-        <SellerPaymentReview order={order} available={actionsAvailable && !conflicts} blockedByCase={conflicts} />
-        {knownOpen?.id != null && <Button variant="outlined" color="warning" sx={{ minHeight: 44 }}
-          onClick={() => setViewCaseId(knownOpen.id!)}>{knownOpen.kind === "CANCELLATION_REQUEST" ? "Запрос отмены открыт" : "Открытое обращение"}</Button>}
+      <Stack spacing={{ xs: 0.75, md: 0.5 }} sx={{ alignItems: { md: "flex-end" }, minWidth: 0 }}>
+        {!offPage && !conflicts && primaryAction}
+        <SellerPaymentReview order={order} available={actionsAvailable && !conflicts} blockedByCase={conflicts} onOpen={onReviewOpen} offPage={offPage} />
+        {offPage && order.actualStatus === "BOOKED" && !order.promotion && !promoAction.hasPromoState && cancelAction.requiresCheck && !cancelDialogOpen &&
+          <Button disabled={cancelAction.isPending} onClick={() => void cancelAction.checkResult()}>Проверить результат отмены</Button>}
+        {!offPage && knownOpen?.id != null && <Button variant="outlined" color="warning" sx={{ minHeight: 44 }}
+          onClick={() => openAction(() => setViewCaseId(knownOpen.id!))}>{knownOpen.kind === "CANCELLATION_REQUEST" ? "Запрос отмены открыт" : "Открытое обращение"}</Button>}
 
-        {(secondaryAction || canCancel) && (
-          <Box sx={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
+        {!offPage && (secondaryAction || canCancel) && (
+          <Box sx={{ display: "flex", justifyContent: { xs: "space-between", md: "flex-end" }, flexWrap: "wrap", gap: { md: 0.5 } }}>
             {canCancel && !conflicts && <Button
               variant="text"
               color="error"
               startIcon={<Cancel />}
               disabled={!actionsAvailable || cancelBlocked}
-              onClick={() => { if (!cancelBlocked) setCancelDialogOpen(true); }}
+              onClick={() => { if (!cancelBlocked) openAction(() => setCancelDialogOpen(true)); }}
               size="small"
               sx={{ px: 0.5, ...(secondaryAction && { color: "text.secondary" }) }}
             >

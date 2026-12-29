@@ -35,7 +35,7 @@ for (const width of [1280, 393]) {
 
     await page.goto("/dashboard/purchase");
     const leaveReview = page.getByRole("button", { name: "Оставить отзыв", exact: true });
-    const orders = page.getByTestId(width === 393 ? "mobile-orders" : "desktop-orders");
+    const orders = page.getByTestId("orders-list");
     const published = orders.getByText("Отзыв оставлен", { exact: true });
     await leaveReview.click();
     const dialog = page.getByRole("dialog");
@@ -290,7 +290,7 @@ test("seller and admin see a published review without a buyer action", async ({ 
   const sellerOrder = { ...orderFixture(1, "FAILED", 1), reviewId: 702, canLeaveReview: false };
   seller.sellerOrders = [sellerOrder];
   await page.goto("/dashboard/sales");
-  await expect(page.getByTestId("desktop-orders").getByText("Отзыв оставлен", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("orders-list").getByText("Отзыв оставлен", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Оставить отзыв" })).toHaveCount(0);
 
   const admin = await setupAdmin(page, baseURL);

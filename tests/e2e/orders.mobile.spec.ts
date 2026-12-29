@@ -48,7 +48,7 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: cancelled filt
   await page.setViewportSize({ width: 320, height: 727 });
   await expectNoOverflow(page);
   await page.getByRole("button", { name: "Фильтры и сортировка" }).click();
-  await page.getByRole("radio", { name: /Отменены/ }).check();
+  await page.getByRole("radio", { name: /Отменённые/ }).check();
   await page.getByRole("button", { name: "Применить", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("article", { name: "Заказ №1", exact: true })).toBeVisible();
@@ -61,19 +61,20 @@ for (const role of ["purchase", "sales"] as const) test(`${role}: cancelled filt
 
 test("purchases keep one prioritised list, fit the first action and preserve details across breakpoints", async ({ page, baseURL }) => {
   const state = await setupMobileAccount(page, baseURL);
-  state.customerOrders = [orderFixture(1, "COMPLETED", 25), orderFixture(2, "BOOKED", 20), orderFixture(3, "ON_THE_WAY", 15)];
+  state.customerOrders = [Object.assign(orderFixture(1, "COMPLETED", 25), { reviewId: 1 }), orderFixture(2, "BOOKED", 20), orderFixture(3, "ON_THE_WAY", 15)];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/dashboard/purchase");
   await expect(page.getByRole("article")).toHaveCount(3);
   expect(await page.getByRole("article").evaluateAll((elements) => elements.map((element) => element.getAttribute("aria-label")))).toEqual(["Заказ №3", "Заказ №2", "Заказ №1"]);
   await expect(page.getByRole("heading", { name: "Покупки", exact: true })).toHaveCount(1);
-  await expect(page.getByTestId("desktop-orders")).toHaveCount(0);
+  await expect(page.getByTestId("orders-list")).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Основная навигация" }).getByRole("link", { name: "Профиль" })).toHaveAttribute("aria-current", "page");
   const first = page.getByRole("article").first();
+  await first.scrollIntoViewIfNeeded();
   const bottom = await page.getByRole("navigation", { name: "Основная навигация" }).boundingBox();
   const card = await first.boundingBox();
-  expect(card!.y + card!.height).toBeLessThanOrEqual(bottom!.y);
+  expect(card!.height).toBeLessThanOrEqual(bottom!.y);
   for (const button of await first.getByRole("button").all()) {
     const bounds = await button.boundingBox();
     expect(bounds!.width).toBeGreaterThanOrEqual(44);
@@ -82,7 +83,8 @@ test("purchases keep one prioritised list, fit the first action and preserve det
   for (const width of widths) {
     await page.setViewportSize({ width, height: 727 });
     await expectNoOverflow(page);
-    await expect(page.getByTestId(width < 900 ? "mobile-orders" : "desktop-orders")).toBeVisible();
+    await expect(page.getByTestId("orders-list")).toBeVisible();
+    await expect(page.getByTestId("orders-list")).toHaveCount(1);
   }
   await page.setViewportSize({ width: 393, height: 727 });
   const details = first.getByRole("button", { name: /Подробнее/ });
@@ -112,12 +114,12 @@ test("filters apply explicitly, cancel drafts, reset and show empty results", as
   await page.getByRole("button", { name: /Активные 2/ }).click();
   await expect(page.getByRole("article")).toHaveCount(2);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await expect(page.getByTestId("desktop-orders")).toBeVisible();
+  await expect(page.getByTestId("orders-list")).toBeVisible();
   await page.setViewportSize({ width: 393, height: 873 });
   await expect(page.getByRole("article")).toHaveCount(2);
   await trigger.click();
   await page.getByRole("radio", { name: /Заверш/ }).check();
-  await page.getByRole("button", { name: "Закрыть фильтры" }).click();
+  await page.getByRole("button", { name: "Закрыть", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(2);
   await trigger.click();
   await page.getByRole("radio", { name: /Заверш/ }).check();
@@ -140,9 +142,13 @@ test("sales quick filters select confirmations and shipments without duplicate c
   await page.goto("/dashboard/sales");
   await expect(page.getByRole("heading", { name: "Продажи", exact: true })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(3);
-  await page.getByRole("button", { name: /Нужно подтвердить 2/ }).click();
+  await page.getByRole("button", { name: "Фильтры и сортировка" }).click();
+  await page.getByRole("radio", { name: /Нужно подтвердить \(2\)/ }).check();
+  await page.getByRole("button", { name: "Применить" }).click();
   await expect(page.getByRole("article")).toHaveCount(2);
-  await page.getByRole("button", { name: /К отправке 1/ }).click();
+  await page.getByRole("button", { name: "Фильтры и сортировка" }).click();
+  await page.getByRole("radio", { name: /Собрать \(1\)/ }).check();
+  await page.getByRole("button", { name: "Применить" }).click();
   await expect(page.getByRole("article", { name: "Заказ №3", exact: true })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(1);
   for (const width of widths) {

@@ -55,7 +55,7 @@ for (const [section, endpoint] of [["purchase", "customer"], ["sales", "seller"]
         product: { ...order.product, name: "Товар с чеком без фото", imageId: null } },
     ]));
     await page.goto(`/dashboard/${section}`);
-    await expectPhoto(page.getByTestId("desktop-orders"), "Фигурка из заказа", 501);
+    await expectPhoto(page.getByTestId("orders-list"), "Фигурка из заказа", 501);
     await page.setViewportSize({ width: 390, height: 844 });
     const card = page.getByRole("article", { name: "Заказ №201", exact: true });
     await expectPhoto(card, "Фигурка из заказа", 501);

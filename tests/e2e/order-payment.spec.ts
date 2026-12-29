@@ -382,7 +382,7 @@ test("PERF-01: первое переключение responsive сохраняе
   const order = createPreorder({ orderId: 620, status: "AWAITING_PREPAYMENT", sellerId: 99 });
   const tracker = await mockPaymentApi(page, { orders: [order], accounts: [], uploadImageId: 7620, mutationFailure: "network" });
   await page.goto("/dashboard/purchase");
-  await expect(page.getByTestId("desktop-orders")).toBeVisible();
+  await expect(page.getByTestId("orders-list")).toBeVisible();
   await expect(page.getByTestId("mobile-orders")).toHaveCount(0);
   const dialog = await openPaymentDialog(page, "Подтвердить предоплату");
   await uploadPaymentProof(dialog);
@@ -807,6 +807,9 @@ test.describe("order payment flow", () => {
     await confirm.evaluate(button => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     Object.assign(order, { actualStatus: "AWAITING_PREPAYMENT_APPROVAL", paymentProofImageId: 888 });
     await check.click();
+    await expect(dialog.getByText(/Статус заказа уже обновился/)).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
     await expect(dialog).toBeHidden();
     const unknown = page.getByRole("alert").filter({ hasText: "Заказ №529. Результат отправки чека неизвестен" });
     await expect(unknown).toBeVisible();
@@ -837,7 +840,7 @@ test.describe("order payment flow", () => {
     await expect(dialog.getByText(/Результат отправки чека неизвестен/)).toBeVisible();
     await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
     await expect(dialog).toBeHidden();
-    const list = page.getByTestId("desktop-orders");
+    const list = page.getByTestId("orders-list");
     const unknown = list.getByRole("alert").filter({ hasText: /Результат отправки чека неизвестен/ });
     const check = async () => {
       await Promise.all([
@@ -1147,6 +1150,9 @@ test("недоступная исходная история не позволя
   events.push({ id: 1, actor_id: 1, kind: "PAYMENT_SUBMITTED", payload: '{"expectedVersion":0,"imageId":7620}' });
   Object.assign(order, { termsVersion: 1, actualStatus: "AWAITING_PREPAYMENT_APPROVAL", paymentProofImageId: 7620 });
   await dialog.getByRole("button", { name: "Проверить результат" }).click();
+  await expect(dialog.getByText(/Статус заказа уже обновился/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Подтвердить предоплату", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
   await expect(dialog).toBeHidden();
   const alert = page.getByRole("alert").filter({ hasText: /Заказ №620.*Результат отправки чека неизвестен/ });
   await expect(alert.first().getByRole("button", { name: "Проверить результат" })).toBeEnabled();

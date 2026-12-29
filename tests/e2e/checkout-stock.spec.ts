@@ -397,9 +397,16 @@ for (const scenario of [
       await expect(page.getByTestId("checkout-cart-item-1")).toHaveCount(0);
       expect(controller.cartItems).toHaveLength(0);
       await page.getByRole("button", { name: "Перейти в мои покупки" }).click();
-      const list = page.getByTestId(scenario.width === 393 ? "mobile-orders" : "desktop-orders");
-      await expect(list.getByText(`Служба доставки: ${scenario.label}`, { exact: true }).first()).toBeVisible();
-      await expect(list.getByText(scenario.address, { exact: true }).first()).toBeVisible();
+      const list = page.getByTestId("orders-list");
+      const details = list.getByRole("button", { name: /Подробнее о заказе №/ });
+      await expect(details).toHaveCount(scenario.multiple ? 2 : 1);
+      for (const button of await details.all()) {
+        await button.click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.getByTestId("order-delivery")).toContainText(`Служба доставки: ${scenario.label}`);
+        await expect(dialog.getByTestId("order-delivery")).toContainText(scenario.address);
+        await dialog.getByRole("button", { name: "Закрыть детали заказа" }).click();
+      }
     } else {
       if (scenario.result === "stock" || scenario.result === "batch-stock") {
         const dialog = page.getByRole("dialog");

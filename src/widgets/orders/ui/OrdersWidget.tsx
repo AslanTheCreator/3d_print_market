@@ -1,194 +1,169 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
-import { Alert, Box, Button, Stack } from "@mui/material";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Alert, Box, Button, Pagination, Paper, Stack, Typography } from "@mui/material";
 import { Receipt, Storefront } from "@mui/icons-material";
-import { UseQueryResult } from "@tanstack/react-query";
-import { ListOrdersDto, OrdersEmptyState, type ListOrdersModel } from "@/entities/order";
+import { type UseQueryResult } from "@tanstack/react-query";
+import { type ListOrdersDto, type ListOrdersModel } from "@/entities/order";
 import { ImageMetadataFeedback, mapImageMetadata, useImageMetadataQuery } from "@/entities/image";
 import { PageHeader } from "@/shared/ui/page-header";
-import {
-  filterOrdersByStatus,
-  getAttentionOrders,
-  getOrdersFilterCount,
-  getOrdersFilters,
-  getOrdersStatCounts,
-  getOrdersTitle,
-  sortOrders,
-  type OrdersFilterId,
-  type OrdersSortId,
-  type OrdersUserRole,
-} from "../model/dashboardOrders";
-import { OrdersAttentionSection } from "./OrdersAttentionSection";
+import { filterOrdersByStatus, getOrdersFilterCount, getOrdersFilters, getOrdersPage, getOrdersTitle, sortOrders,
+  type OrderListSignals, type OrdersFilterId, type OrdersSortId, type OrdersUserRole } from "../model/dashboardOrders";
 import { OrdersControls } from "./OrdersControls";
 import { OrdersLoadingSkeleton } from "./OrdersLoadingSkeleton";
-import { OrdersSummaryCards } from "./OrdersSummaryCards";
-import { OrdersTable } from "./OrdersTable";
 import { OrderDetailsDialog } from "./OrderDetailsDialog";
-import { MobileOrders } from "./MobileOrders";
+import { OrderListEntry } from "./OrderListEntry";
 import { OrderActionsContext } from "../model/orderActionsContext";
 import { useOrderCaseHistory } from "../model/useOrderCaseHistory";
-import { useOrdersLayouts } from "../model/useOrdersLayouts";
+import { useOrderListSignals } from "../model/useOrderListSignals";
 
 interface OrdersWidgetProps {
   query: UseQueryResult<ListOrdersDto[]>;
   userRole: OrdersUserRole;
 }
 
+type Retained = { order: ListOrdersModel; active: boolean };
+
 export const OrdersWidget = ({ query, userRole }: OrdersWidgetProps) => {
   const [activeFilter, setActiveFilter] = useState<OrdersFilterId>("all");
   const [sort, setSort] = useState<OrdersSortId>("attention");
-  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
+  const [requestedPage, setRequestedPage] = useState(1);
+  const [selected, setSelected] = useState<ListOrdersModel | null>(null);
+  const [retained, setRetained] = useState<Record<number, Retained>>({});
   const { data: orders, isLoading, error, refetch, isFetching } = query;
-  const imageQuery = useImageMetadataQuery(orders?.map(order => order.product.imageId));
+  const imageIds = useMemo(() => orders?.map(order => order.product.imageId), [orders]);
+  const imageQuery = useImageMetadataQuery(imageIds);
+  const ordersList = useMemo(() => mapImageMetadata(Array.isArray(orders) ? orders : [], order => order.product.imageId, imageQuery.data)
+    .map(({ image, ...order }) => ({ ...order, product: { ...order.product, image } })), [orders, imageQuery.data]);
+  const byId = useMemo(() => new Map(ordersList.map(order => [order.orderId, order])), [ordersList]);
+  // Незавершённый сценарий может пережить исчезновение строки из ответа.
+  const observedOrders = useMemo(() => {
+    const missing = Object.values(retained).map(entry => entry.order).filter(order => !byId.has(order.orderId));
+    return missing.length ? [...ordersList, ...missing] : ordersList;
+  }, [ordersList, retained, byId]);
+  const signals = useOrderListSignals(observedOrders, userRole);
+  const selectedOrder = selected ? byId.get(selected.orderId) ?? selected : null;
+  const casesState = useOrderCaseHistory(selectedOrder, query, userRole);
+  const { forOrder, blockedOrderIds } = casesState;
+  const listSignals = useMemo<OrderListSignals>(() => {
+    const snapshot = { ...signals };
+    for (const order of observedOrders) {
+      const state = snapshot[order.orderId];
+      if (state && forOrder(order.orderId).blocked) snapshot[order.orderId] = { ...state, recovery: true, blocked: true };
+      else if (state && error) snapshot[order.orderId] = { ...state, blocked: true, caseAction: false };
+    }
+    return snapshot;
+  }, [signals, observedOrders, forOrder, error]);
+  const filters = useMemo(() => getOrdersFilters(userRole), [userRole]);
+  const filterCounts = useMemo(() => Object.fromEntries(filters.map(filter => [filter.id,
+    getOrdersFilterCount(ordersList, filter.id, userRole, listSignals)])) as Record<OrdersFilterId, number>, [filters, ordersList, userRole, listSignals]);
+  const visibleOrders = useMemo(() => sortOrders(filterOrdersByStatus(ordersList, activeFilter, userRole, listSignals),
+    sort, userRole, listSignals), [ordersList, activeFilter, sort, userRole, listSignals]);
+  const page = useMemo(() => getOrdersPage(visibleOrders, requestedPage), [visibleOrders, requestedPage]);
+  if (page.page !== requestedPage) setRequestedPage(page.page);
+
+  const availableRows = useRef(byId);
+  useLayoutEffect(() => { availableRows.current = byId; }, [byId]);
+  const onActivityChange = useCallback((id: number, active: boolean) => {
+    setRetained(previous => {
+      const existing = previous[id];
+      const order = availableRows.current.get(id) ?? existing?.order;
+      if (!order || (!active && !existing) || existing?.active === active && existing.order === order) return previous;
+      return { ...previous, [id]: { order, active } };
+    });
+  }, []);
+  const retainedNext = { ...retained };
+  let retainedChanged = false;
+  for (const [id, entry] of Object.entries(retained)) {
+    const order = byId.get(Number(id)) ?? entry.order;
+    if (!entry.active && !signals[Number(id)]?.operation && selected?.orderId !== Number(id)) {
+      retainedChanged = true;
+      delete retainedNext[Number(id)];
+    } else if (order !== entry.order) {
+      retainedChanged = true;
+      retainedNext[Number(id)] = { ...entry, order };
+    }
+  }
+  if (retainedChanged) setRetained(retainedNext);
+  const pageIds = useMemo(() => new Set(page.orders.map(order => order.orderId)), [page.orders]);
+  const entries = useMemo(() => [...page.orders, ...observedOrders.filter(order => !pageIds.has(order.orderId) &&
+    (retained[order.orderId]?.active || signals[order.orderId]?.operation))], [page.orders, pageIds, observedOrders, retained, signals]);
+
+  const focusOrigin = useRef<{ element: HTMLElement | null; scroll: number } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const openDetails = useCallback((order: ListOrdersModel) => {
+    focusOrigin.current = { element: document.activeElement instanceof HTMLElement ? document.activeElement : null, scroll: window.scrollY };
+    setSelected(order);
+    onActivityChange(order.orderId, true);
+  }, [onActivityChange]);
+  const closeDetails = useCallback(() => {
+    if (selected) onActivityChange(selected.orderId, false);
+    setSelected(null);
+    const origin = focusOrigin.current;
+    focusOrigin.current = null;
+    if (origin) requestAnimationFrame(() => {
+      window.scrollTo({ top: origin.scroll });
+      (origin.element?.isConnected ? origin.element : listRef.current)?.focus({ preventScroll: true });
+    });
+  }, [selected, onActivityChange]);
+  const orderActions = useCallback((orderId: number) => {
+    const recovery = forOrder(orderId);
+    return { actionsAvailable: !error && byId.has(orderId) && !recovery.blocked, retry: recovery.retryOrders, retryPending: isFetching || recovery.syncing };
+  }, [forOrder, error, isFetching, byId]);
+  const changeControls = (filter: OrdersFilterId, nextSort: OrdersSortId) => {
+    if (filter !== activeFilter || nextSort !== sort) setRequestedPage(1);
+    setActiveFilter(filter);
+    setSort(nextSort);
+  };
 
   const title = getOrdersTitle(userRole);
   const Icon = userRole === "seller" ? Storefront : Receipt;
-  const refreshWarning = error && orders !== undefined && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" disabled={isFetching} onClick={() => void refetch()}>Повторить</Button>}>
+  const refreshWarning = error && orders !== undefined && <Alert severity="warning" action={<Button color="inherit" disabled={isFetching} onClick={() => void refetch()}>Повторить</Button>}>
     Не удалось обновить заказы. Действия недоступны до успешной загрузки.
   </Alert>;
-
-  const ordersList = useMemo(
-    () => mapImageMetadata(Array.isArray(orders) ? orders : [], order => order.product.imageId, imageQuery.data)
-      .map(({ image, ...order }) => ({ ...order, product: { ...order.product, image } })),
-    [orders, imageQuery.data],
-  );
-
-  const filters = useMemo(() => getOrdersFilters(userRole), [userRole]);
-
-  const stats = useMemo(
-    () => getOrdersStatCounts(ordersList, userRole),
-    [ordersList, userRole],
-  );
-
-  const filterCounts = useMemo(() => {
-    const counts = {} as Record<OrdersFilterId, number>;
-
-    filters.forEach((filter) => {
-      counts[filter.id] = getOrdersFilterCount(ordersList, filter.id, userRole);
-    });
-
-    return counts;
-  }, [filters, ordersList, userRole]);
-
-  const attentionOrders = useMemo(
-    () =>
-      getAttentionOrders(ordersList, userRole).slice(
-        0,
-        userRole === "seller" ? 3 : 2,
-      ),
-    [ordersList, userRole],
-  );
-
-  const visibleOrders = useMemo(() => {
-    const filteredOrders = filterOrdersByStatus(
-      ordersList,
-      activeFilter,
-      userRole,
-    );
-
-    return sortOrders(filteredOrders, sort, userRole);
-  }, [activeFilter, ordersList, sort, userRole]);
-
-  const selectedOrder = useMemo(
-    () =>
-      selectedOrderId === null
-        ? null
-        : (ordersList.find((order) => order.orderId === selectedOrderId) ??
-          null),
-    [ordersList, selectedOrderId],
-  );
-  const casesState = useOrderCaseHistory(selectedOrder, query, userRole);
-  const { ready, desktopMounted, mobileMounted } = useOrdersLayouts(ordersList.length > 0);
-  const openDetails = useCallback((order: ListOrdersModel) => setSelectedOrderId(order.orderId), []);
-  const { forOrder } = casesState;
-  const orderActions = useCallback((orderId: number) => {
-    const recovery = forOrder(orderId);
-    return { actionsAvailable: !error && !recovery.blocked, retry: recovery.retryOrders, retryPending: isFetching || recovery.syncing };
-  }, [forOrder, error, isFetching]);
-
-  if ((isLoading && orders === undefined) || (ordersList.length > 0 && !ready)) {
-    return <OrdersLoadingSkeleton title={title} icon={<Icon />} userRole={userRole} />;
-  }
-
-  if (error && orders === undefined) {
-    return (
-      <Box sx={{ width: "100%", py: { xs: 2, sm: 3 } }}>
-        <Box sx={{ display: { xs: "none", md: "block" } }}><PageHeader title={title} icon={<Icon />} /></Box>
-        <Alert severity="error" sx={{ borderRadius: 2 }} action={<Button color="inherit" disabled={isFetching} onClick={() => void refetch()}>Повторить</Button>}>
-          Не удалось загрузить заказы.
-        </Alert>
-      </Box>
-    );
-  }
-
-  if (ordersList.length === 0) {
-    return (
-      <Box sx={{ width: "100%", py: { xs: 2, sm: 3 } }}>
-        {refreshWarning}
-        <Box sx={{ display: { xs: "none", md: "block" } }}>
-          <PageHeader title={title} icon={<Icon />} />
-          <OrdersEmptyState userRole={userRole} />
-        </Box>
-        <Box sx={{ display: { xs: "block", md: "none" } }}>
-          <MobileOrders orders={ordersList} userRole={userRole} onOpenDetails={openDetails} />
-        </Box>
-      </Box>
-    );
-  }
+  if (isLoading && orders === undefined) return <OrdersLoadingSkeleton title={title} icon={<Icon />} userRole={userRole} />;
+  if (error && orders === undefined) return <Box sx={{ width: "100%", py: { xs: 2, sm: 3 } }}>
+    <Box sx={{ display: { xs: "none", md: "block" } }}><PageHeader title={title} icon={<Icon />} /></Box>
+    <Alert severity="error" action={<Button color="inherit" disabled={isFetching} onClick={() => void refetch()}>Повторить</Button>}>Не удалось загрузить заказы.</Alert>
+  </Box>;
 
   return (
     <OrderActionsContext.Provider value={orderActions}>
-    <Box sx={{ width: "100%", py: { xs: 2, sm: 3 } }}>
-      {refreshWarning}
-      {(selectedOrder ? (casesState.blocked ? [selectedOrder.orderId] : []) : casesState.blockedOrderIds).map(orderId => {
-        const recovery = casesState.forOrder(orderId);
-        return <Alert key={orderId} severity="warning" action={<Button disabled={recovery.syncing} onClick={recovery.retryOrders}>Обновить заказ</Button>}>
-          <span>Заказ №{orderId}. </span><span>Действия недоступны до сверки статуса заказа с обращениями.</span>
-        </Alert>;
-      })}
-      <ImageMetadataFeedback query={imageQuery} />
-      <Box sx={{ display: { xs: "none", md: "block" } }}><PageHeader title={title} icon={<Icon />} /></Box>
-      {desktopMounted && <Stack data-testid="desktop-orders" spacing={{ xs: 2, sm: 3 }} sx={{ display: { xs: "none", md: "flex" } }}>
-        <OrdersSummaryCards stats={stats} userRole={userRole} />
-
-        <OrdersControls
-          filters={filters}
-          filterCounts={filterCounts}
-          activeFilter={activeFilter}
-          onFilterChange={setActiveFilter}
-          sort={sort}
-          onSortChange={setSort}
-        />
-
-        <OrdersAttentionSection
-          orders={attentionOrders}
-          userRole={userRole}
-          onOpenDetails={openDetails}
-        />
-
-        <OrdersTable
-          orders={visibleOrders}
-          totalCount={ordersList.length}
-          userRole={userRole}
-          onOpenDetails={openDetails}
-        />
-      </Stack>}
-
-      {mobileMounted && <Box sx={{ display: { xs: "block", md: "none" } }}>
-        <MobileOrders orders={ordersList} userRole={userRole} onOpenDetails={openDetails} />
-      </Box>}
-
-      {selectedOrder && (
-        <OrderDetailsDialog
-          open
-          order={selectedOrder}
-          userRole={userRole}
-          casesState={casesState}
-          onClose={() => setSelectedOrderId(null)}
-        />
-      )}
-    </Box>
+      <Stack data-testid="orders-list" ref={listRef} tabIndex={-1} aria-label={title} spacing={1.5} sx={{ width: "100%", minWidth: 0, py: { xs: 0.5, sm: 2 } }}>
+        {refreshWarning}
+        {[...new Set([...blockedOrderIds, ...(selectedOrder && casesState.blocked ? [selectedOrder.orderId] : [])])].map(id => {
+          const recovery = forOrder(id);
+          return <Alert key={id} severity="warning" action={<Button disabled={recovery.syncing} onClick={recovery.retryOrders}>Обновить заказ</Button>}>
+            Заказ №{id}. Действия недоступны до сверки статуса заказа с обращениями.
+          </Alert>;
+        })}
+        <ImageMetadataFeedback query={imageQuery} />
+        <Box sx={{ display: { xs: "none", md: "block" } }}><PageHeader title={title} icon={<Icon />} /></Box>
+        {ordersList.length > 0 && <OrdersControls filters={filters} filterCounts={filterCounts} activeFilter={activeFilter} sort={sort}
+          resultCount={visibleOrders.length} onChange={changeControls} />}
+        {ordersList.length === 0 ? <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+          <Typography component="h2" variant="h6" gutterBottom>{userRole === "seller" ? "Продаж пока нет" : "У вас пока нет покупок"}</Typography>
+          <Typography color="text.secondary" variant="body2" sx={{ mb: 2 }}>{userRole === "seller" ? "Когда покупатель оформит заказ, он появится здесь." : "Здесь появятся ваши заказы и информация об их доставке."}</Typography>
+          <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
+            <Button component={Link} href={userRole === "seller" ? "/dashboard/products" : "/catalog/search"} variant="contained" sx={{ minHeight: 44 }}>{userRole === "seller" ? "Мои товары" : "Перейти в каталог"}</Button>
+            {userRole === "seller" && <Button component={Link} href="/dashboard/products/new" sx={{ minHeight: 44 }}>Создать товар</Button>}
+          </Stack>
+        </Paper> : visibleOrders.length === 0 && <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+          <Typography component="h2" variant="subtitle1" fontWeight={600}>Заказы не найдены</Typography>
+          <Typography variant="body2" color="text.secondary">Для выбранного статуса пока нет заказов.</Typography>
+          <Button onClick={() => changeControls("all", sort)} sx={{ minHeight: 44 }}>Показать все</Button>
+        </Paper>}
+        <Stack spacing={1}>
+          {entries.map(order => <OrderListEntry key={order.orderId} order={order} role={userRole} signal={listSignals[order.orderId]}
+            visible={pageIds.has(order.orderId)} onOpenDetails={openDetails} onActivityChange={onActivityChange} />)}
+        </Stack>
+        {page.pageCount > 1 && <Pagination count={page.pageCount} page={page.page} onChange={(_, value) => setRequestedPage(value)}
+          aria-label="Страницы заказов" siblingCount={0} boundaryCount={1}
+          getItemAriaLabel={(type, item, selected) => type === "page" ? `${selected ? "Текущая страница" : "Страница"} ${item}` : type === "previous" ? "Предыдущая страница" : type === "next" ? "Следующая страница" : "Другие страницы"}
+          sx={{ alignSelf: "center", "& .MuiPaginationItem-root": { minWidth: 44, minHeight: 44, mx: 0 } }} />}
+        {selectedOrder && <OrderDetailsDialog open order={selectedOrder} userRole={userRole} casesState={casesState} onClose={closeDetails} />}
+      </Stack>
     </OrderActionsContext.Provider>
   );
 };
