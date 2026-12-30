@@ -104,10 +104,10 @@ for (const width of [1280, 393]) {
     await page.getByRole("button", { name: "Открыть заказ #201" }).click();
     const dialog = page.getByRole("dialog", { name: "Детали заказа" });
     await expect(dialog.getByTestId("order-promotion")).toContainText(/222,22/);
-    await expect(dialog.getByText(/^Товары:/)).toContainText(/1\s777,78/);
+    await expect(amountRow(dialog, /^Товары:/)).toContainText(/1\s777,78/);
     await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
     await page.getByRole("button", { name: "Открыть заказ #202" }).click();
-    await expect(dialog.getByText(/^Товары:/)).toBeVisible();
+    await expect(amountRow(dialog, /^Товары:/)).toContainText(/4\s000,00/);
     await expect(dialog.getByTestId("order-promotion")).toHaveCount(0);
   });
 }

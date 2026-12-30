@@ -11,14 +11,14 @@ import { orderQueryKeys } from "../model/queryKeys";
 import { adminOrderKeys } from "../model/adminQueries";
 import { hasAdminOrderCaseAccess } from "../model/adminOrderCaseQueries";
 import { deliveryCarrierLabels } from "../lib/orderDelivery";
-import { hasAgentId, type DeliveryHistoryContext } from "../model/orderTerms";
+import { hasAgentId, hasTermsVersion, type DeliveryHistoryContext } from "../model/orderTerms";
 
 const amount = (value: string | null | undefined, currency?: string | null) =>
   value === undefined ? "Сумма недоступна" : value === null ? "Уточняется" :
     value === "0.00" ? "Бесплатно" : [value, currency].filter(Boolean).join(" ");
 const carrier = (code?: string) => Object.entries(deliveryCarrierLabels).find(([id]) => id === code)?.[1] ?? code ?? "Нет данных";
 
-export function OrderDeliveryTermsHistory({ orderId, context, currency, sellerId }: { orderId: number; context: DeliveryHistoryContext; currency?: string | null; sellerId?: number }) {
+export function OrderDeliveryTermsHistory({ orderId, context, currency, sellerId, termsVersion }: { orderId: number; context: DeliveryHistoryContext; currency?: string | null; sellerId?: number; termsVersion?: number | null }) {
   const scope = usePrivateScope();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -36,6 +36,7 @@ export function OrderDeliveryTermsHistory({ orderId, context, currency, sellerId
     enabled: open && scope.id !== null && (context.role !== "admin" || hasAgentId(context.agentId)), retry: false,
   });
   const content = <>
+      {!participant && <Typography variant="caption" color="text.secondary">Версия условий: {hasTermsVersion(termsVersion) ? termsVersion : "не получена"}</Typography>}
       {query.isPending && <Typography role="status">Загрузка истории…</Typography>}
       {query.isError && <Alert severity="warning" action={<Button onClick={() => void query.refetch()}>Повторить</Button>}>Не удалось загрузить историю условий</Alert>}
       {query.isSuccess && !query.data.length && <Typography>Изменений доставки пока нет</Typography>}
@@ -50,9 +51,9 @@ export function OrderDeliveryTermsHistory({ orderId, context, currency, sellerId
         {event.reason && <Typography variant={participant ? "body2" : undefined} sx={participant ? { whiteSpace: "pre-wrap" } : undefined}>Причина: {event.reason}</Typography>}
       </Stack>)}
   </>;
-  return <Stack spacing={1} sx={participant ? { borderTop: 1, borderColor: "divider" } : undefined}>
-    <Button sx={{ minHeight: 44, alignSelf: participant ? "stretch" : "flex-start", textTransform: "none", ...(participant && { color: "text.primary", px: 0, justifyContent: "space-between" }) }} aria-expanded={open} aria-controls={participant && open ? contentId : undefined} onClick={() => setOpen(!open)}
+  return <Stack spacing={1} sx={{ borderTop: 1, borderColor: "divider" }}>
+    <Button sx={{ minHeight: 44, alignSelf: "stretch", textTransform: "none", color: "text.primary", px: 0, justifyContent: "space-between" }} aria-expanded={open} aria-controls={open ? contentId : undefined} onClick={() => setOpen(!open)}
       endIcon={<ExpandMoreRounded sx={{ transform: open ? "rotate(180deg)" : "none" }} />}>История условий доставки</Button>
-    {open && (participant ? <Stack id={contentId} spacing={1}>{content}</Stack> : content)}
+    {open && <Stack id={contentId} spacing={1}>{content}</Stack>}
   </Stack>;
 }

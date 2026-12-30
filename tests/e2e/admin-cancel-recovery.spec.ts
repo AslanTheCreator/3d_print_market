@@ -149,7 +149,7 @@ test("CANCEL recovery is isolated from another order and restored on returning",
 
 for (const scenario of [
   { status: "ASSEMBLING", action: "SHIP", label: "Отправить", result: "ON_THE_WAY" },
-  { status: "AWAITING_PREPAYMENT_APPROVAL", action: "review", label: "Подтвердить предоплату", result: "AWAITING_PAYMENT" },
+  { status: "AWAITING_PREPAYMENT_APPROVAL", action: "review", label: "Проверить предоплату", result: "AWAITING_PAYMENT" },
 ]) for (const reopen of [false, true]) test(`lost CANCEL + GET ${scenario.status} ${scenario.action === "review" ? "blocks review" : "allows SHIP"}, reopen=${reopen}, retaining CANCEL guard`, async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL);
   await page.route("**/admin/actions/agents/2/orders/201/CANCEL*", async route => {
@@ -207,7 +207,7 @@ for (const scenario of [
 
 for (const scenario of [
   { status: "ASSEMBLING", label: "Отправить" },
-  { status: "AWAITING_PREPAYMENT_APPROVAL", label: "Подтвердить предоплату" },
+  { status: "AWAITING_PREPAYMENT_APPROVAL", label: "Проверить предоплату" },
 ]) test(`pending CANCEL blocks competing ${scenario.status} action after role cycle`, async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL);
   let release!: () => void, posts = 0;

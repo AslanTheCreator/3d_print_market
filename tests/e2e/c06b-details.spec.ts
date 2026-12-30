@@ -347,9 +347,10 @@ test("C06-B ADMIN uses registered proof ID and neutral attachments without readi
   await page.goto("/admin/orders?status=all");
   await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   const dialog = page.getByRole("dialog", { name: "Детали заказа", exact: true });
-  await expect(dialog.getByText("Подтверждение оплаты · файл #77")).toBeVisible();
+  await expect(dialog.getByText("Файл #77", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("img", { name: /Подтверждение оплаты/ })).toBeVisible();
   await expect(dialog.getByText(/Полная история подтверждений оплаты обычного заказа недоступна/)).toBeVisible();
-  await expect(dialog.getByText("Дополнительные вложения", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Дополнительные вложения/ })).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => reads.sort()).toEqual(["77", "91,92"]);
   expect(state.reads.some(path => path.includes("terms-history"))).toBe(false);
   await page.screenshot({ path: testInfo.outputPath("admin.png") });

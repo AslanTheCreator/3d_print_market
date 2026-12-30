@@ -100,13 +100,34 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
     }
   };
   const heading = useRef<HTMLDivElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const opener = useRef<{ element: HTMLButtonElement; key: string | undefined; session: number | null } | null>(null);
+  const openOrder = (order: AdminOrderDto, trigger: HTMLButtonElement) => {
+    opener.current = { element: trigger, key: trigger.dataset.adminOrderTrigger, session: sessionKey };
+    setSelected(order);
+  };
+  const restoreFocus = () => {
+    const saved = opener.current;
+    if (selected || !saved) return;
+    opener.current = null;
+    if (saved.session !== sessionKey || !scope.isCurrent()) return;
+    // MUI restores focus to the original element; resizing may have replaced it.
+    if (saved.element.isConnected && !saved.element.disabled) {
+      if (document.activeElement === document.body) saved.element.focus({ preventScroll: true });
+      return;
+    }
+    const replacement = Array.from(workspace.current?.querySelectorAll<HTMLButtonElement>("[data-admin-order-trigger]") ?? [])
+      .find(button => button.dataset.adminOrderTrigger === saved.key && !button.disabled);
+    if (replacement) replacement.focus();
+    else workspace.current?.focus({ preventScroll: true });
+  };
   const changePage = (nextPage: number) => {
     set({ page: nextPage });
     heading.current?.scrollIntoView({ block: "start" });
   };
   const filtered = status !== undefined || (!agentId && params.has("agent"));
   return (
-    <Stack spacing={1.5} minWidth={0}>
+    <Stack spacing={1.5} minWidth={0} ref={workspace} tabIndex={-1}>
       <AdminPageHeader title="Заказы" nested={!!agentId} ref={heading} action={
         <Button variant="outlined" color="inherit" startIcon={<Refresh />} disabled={query.isFetching} onClick={() => void query.refetch()} sx={{ borderColor: "divider", px: 1.5 }}>
           Обновить
@@ -138,7 +159,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
         {rows?.length === 0 && !query.error && !query.isFetching && (
           <Alert severity="info">{page ? "На этой странице заказов нет. Вернитесь на предыдущую." : "Заказов с выбранными фильтрами нет"}</Alert>
         )}
-        {orders.length > 0 && <AdminOrderList orders={orders} desktop={desktop} selected={selected} disabled={query.isFetching || !!query.error} onSelect={setSelected} />}
+        {orders.length > 0 && <AdminOrderList orders={orders} desktop={desktop} selected={selected} disabled={query.isFetching || !!query.error} onSelect={openOrder} />}
         <Divider />
         <AdminPagination
           page={page}
@@ -151,11 +172,19 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
         anchor="right"
         open={!!selected}
         onClose={() => !locked && setSelected(null)}
+        slotProps={{ backdrop: { sx: { top: { md: 60 } } } }}
+        SlideProps={{ onExited: restoreFocus }}
         PaperProps={{
           sx: {
-            width: { xs: "100%", md: 620 },
+            width: { xs: "100%", md: 1080 },
             maxWidth: "100%",
+            top: { md: 60 },
+            height: { xs: "100%", md: "calc(100% - 60px)" },
+            borderTopLeftRadius: { md: 2 },
+            borderBottomLeftRadius: { md: 2 },
+            overflow: "hidden",
             "& .MuiButton-root": { minHeight: 44 },
+            "& .MuiIconButton-root": { minHeight: 44, minWidth: 44 },
           },
           role: "dialog",
           "aria-label": "Детали заказа",

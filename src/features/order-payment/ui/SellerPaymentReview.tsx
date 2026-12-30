@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Typography } from "@mui/material";
+import { Alert, Button, Typography } from "@mui/material";
+import { Payment } from "@mui/icons-material";
 import { toOrderImageDataUrl, useOrderImagesQuery } from "@/entities/image";
 import { adminOrderPageOptions, readParticipantOrders, shareOrderRows, orderQueryKeys, type AdminOrderDto, type AdminOrderFilter, type AdminOrderPage, type ListOrdersDto, type ListOrdersModel } from "@/entities/order";
 import { subscribeToCache, usePrivateScope } from "@/shared/lib/query";
@@ -75,10 +76,13 @@ function ReviewAction({ order, available, review, context, onOpen, onDismiss, bl
     return null;
   }
   if (!reviewing && !state?.blocked && !open) return null;
-  const trigger = (detail = false) => <Button variant="contained" fullWidth={detail}
+  const label = state?.blocked ? "Проверить результат" : prepayment ? (context.role === "admin" ? "Проверить предоплату" : "Подтвердить предоплату") : "Проверить оплату";
+  const trigger = (detail = false) => <Button variant="contained" fullWidth={detail || context.role === "admin"} startIcon={context.role === "admin" && !state?.blocked ? <Payment /> : undefined}
     disabled={!state?.blocked && (!available || detail && !detailAvailable || review.otherBusy || !order.calculation?.known)}
-    onClick={() => { if (context.role === "seller") onOpen?.(true); setOpen(true); }}>{state?.blocked ? "Проверить результат" : prepayment ? "Подтвердить предоплату" : "Проверить оплату"}</Button>;
+    onClick={() => { if (context.role === "seller") onOpen?.(true); setOpen(true); }}>{label}</Button>;
   return <>
+    {context.role === "admin" && state?.blocked && !open && <Alert severity="warning">{state.message || "Проверка платежа ещё не завершена. Проверьте результат."}</Alert>}
+    {context.role === "admin" && reviewing && !state?.blocked && review.otherBusy && <Typography variant="body2" role="status">Другая операция по заказу ещё не завершена.</Typography>}
     {(!blockedByCase || state?.blocked) && (!offPage || state?.blocked) && trigger()}
     {actionTarget && (!blockedByCase || state?.blocked) && createPortal(trigger(true), actionTarget)}
     {open && review.current() && <OpenReview context={context} order={order} review={review} close={() => { setOpen(false); onDismiss?.(); }} />}

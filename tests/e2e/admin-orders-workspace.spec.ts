@@ -195,7 +195,7 @@ test("C07-A2 loading, failed refresh, retry, number and action open the same det
   for (const name of ["Заказ #201", "Открыть заказ #201"]) {
     await page.getByRole("button", { name, exact: true }).click();
     const detail = page.getByRole("dialog", { name: "Детали заказа" });
-    await expect(detail.getByRole("heading", { name: "Заказ #201" })).toBeVisible();
+    await expect(detail.getByRole("heading", { name: "Заказ №201" })).toBeVisible();
     await detail.getByRole("button", { name: "Закрыть", exact: true }).click();
     await expect(detail).toBeHidden();
   }

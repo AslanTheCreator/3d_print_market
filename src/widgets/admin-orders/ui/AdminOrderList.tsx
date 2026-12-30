@@ -44,7 +44,7 @@ interface ListProps {
   desktop: boolean;
   selected: AdminOrderDto | null | undefined;
   disabled: boolean;
-  onSelect: (order: AdminOrderDto) => void;
+  onSelect: (order: AdminOrderDto, trigger: HTMLButtonElement) => void;
 }
 
 export function AdminOrderList({ orders, desktop, selected, disabled, onSelect }: ListProps) {
@@ -53,10 +53,10 @@ export function AdminOrderList({ orders, desktop, selected, disabled, onSelect }
     const formatted = formatDateTime(order.createdAt);
     return <Typography variant="caption" title={formatted} color="text.secondary" lineHeight={1.25} sx={{ fontVariantNumeric: "tabular-nums" }}>{formatted.replace(/(\d{2}:\d{2}):\d{2}$/, "$1")}</Typography>;
   };
-  const number = (order: Row) => <Button disabled={disabled} onClick={() => onSelect(order)} aria-label={`Заказ #${order.orderId}`} sx={{ p: 0.25, ml: -0.25, minWidth: 44, maxWidth: "100%", alignSelf: "start", justifyContent: "flex-start", textAlign: "left", lineHeight: 1.25 }}>
+  const number = (order: Row) => <Button disabled={disabled} onClick={event => onSelect(order, event.currentTarget)} data-admin-order-trigger={`${order.sellerId}:${order.orderId}:number`} aria-label={`Заказ #${order.orderId}`} sx={{ p: 0.25, ml: -0.25, minWidth: 44, maxWidth: "100%", alignSelf: "start", justifyContent: "flex-start", textAlign: "left", lineHeight: 1.25 }}>
     <Stack alignItems="start" minWidth={0}>№{order.orderId}{desktop && date(order)}</Stack>
   </Button>;
-  const open = (order: Row) => <Button variant={desktop ? "outlined" : "text"} disabled={disabled} onClick={() => onSelect(order)} aria-label={`Открыть заказ #${order.orderId}`} endIcon={<ChevronRight fontSize="small" />} sx={{ px: 1, whiteSpace: "nowrap", alignSelf: "end", ...(desktop && { fontSize: 12, "& .MuiButton-endIcon": { ml: 0.25, mr: 0 } }) }}>{desktop ? "Открыть" : "Открыть заказ"}</Button>;
+  const open = (order: Row) => <Button variant={desktop ? "outlined" : "text"} disabled={disabled} onClick={event => onSelect(order, event.currentTarget)} data-admin-order-trigger={`${order.sellerId}:${order.orderId}:open`} aria-label={`Открыть заказ #${order.orderId}`} endIcon={<ChevronRight fontSize="small" />} sx={{ px: 1, whiteSpace: "nowrap", alignSelf: "end", ...(desktop && { fontSize: 12, "& .MuiButton-endIcon": { ml: 0.25, mr: 0 } }) }}>{desktop ? "Открыть" : "Открыть заказ"}</Button>;
 
   if (!desktop) return <Stack spacing={1.5}>
     {orders.map(order => <Paper key={`${order.sellerId}:${order.orderId}`} variant="outlined" sx={{ p: 1.25, borderRadius: 2, bgcolor: isSelected(order) ? "action.selected" : "background.paper" }}>

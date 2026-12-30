@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 import { CompactImageGallery, FullscreenImageViewer } from "@/shared/ui/image-gallery";
@@ -52,8 +52,8 @@ function AdminImagePreview({ src, alt, label, index }: { src: string; alt: strin
   </>;
 }
 
-export function AdminImages({ ids, session, viewerLabel, compact = false, singleKnownFile = false }: {
-  ids: number[]; session: number | null; viewerLabel?: string; compact?: boolean; singleKnownFile?: boolean;
+export function AdminImages({ ids, session, viewerLabel, compact = false, singleKnownFile = false, onIssueChange }: {
+  ids: number[]; session: number | null; viewerLabel?: string; compact?: boolean; singleKnownFile?: boolean; onIssueChange?: (issue: boolean) => void;
 }) {
   const scope = useAccessScope();
   const allowed = session !== null && scope.id === session && scope.isCurrent();
@@ -67,19 +67,22 @@ export function AdminImages({ ids, session, viewerLabel, compact = false, single
     retry: false,
     ...(compact && { staleTime: 0, gcTime: 0 }),
   });
-  if (!ids.length || !allowed) return null;
   const images = query.isSuccess ? query.data : undefined;
+  const ambiguous = singleKnownFile && (ids.length !== 1 || (images?.length ?? 0) > 1);
+  const gallery = (compact && !ambiguous ? images ?? [] : []).flatMap(image => {
+    const source = toOrderImageDataUrl(image);
+    return source ? [{ previewSrc: source, thumbnailSrc: source, originalSrc: source, unoptimized: true }] : [];
+  });
+  const [decodeIssue, setDecodeIssue] = useState(false);
+  const issue = allowed && (query.isError || compact && query.isSuccess && gallery.length < ids.length || decodeIssue);
+  useEffect(() => { onIssueChange?.(issue); }, [issue, onIssueChange]);
+  if (!ids.length || !allowed) return null;
   if (compact) {
-    const ambiguous = singleKnownFile && (ids.length !== 1 || (images?.length ?? 0) > 1);
-    const gallery = (ambiguous ? [] : images ?? []).flatMap(image => {
-      const source = toOrderImageDataUrl(image);
-      return source ? [{ previewSrc: source, thumbnailSrc: source, originalSrc: source, unoptimized: true }] : [];
-    });
     const label = viewerLabel ?? "Файлы заказа";
     return <Stack spacing={0.75}>
       <RequestFeedback pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
       {gallery.length > 0 && <CompactImageGallery key={ids.join(",")} images={gallery} alt={label} dialogLabel={`Полноэкранный просмотр — ${label}`}
-        onRetry={() => void query.refetch()} retryPending={query.isFetching} />}
+        onRetry={() => void query.refetch()} retryPending={query.isFetching} onDecodeIssueChange={onIssueChange ? setDecodeIssue : undefined} />}
       {query.isSuccess && gallery.length < ids.length && <Alert severity="warning" action={<Button onClick={() => void query.refetch()}>Повторить</Button>}>
         {ambiguous ? "Не удалось однозначно определить файл подтверждения оплаты." : "Часть запрошенных файлов недоступна."}
       </Alert>}

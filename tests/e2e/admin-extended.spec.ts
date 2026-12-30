@@ -48,7 +48,9 @@ for (const width of [1280, 393]) {
 
     await page.getByRole("button", { name: "Открыть заказ #201" }).click();
     const details = page.getByRole("dialog", { name: "Детали заказа", exact: true });
+    await details.getByRole("button", { name: "История заказа", exact: true }).click();
     await expect(details.getByText(label, { exact: true })).toHaveCount(2);
+    await expect(details.getByText(label, { exact: true }).last()).toBeVisible();
     await expect(details.getByRole("button", { name: /Отправить|Подтвердить|Вернуть|Отменить заказ/ })).toHaveCount(0);
     await expectNoOverflow(page);
 
@@ -84,7 +86,7 @@ for (const status of nonBookedStatuses) {
     const detail = page.getByRole("dialog", { name: "Детали заказа", exact: true });
     await expect(detail.getByRole("button", { name: "Отменить заказ", exact: true })).toHaveCount(0);
     await expect(detail.getByRole("button", { name: "Подтвердить заказ", exact: true })).toHaveCount(0);
-    await expect(detail.getByRole("button", { name: "Подтвердить предоплату", exact: true })).toHaveCount(status === "AWAITING_PREPAYMENT_APPROVAL" ? 1 : 0);
+    await expect(detail.getByRole("button", { name: "Проверить предоплату", exact: true })).toHaveCount(status === "AWAITING_PREPAYMENT_APPROVAL" ? 1 : 0);
     await expect(detail.getByRole("button", { name: "Отправить", exact: true })).toHaveCount(status === "ASSEMBLING" ? 1 : 0);
     expect(state.writes).toEqual([]);
   });

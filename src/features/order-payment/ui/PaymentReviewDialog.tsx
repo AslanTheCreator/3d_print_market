@@ -3,7 +3,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, Stack, TextField, Typography } from "@mui/material";
-import { OrderCalculationSummary, OrderDeliverySnapshot, type ListOrdersDto, type OrderTermsEvent } from "@/entities/order";
+import { formatLegacyPrepayment, OrderCalculationSummary, OrderDeliverySnapshot, type ListOrdersDto, type OrderTermsEvent } from "@/entities/order";
 import { FullscreenImageViewer } from "@/shared/ui/image-gallery";
 import { reviewTerms, type ReviewDecision } from "../model/reviewEvidence";
 
@@ -45,6 +45,7 @@ export function PaymentReviewDialog(props: PaymentReviewDialogProps) {
   });
   const proofId = order.paymentProofImageId;
   const prepayment = order.actualStatus === "AWAITING_PREPAYMENT_APPROVAL";
+  const plannedPrepayment = props.agentId !== undefined && prepayment ? formatLegacyPrepayment(order) : null;
   const reviewing = prepayment || order.actualStatus === "AWAITING_PAYMENT_APPROVAL";
   return <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" sx={{ "& .MuiButton-root": { minHeight: 44 } }}>
     <DialogTitle>Проверка платежа по заказу №{order.orderId}</DialogTitle>
@@ -55,6 +56,10 @@ export function PaymentReviewDialog(props: PaymentReviewDialogProps) {
       {reviewing && !props.unavailable && <>
         <Typography variant="h6">{prepayment ? "Предоплата" : "Полная оплата"}</Typography>
         {prepayment && <Typography>Сверьте поступление с согласованной суммой предоплаты.</Typography>}
+        {prepayment && props.agentId !== undefined && <Box>
+          {plannedPrepayment && <Typography fontWeight={600}>Предусмотренная предоплата по старым данным: {plannedPrepayment}</Typography>}
+          <Typography variant="body2" color="text.secondary">Актуальная согласованная сумма предоплаты в расчёте недоступна.</Typography>
+        </Box>}
         {order.calculation ? <OrderCalculationSummary order={order} /> : <Alert severity="warning">Актуальный расчёт не получен</Alert>}
         <OrderDeliverySnapshot order={order} />
         {props.previousReturn && <Typography>Предыдущий возврат чека №{props.previousReturn.imageId}: {props.previousReturn.reason}</Typography>}

@@ -3,11 +3,12 @@ import { deliveryCarrierLabels, getOrderDeliveryAddress } from "../lib/orderDeli
 import { getOrderPaymentBreakdown } from "../lib/orderPaymentBreakdown";
 import type { ListOrdersModel } from "../model/types";
 
-export function OrderDeliverySnapshot({ order, compact = false, showCost = false, participantDetails = false }: {
+export function OrderDeliverySnapshot({ order, compact = false, showCost = false, participantDetails = false, adminDetails = false }: {
   order: Pick<ListOrdersModel, "deliveryCarrier" | "deliveryAddress" | "transfer" | "calculation" | "termsVersion">;
   compact?: boolean;
   showCost?: boolean;
   participantDetails?: boolean;
+  adminDetails?: boolean;
 }) {
   if (compact && order.deliveryCarrier == null && order.deliveryAddress == null) return null;
   const carrier = order.deliveryCarrier && deliveryCarrierLabels[order.deliveryCarrier];
@@ -26,8 +27,8 @@ export function OrderDeliverySnapshot({ order, compact = false, showCost = false
   </Stack>;
   return (
     <Stack spacing={0.25} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
-      {carrier && <Typography variant="body2">Служба доставки: {carrier}</Typography>}
-      {!compact && <Typography variant="caption" color="text.secondary">Адрес</Typography>}
+      {(carrier || adminDetails) && <Typography variant="body2">Служба доставки: {carrier || "Не указана"}</Typography>}
+      {!compact && <Typography variant="caption" color="text.secondary">{adminDetails ? "Адрес или ПВЗ" : "Адрес"}</Typography>}
       <Typography variant="body2">{getOrderDeliveryAddress(order)}</Typography>
       {showCost && <Typography variant="body2">Стоимость доставки: {delivery.deliveryLabel}</Typography>}
       {!showCost && compact && delivery.amounts.deliveryAmount === null && (

@@ -40,6 +40,18 @@ function formatDecimal(value: string, formatter: Intl.NumberFormat) {
   return formatter.formatToParts(BigInt(integer)).map(part => part.type === "fraction" ? fraction : part.value).join("");
 }
 
+// The legacy planned amount is informational; the current calculation has no such field.
+export function formatLegacyPrepayment(order: Pick<ListOrdersDto, "prepaymentAmount"> & { product: Pick<ListOrdersDto["product"], "currency"> }) {
+  const value = order.prepaymentAmount;
+  const currency = order.product.currency;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || !currencies.has(currency)) return null;
+  const raw = String(value);
+  const scale = Math.max(new Intl.NumberFormat("ru-RU", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 0, raw.split(".")[1]?.length ?? 0);
+  const normalized = decimal(raw, scale);
+  if (normalized === null || scale > 20) return null;
+  return formatDecimal(normalized, new Intl.NumberFormat("ru-RU", { style: "currency", currency, minimumFractionDigits: scale, maximumFractionDigits: scale }));
+}
+
 export function orderMoneyUnits(value: unknown, calculation: Terms["calculation"]) {
   if (!calculation || !validMoneyFormat(calculation)) return null;
   const amount = decimal(value, calculation.scale);

@@ -47,8 +47,9 @@ export function DeliveryTermsEditor(props: EditorProps & { onEditing?: (editing:
     if (saved) { setBaseline(null); onEditing?.(false); }
   });
   if (participant && !editable && !baseline && !state?.message && !state?.busy && !needsCheck) return null;
+  if (!participant && !editable && !baseline && available && !state?.message && !state?.busy && !needsCheck && !knownCaseId && !pendingReview) return null;
   return <Stack spacing={1} sx={{ "& .MuiButton-root": { minHeight: 44 } }}>
-    {!participant && <Typography variant="caption" color="text.secondary">Версия условий: {hasTermsVersion(order.termsVersion) ? order.termsVersion : "не получена"}</Typography>}
+    {!participant && (baseline || state?.message || needsCheck) && <Typography variant="caption" color="text.secondary">Версия условий: {hasTermsVersion(order.termsVersion) ? order.termsVersion : "не получена"}</Typography>}
     {pendingReview && (!participant || editable || baseline || locked) && <Alert severity="info">Проверка платежа ещё не завершена. После сверки можно сохранить условия доставки.</Alert>}
     {knownCaseId && <Typography>По заказу открыто обращение #{knownCaseId}</Typography>}
     {!participant && blocked && <Typography variant="body2">{blocked}</Typography>}
@@ -57,7 +58,7 @@ export function DeliveryTermsEditor(props: EditorProps & { onEditing?: (editing:
     {participant && state?.busy && <Typography variant="body2" role="status">{state.phase === "pending" ? "Изменяем условия доставки…" : "Проверяем результат изменения…"}</Typography>}
     {state?.message && <Alert severity={state.phase === "idle" && state.message === "Условия доставки обновлены" ? "success" : "info"}>{state.message}</Alert>}
     {!participant && state?.readError && <Alert severity="warning">Не удалось подтвердить актуальные условия. {state.readError}</Alert>}
-    {!participant && (locked || knownCaseId || blocked || !available) && <Button disabled={state?.busy} onClick={() => void check()}>Проверить актуальные условия</Button>}
+    {!participant && (locked || knownCaseId || needsCheck || !available) && <Button disabled={state?.busy} onClick={() => void check()}>Проверить актуальные условия</Button>}
     {participant && needsCheck && !state?.busy && <Alert severity="warning" sx={{ "& .MuiAlert-message": { minWidth: 0 } }}>
       <Stack spacing={0.75} alignItems="flex-start">
         {state?.readError ? `Не удалось подтвердить актуальные условия. ${state.readError}` :
@@ -66,7 +67,7 @@ export function DeliveryTermsEditor(props: EditorProps & { onEditing?: (editing:
         <Button color="inherit" variant="outlined" disabled={state?.busy} onClick={() => void check()}>{checkLabel}</Button>
       </Stack>
     </Alert>}
-    {!baseline && (!participant || canStart) && <Button disabled={!canStart} onClick={start} variant="outlined" sx={{ alignSelf: { sm: "flex-start" } }}>Изменить условия доставки</Button>}
+    {!baseline && (participant ? canStart : editable) && <Button disabled={!canStart} onClick={start} variant="outlined" sx={{ alignSelf: { sm: "flex-start" } }}>Изменить условия доставки</Button>}
     {baseline && <Stack component="form" onSubmit={save} noValidate sx={{ gap: 1.25, display: "grid",
       gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" }, "& .MuiInputBase-root": { minHeight: 44 } }}>
       {!participant && <Typography variant="caption" color="text.secondary" sx={{ gridColumn: "1 / -1" }}>Редактируется версия {baseline.termsVersion}</Typography>}

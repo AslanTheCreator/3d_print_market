@@ -110,12 +110,13 @@ export function AdminOrderActions({ order, session, changed, lockPanel, inCurren
   if (flags.canCancel) actions.push("CANCEL");
   const staleAction = action !== null && (!inCurrentList || !actions.includes(action));
   const close = () => { if (!closeBlocked && (!hasUnsavedInput || window.confirm("Отменить введённый комментарий?"))) { setAction(null); form.reset(); } };
-  return <Stack spacing={1}>
+  return <Stack spacing={1} data-admin-operation-active={action || busy || unknown || accepted || cancel.unknown || cancel.accepted || error ? "true" : undefined}>
     {otherAccepted && <Alert severity="success">{otherReconciled ? "Статус заказа перечитан; повтор действия не отправлялся" : "Действие принято сервером"}</Alert>}
     {cancel.accepted && <Alert severity="success" action={action !== "CANCEL" && <Button disabled={busy} onClick={() => void checkResult(true)}>Обновить список</Button>}>{cancel.reconciled ? "Статус заказа перечитан; повтор действия не отправлялся" : "Действие принято сервером"}</Alert>}
     {cancel.busy && action !== "CANCEL" && <Alert severity="info">Отмена заказа выполняется. Повторная отправка заблокирована.</Alert>}
     {cancel.unknown && action !== "CANCEL" && <Alert severity="warning" action={<Button disabled={busy} onClick={() => void checkResult(true)}>Проверить результат</Button>}>{cancel.recoveryMessage || "Ответ не получен. Операция могла выполниться."}</Alert>}
-    <Stack direction="row" flexWrap="wrap" gap={1}>{actions.map((item) => <Button key={item} color={item === "CANCEL" ? "error" : "primary"} variant={item === "CANCEL" ? "outlined" : "contained"} disabled={busy || cancel.reviewBlocked || otherUnknown || otherAccepted || (item === "CANCEL" && cancel.accepted)}
+    {actions.length > 0 && cancel.reviewBlocked && <Alert severity="info">Другая операция по заказу ещё не завершена. Проверьте её результат.</Alert>}
+    <Stack gap={1}>{actions.map((item) => <Button key={item} fullWidth color={item === "CANCEL" ? "error" : "primary"} variant={item === "CANCEL" ? "outlined" : "contained"} disabled={!inCurrentList || busy || cancel.reviewBlocked || otherUnknown || otherAccepted || (item === "CANCEL" && cancel.accepted)}
       onClick={() => { if (item === "CANCEL") form.reset({ comment: cancel.comment, deliveryUrl: "" }); setAction(item); setError(undefined); }}>{labels[item]}</Button>)}</Stack>
     <Dialog open={!!action} onClose={close} fullWidth maxWidth="sm"><DialogTitle>{action && labels[action]}</DialogTitle>
       <form onSubmit={(event) => form.handleSubmit(submit)(event)}><DialogContent><Stack spacing={2}>

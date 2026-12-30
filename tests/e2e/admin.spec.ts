@@ -218,7 +218,7 @@ test("order attachment uses authorization and has retry after forbidden response
   page.on("request", (request) => { if (request.method() === "GET" && request.url().includes("/images?")) imageHeaders.push(request.headers().authorization); });
   await page.goto("/admin/orders"); await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   const detail = page.getByRole("dialog", { name: "Детали заказа" });
-  await expect(detail.getByRole("heading", { name: "Дополнительные вложения" })).toBeVisible();
+  await expect(detail.getByRole("button", { name: /^Дополнительные вложения/ })).toHaveAttribute("aria-expanded", "true");
   await expect(detail.getByText("Нет доступа к файлу")).toBeVisible();
   state.proofStatus = 200;
   await detail.getByRole("button", { name: "Повторить", exact: true }).click();
@@ -258,7 +258,7 @@ test("agent prepayment review displays updated terms before another submit", asy
   state.orders = [order];
   await page.goto("/admin/orders?status=AWAITING_PREPAYMENT_APPROVAL");
   await page.getByRole("button", { name: "Открыть заказ #202" }).click();
-  await page.getByRole("button", { name: "Подтвердить предоплату" }).click();
+  await page.getByRole("button", { name: "Проверить предоплату" }).click();
   const form = page.getByRole("dialog", { name: "Проверка платежа по заказу №202" });
   await expect(form.getByText("Итого с доставкой: 4 500,00 ₽")).toBeVisible();
   await form.getByRole("checkbox").check();
@@ -302,7 +302,7 @@ test("admin return reason is cleared on a new payment cycle, order or agent", as
   await page.goto("/admin/orders?status=all");
   await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   const drawer = page.getByRole("dialog", { name: "Детали заказа", exact: true });
-  const label = "Подтвердить предоплату";
+  const label = "Проверить предоплату";
   await drawer.getByRole("button", { name: label }).click();
   const form = page.getByRole("dialog", { name: /Проверка платежа по заказу/ });
   await form.getByLabel("Причина возврата").fill("Черновик по заказу 201");

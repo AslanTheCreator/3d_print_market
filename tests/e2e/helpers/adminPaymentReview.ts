@@ -14,7 +14,7 @@ export async function adminReviewFixture(page: Page, baseURL: string | undefined
   await prepare?.();
   await page.goto(agentPage ? `/admin/agents/2?tab=orders&status=${order.actualStatus}` : `/admin/orders?status=${order.actualStatus}`);
   await page.getByRole("button", { name: "Открыть заказ #201" }).click();
-  await page.getByRole("button", { name: prepayment ? "Подтвердить предоплату" : "Проверить оплату" }).click();
+  await page.getByRole("button", { name: prepayment ? "Проверить предоплату" : "Проверить оплату" }).click();
   const dialog = page.getByRole("dialog", { name: "Проверка платежа по заказу №201" });
   await expect(dialog.getByText("Агент #2")).toBeVisible();
   const checkbox = dialog.getByRole("checkbox");

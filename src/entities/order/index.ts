@@ -1,4 +1,6 @@
 export { orderQueryKeys } from "./model/queryKeys";
+export { parseOrderDateTimestamp } from "./lib/orderDate";
+export { sortOrderHistories } from "./lib/orderHistory";
 
 // Queries
 export { orderTermsApi } from "./api/orderTermsApi";
@@ -54,7 +56,7 @@ export { OrderPromotion } from "./ui/OrderPromotion";
 export { OrderDeliverySnapshot } from "./ui/OrderDeliverySnapshot";
 export { deliveryCarrierLabels, deliveryAddressMaxLength, getDeliveryFieldErrors, getOrderDeliveryAddress } from "./lib/orderDelivery";
 export type { DeliveryCarrier, OrderCreateModel } from "./model/types";
-export { getOrderPaymentBreakdown, getOrderPromotion, orderMoneyUnits, hasOrderPrepayment } from "./lib/orderPaymentBreakdown";
+export { getOrderPaymentBreakdown, formatLegacyPrepayment, getOrderPromotion, orderMoneyUnits, hasOrderPrepayment } from "./lib/orderPaymentBreakdown";
 export { getOrderReviewState } from "./lib/orderReviewState";
 export type { OrderPaymentBreakdown } from "./lib/orderPaymentBreakdown";
 export {
