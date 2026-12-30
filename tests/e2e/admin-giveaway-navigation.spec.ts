@@ -5,7 +5,7 @@ import { fillConversion, setupGiveawayConversion } from "./helpers/adminGiveaway
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const rules = (page: Page) => page.getByRole("textbox", { name: "Правила участия", exact: true });
-const menu = (page: Page, name: string) => page.getByRole("list", { name: "Разделы администрирования" }).getByRole("link", { name, exact: true });
+const menu = (page: Page, name: string) => page.getByRole("navigation", { name: "Разделы администрирования" }).getByRole("link", { name, exact: true });
 const markDocument = (page: Page) => page.evaluate(() => { document.documentElement.dataset.navigationProbe = "original-document"; });
 const expectSameDocument = (page: Page) => expect(page.locator("html")).toHaveAttribute("data-navigation-probe", "original-document");
 

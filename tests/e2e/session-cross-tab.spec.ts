@@ -142,12 +142,12 @@ test("QA-02 adult to minor updates the open search and hides protected results",
 test("QA-02 ADMIN to USER revokes the already open administrative page", async ({ page, context }) => {
   const neighbor = await openSession(page, context);
   await page.goto("/admin");
-  await expect(page.getByText("Панель администратора", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("admin-topbar")).toBeVisible();
   const documentTime = await page.evaluate(() => performance.timeOrigin);
   await neighbor.goto("/dashboard");
   await neighbor.getByRole("button", { name: "Выход", exact: true }).click();
   await expect(neighbor).toHaveURL(/\/auth\/login/);
-  await expect(page.getByText("Панель администратора", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("admin-topbar")).toHaveCount(0);
   await login(neighbor, "b");
   await expect(page.getByText("Доступ разрешён только администратору.")).toBeVisible();
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);

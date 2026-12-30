@@ -8,7 +8,7 @@ import { fulfillJson } from "./helpers/mobileAccount";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
 const rules = (page: Page) => page.getByRole("textbox", { name: "Правила участия", exact: true });
-const menu = (page: Page, name: string) => page.getByRole("list", { name: "Разделы администрирования" }).getByRole("link", { name, exact: true });
+const menu = (page: Page, name: string) => page.getByRole("navigation", { name: "Разделы администрирования" }).getByRole("link", { name, exact: true });
 const sameDocument = (page: Page) => expect(page.locator("html")).toHaveAttribute("data-navigation-probe", "original");
 const mark = (page: Page) => page.evaluate(() => { document.documentElement.dataset.navigationProbe = "original"; });
 const reconnect = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online")); });
