@@ -31,6 +31,7 @@ export async function setupAdmin(page: Page, baseURL: string | undefined, role =
     profile: { id: 2, login: "bot-two", status: "ACTIVE", fullName: "Продавец бота", phoneNumber: "", imageId: null, deadlineSending: 1, deadlinePayment: 2 },
     writes: [] as { path: string; method: string; body: Record<string, unknown> | null; search: string }[],
     reads: [] as string[], activeLists: 0, maxLists: 0, listDelay: 0, failedAgent: 0, categories: [1], imageIds: [77], orderReadStatus: 200, failOrderReadAfterAction: false,
+    scopeOrdersByAgent: false,
     cases: [adminCaseFixture()], caseReadStatus: 200, caseListStatus: 200, caseWriteStatus: 200, caseWriteCode: "ORDER_CASE_INVALID_TRANSITION",
     caseAbort: false, caseApplyBeforeAbort: false, caseRecord: true, failCaseReadAfterWrite: false,
     caseGate: Promise.resolve(), caseReadGate: Promise.resolve(), caseCompeting: null as OrderCaseDetail | null,
@@ -147,7 +148,8 @@ export async function setupAdmin(page: Page, baseURL: string | undefined, role =
     if (path === "/admin/actions/agent-orders" || /\/agents\/\d+\/orders$/.test(path)) {
       if (state.orderReadStatus !== 200) return fulfillJson(route, { code: "READ_FAILED", message: "Список заказов недоступен" }, state.orderReadStatus);
       const status = url.searchParams.get("status"); const pageIndex = Number(url.searchParams.get("page"));
-      return fulfillJson(route, state.orders.filter((item) => !status || item.actualStatus === status).slice(pageIndex * 50, (pageIndex + 1) * 50));
+      const agent = state.scopeOrdersByAgent ? path.match(/\/agents\/(\d+)\/orders$/)?.[1] : undefined;
+      return fulfillJson(route, state.orders.filter(item => (!status || item.actualStatus === status) && (!agent || item.sellerId === Number(agent))).slice(pageIndex * 50, (pageIndex + 1) * 50));
     }
     if (path.endsWith("/accounts")) return fulfillJson(route, state.accountsStatus === 200 ? state.accounts : { code: state.accountsStatus === 404 ? "ACCOUNT_NOT_FOUND" : "ERROR", message: "Реквизиты недоступны" }, state.accountsStatus);
     const resource = path.split("/").pop()!;

@@ -156,7 +156,7 @@ test("settings account 404 and read failure after create never duplicate POST", 
 
 for (const prepayment of [0, 2000]) test(`order confirms with root amounts and sellerId: ${prepayment}`, async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.orders = [adminOrderFixture(201, "BOOKED", prepayment)];
-  await page.goto("/admin/orders");
+  await page.goto("/admin/orders?status=BOOKED");
   await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   await expect(page.getByText("Товары: 4 000,00 ₽", { exact: true })).toBeVisible();
   await expect(page.getByText("Осталось оплатить: 3 500,00 ₽", { exact: true })).toBeVisible();
@@ -203,7 +203,7 @@ test("SHIP validates URL and preserves input after refusal", async ({ page, base
 
 test("unknown order outcome is reconciled without repeating action", async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.actionAbort = true; state.applyBeforeAbort = true;
-  await page.goto("/admin/orders");
+  await page.goto("/admin/orders?status=BOOKED");
   await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   await page.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
   await page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Подтвердить заказ", exact: true }) }).getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
@@ -212,16 +212,21 @@ test("unknown order outcome is reconciled without repeating action", async ({ pa
   expect(state.reads.some((path) => path === "/admin/actions/agents/2/orders?page=0&size=50")).toBeTruthy();
 });
 
-test("proof uses authorization and has retry after forbidden response", async ({ page, baseURL }) => {
+test("order attachment uses authorization and has retry after forbidden response", async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.orders[0].images = [77]; state.proofStatus = 403;
   const imageHeaders: (string | undefined)[] = [];
-  page.on("request", (request) => { if (request.url().includes("/images?")) imageHeaders.push(request.headers().authorization); });
+  page.on("request", (request) => { if (request.method() === "GET" && request.url().includes("/images?")) imageHeaders.push(request.headers().authorization); });
   await page.goto("/admin/orders"); await page.getByRole("button", { name: "Открыть заказ #201" }).click();
-  await expect(page.getByText("Нет доступа к файлу")).toBeVisible();
+  const detail = page.getByRole("dialog", { name: "Детали заказа" });
+  await expect(detail.getByRole("heading", { name: "Дополнительные вложения" })).toBeVisible();
+  await expect(detail.getByText("Нет доступа к файлу")).toBeVisible();
   state.proofStatus = 200;
-  await page.getByRole("button", { name: "Повторить", exact: true }).click();
-  await expect(page.getByRole("img", { name: "payment.png" })).toBeVisible();
-  expect(imageHeaders.every(Boolean)).toBeTruthy();
+  await detail.getByRole("button", { name: "Повторить", exact: true }).click();
+  const attachment = detail.getByRole("img", { name: "Файлы заказа 1", exact: true });
+  await expect(attachment).toBeVisible();
+  await expect.poll(() => attachment.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(detail.getByRole("img", { name: /Подтверждение оплаты/ })).toHaveCount(0);
+  expect(imageHeaders).toEqual(["Bearer admin-test-session", "Bearer admin-test-session"]);
 });
 
 test("desktop and mobile layouts fit and use accessible navigation", async ({ page, baseURL }) => {

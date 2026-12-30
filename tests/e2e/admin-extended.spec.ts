@@ -226,7 +226,7 @@ for (const status of [403, 500]) test(`admin action error ${status} preserves co
 test("unresolved outcome blocks repeated POST and uses paginated reconciliation", async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.actionAbort = true; state.actionStatus = 500;
   state.orders = [...Array.from({ length: 50 }, (_, index) => adminOrderFixture(index + 300, "COMPLETED")), adminOrderFixture()];
-  await page.goto("/admin/orders"); await page.getByRole("button", { name: "Открыть заказ #201" }).click();
+  await page.goto("/admin/orders?status=BOOKED"); await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   await page.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Подтвердить заказ", exact: true }) });
   await dialog.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
@@ -320,6 +320,7 @@ test("orders pagination accepts an empty next page and returns", async ({ page, 
   await page.goto("/admin/orders"); await page.getByRole("button", { name: "Далее", exact: true }).click();
   await expect(page.getByText(/На этой странице заказов нет/)).toBeVisible();
   await expect(page).toHaveURL(/page=1/);
+  await expect(page.getByRole("button", { name: "Сбросить", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Назад", exact: true }).click();
   await expect(page.getByRole("button", { name: "Открыть заказ #1", exact: true })).toBeVisible();
 });
@@ -418,7 +419,7 @@ test("expired admin profile clears access and preserves login return URL", async
 
 test("successful action followed by failed read cannot reopen stale actions", async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.failOrderReadAfterAction = true;
-  await page.goto("/admin/orders"); await page.getByRole("button", { name: "Открыть заказ #201" }).click();
+  await page.goto("/admin/orders?status=BOOKED"); await page.getByRole("button", { name: "Открыть заказ #201" }).click();
   await page.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Подтвердить заказ", exact: true }) });
   await dialog.getByRole("button", { name: "Подтвердить заказ", exact: true }).click();

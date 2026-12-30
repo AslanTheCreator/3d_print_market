@@ -71,7 +71,7 @@ test("admin sidebar, bot links, tabs and backlinks retain the root document", as
   await expect(page.getByRole("heading", { name: "Розыгрыши", exact: true })).toBeVisible(); await markDocument(page);
   await menu(page, "Боты").click(); await page.getByRole("link", { name: "Открыть бота", exact: true }).first().click();
   for (const name of ["Товары", "Настройки", "Заказы"]) { await page.getByRole("tab", { name, exact: true }).click(); await expectSameDocument(page); }
-  await page.getByRole("link", { name: "Обращения по всем заказам", exact: true }).click(); await expectSameDocument(page);
+  await menu(page, "Обращения").click(); await expectSameDocument(page);
   await menu(page, "Боты").click(); await page.getByRole("link", { name: "Открыть бота", exact: true }).first().click();
   await page.getByRole("link", { name: "← Все боты", exact: true }).click(); await expectSameDocument(page);
 });

@@ -1,6 +1,6 @@
 "use client";
-import Link from "next/link";
-import { useCallback, useState } from "react";
+import { Refresh } from "@mui/icons-material";
+import { useRef, useState } from "react";
 import { usePrivateScope } from "@/shared/lib/query";
 import { useAccountSessionKey } from "@/entities/session";
 import { useAgents } from "@/entities/agent";
@@ -10,14 +10,7 @@ import {
   readLocatedOrder,
   shareLocatedOrder,
   hasCurrentDeliveryVersion,
-  getOrderPaymentBreakdown,
-  OrderDeliverySnapshot,
-  OrderPromotion,
   adminOrderStatuses,
-  getOrderReviewState,
-  getOrderStatusMeta,
-  OrderProductThumbnail,
-  OrderStatusChip,
   useAdminOrders,
   type AdminOrderDto,
   type OrderStatus,
@@ -25,25 +18,19 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  Divider,
   Button,
   Drawer,
-  MenuItem,
-  Paper,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-  TableContainer,
-  TextField,
-  Typography,
   useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
-import { useUrlState, formatDateTime, parsePositiveSafeInteger, parseNonNegativeSafeInteger } from "@/shared/lib";
+import { AdminPageHeader, AdminPagination, AdminWorkspaceSurface } from "@/shared/ui/admin-workspace";
+import { useUrlState, parsePositiveSafeInteger, parseNonNegativeSafeInteger } from "@/shared/lib";
 import { AdminOrderDetail } from "./AdminOrderDetail";
+import { AdminOrderFilters } from "./AdminOrderFilters";
+import { AdminOrderList } from "./AdminOrderList";
 
 export function AdminOrders({ agentId }: { agentId?: number }) {
   const scope = usePrivateScope();
@@ -52,7 +39,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
   const desktop = useMediaQuery(useTheme().breakpoints.up("md"));
   const agents = useAgents(sessionKey);
   const { params, set } = useUrlState();
-  const statusParam = params.get("status") ?? "BOOKED";
+  const statusParam = params.get("status");
   const status = adminOrderStatuses.includes(statusParam as OrderStatus)
     ? (statusParam as OrderStatus)
     : undefined;
@@ -92,7 +79,7 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
   const imageQuery = useImageMetadataQuery(rows?.map(order => order.product.imageId));
   const orders = mapImageMetadata(rows ?? [], order => order.product.imageId, imageQuery.data);
   const [message, setMessage] = useState("");
-  const lockPanel = useCallback((value: boolean) => setLocked(value), []);
+  const lockPanel = setLocked;
   const changed = async (preserveDraft = false) => {
     if (!scope.isCurrent()) return;
     await client.invalidateQueries({
@@ -112,212 +99,54 @@ export function AdminOrders({ agentId }: { agentId?: number }) {
       setMessage("Список обновлён: заказ больше не входит в текущую выборку.");
     }
   };
+  const heading = useRef<HTMLDivElement>(null);
+  const changePage = (nextPage: number) => {
+    set({ page: nextPage });
+    heading.current?.scrollIntoView({ block: "start" });
+  };
+  const filtered = status !== undefined || (!agentId && params.has("agent"));
   return (
-    <Stack spacing={3}>
-      <Stack direction="row" justifyContent="space-between">
-        <Typography component={agentId ? "h2" : "h1"} variant="h4">
-          Заказы
-        </Typography>
-        <Button
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
+    <Stack spacing={1.5} minWidth={0}>
+      <AdminPageHeader title="Заказы" nested={!!agentId} ref={heading} action={
+        <Button variant="outlined" color="inherit" startIcon={<Refresh />} disabled={query.isFetching} onClick={() => void query.refetch()} sx={{ borderColor: "divider", px: 1.5 }}>
           Обновить
         </Button>
-      </Stack>
-      <Button component={Link} prefetch={false} href="/admin/order-cases" sx={{ alignSelf: "start" }}>Обращения по всем заказам</Button>
-      <Stack direction="row" gap={1} flexWrap="wrap">
-        {[
-          ["BOOKED", "Новые"],
-          ["AWAITING_PREPAYMENT_APPROVAL", "Предоплата"],
-          ["ASSEMBLING", "К отправке"],
-        ].map(([value, label]) => (
-          <Button
-            key={value}
-            variant={status === value ? "contained" : "outlined"}
-            onClick={() => set({ status: value, page: 0 })}
-          >
-            {label}
-          </Button>
-        ))}
-      </Stack>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-        {!agentId && (
-          <TextField
-            select
-            fullWidth
-            label="Бот"
-            InputLabelProps={{ shrink: true }}
-            SelectProps={{ displayEmpty: true }}
-            value={selectedAgent ?? ""}
-            onChange={(event) =>
-              set({ agent: event.target.value || null, page: 0 })
-            }
-          >
-            <MenuItem value="">Все боты</MenuItem>
-            {agents.data?.map((agent) => (
-              <MenuItem key={agent.id} value={agent.id}>
-                {agent.login}
-              </MenuItem>
-            ))}
-          </TextField>
+      } />
+      <AdminWorkspaceSurface>
+        <AdminOrderFilters
+          fixedAgent={!!agentId}
+          agents={agents.data}
+          agent={selectedAgent}
+          status={status}
+          desktop={desktop}
+          filtered={filtered}
+          onAgentChange={agent => set({ agent, page: 0 })}
+          onStatusChange={status => set({ status, page: 0 })}
+          onReset={() => set({ agent: null, status: null, page: 0 })}
+        />
+        <RequestFeedback
+          pending={query.isFetching || agents.isPending}
+          error={query.error || agents.error}
+          retry={() => {
+            void query.refetch();
+            void agents.refetch();
+          }}
+        />
+        <ImageMetadataFeedback query={imageQuery} />
+        {query.error && rows?.length ? <Alert severity="warning">Показаны данные последнего успешного чтения. Обновите список перед работой с заказами.</Alert> : null}
+        {message && <Alert severity="success" onClose={() => setMessage("")}>{message}</Alert>}
+        {rows?.length === 0 && !query.error && !query.isFetching && (
+          <Alert severity="info">{page ? "На этой странице заказов нет. Вернитесь на предыдущую." : "Заказов с выбранными фильтрами нет"}</Alert>
         )}
-        <TextField
-          select
-          fullWidth
-          label="Статус заказа"
-          InputLabelProps={{ shrink: true }}
-          SelectProps={{ displayEmpty: true }}
-          value={status ?? ""}
-          onChange={(event) => set({ status: event.target.value, page: 0 })}
-        >
-          <MenuItem value="">Все статусы</MenuItem>
-          {adminOrderStatuses.map((value) => (
-            <MenuItem key={value} value={value}>
-              {getOrderStatusMeta(value).label}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Stack>
-      <RequestFeedback
-        pending={query.isFetching}
-        error={query.error || agents.error}
-        retry={() => {
-          void query.refetch();
-          void agents.refetch();
-        }}
-      />
-      <ImageMetadataFeedback query={imageQuery} />
-      {message && (
-        <Alert severity="success" onClose={() => setMessage("")}>
-          {message}
-        </Alert>
-      )}
-      {rows?.length === 0 && !query.error && (
-        <Alert severity="info">
-          {page
-            ? "На этой странице заказов нет. Вернитесь на предыдущую."
-            : "Заказов с выбранными фильтрами нет"}
-        </Alert>
-      )}
-      {desktop ? (
-        <TableContainer component={Paper} variant="outlined">
-          <Table aria-label="Заказы ботов">
-            <TableHead>
-              <TableRow>
-                {["Заказ", "Бот", "Товар", "Итого с доставкой", "Статус", "Действия"].map(
-                  (label) => (
-                    <TableCell key={label}>{label}</TableCell>
-                  ),
-                )}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {orders.map((order) => (
-                <TableRow
-                  key={order.orderId}
-                  selected={selected?.orderId === order.orderId}
-                >
-                  <TableCell>#{order.orderId}</TableCell>
-                  <TableCell>{order.sellerLogin}</TableCell>
-                  <TableCell sx={{ maxWidth: 260 }}>
-                    <Stack direction="row" spacing={1.5} alignItems="center">
-                      <OrderProductThumbnail image={order.image[0]} name={order.product.name} size={48} />
-                      <Stack minWidth={0} sx={{ overflowWrap: "anywhere" }}>
-                        <Typography variant="body2">{order.product.name}</Typography>
-                        <OrderDeliverySnapshot order={order} compact />
-                        <Typography variant="body2" color="text.secondary">
-                          {order.product.count} шт.
-                        </Typography>
-                        {getOrderReviewState(order, "admin") === "published" && (
-                          <Typography variant="caption" color="text.secondary">Отзыв оставлен</Typography>
-                        )}
-                      </Stack>
-                    </Stack>
-                  </TableCell>
-                  <TableCell>
-                    {getOrderPaymentBreakdown(order).totalLabel}
-                    <OrderPromotion order={order} compact />
-                  </TableCell>
-                  <TableCell>
-                    <OrderStatusChip status={order.actualStatus} />
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      disabled={query.isFetching || !!query.error}
-                      onClick={() => setSelected(order)}
-                      aria-label={`Открыть заказ #${order.orderId}`}
-                    >
-                      Открыть
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      ) : (
-        <Stack spacing={2}>
-          {orders.map((order) => (
-            <Paper key={order.orderId} variant="outlined" sx={{ p: 2 }}>
-              <Stack
-                direction={{ xs: "column", md: "row" }}
-                spacing={2}
-                alignItems={{ md: "center" }}
-              >
-                <Stack direction="row" spacing={1.5} alignItems="center">
-                  <OrderProductThumbnail image={order.image[0]} name={order.product.name} size={64} />
-                  <Stack flex={1} minWidth={0} sx={{ overflowWrap: "anywhere" }}>
-                    <Typography fontWeight={600}>
-                      Заказ #{order.orderId} · {order.product.name}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {order.sellerLogin} · {formatDateTime(order.createdAt)}
-                    </Typography>
-                    <OrderDeliverySnapshot order={order} compact />
-                    <Typography>
-                      {order.product.count} шт. ·{" "}
-                      Итого с доставкой: {getOrderPaymentBreakdown(order).totalLabel}
-                    </Typography>
-                    <OrderPromotion order={order} compact />
-                    {getOrderReviewState(order, "admin") === "published" && (
-                      <Typography variant="caption" color="text.secondary">Отзыв оставлен</Typography>
-                    )}
-                  </Stack>
-                </Stack>
-                <OrderStatusChip status={order.actualStatus} />
-                <Button
-                  variant="outlined"
-                  disabled={query.isFetching || !!query.error}
-                  onClick={() => setSelected(order)}
-                >
-                  Открыть заказ #{order.orderId}
-                </Button>
-              </Stack>
-            </Paper>
-          ))}
-        </Stack>
-      )}
-      <Stack direction="row" alignItems="center" spacing={2}>
-        <Button
-          disabled={page === 0 || query.isFetching}
-          onClick={() => set({ page: page - 1 })}
-        >
-          Назад
-        </Button>
-        <Typography>Страница {page + 1}</Typography>
-        <Button
-          disabled={
-            query.isFetching ||
-            !query.data ||
-            query.data.serverCount < 50 ||
-            !!query.error
-          }
-          onClick={() => set({ page: page + 1 })}
-        >
-          Далее
-        </Button>
-      </Stack>
+        {orders.length > 0 && <AdminOrderList orders={orders} desktop={desktop} selected={selected} disabled={query.isFetching || !!query.error} onSelect={setSelected} />}
+        <Divider />
+        <AdminPagination
+          page={page}
+          previousDisabled={page === 0 || query.isFetching}
+          nextDisabled={query.isFetching || !query.data || query.data.serverCount < 50 || !!query.error}
+          onPageChange={changePage}
+        />
+      </AdminWorkspaceSurface>
       <Drawer
         anchor="right"
         open={!!selected}

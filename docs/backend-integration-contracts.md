@@ -14,10 +14,10 @@
 | Запрос | Контракт |
 | --- | --- |
 | `GET /order/customer`, `GET /order/seller` | FindOrderResponse[] текущего участника |
-| `GET /admin/actions/agent-orders?page=0&size=50&status=...` | FindOrderResponse[] всех агентов, ADMIN |
+| `GET /admin/actions/agent-orders?page=0&size=50` | FindOrderResponse[] всех агентов, ADMIN |
 | `GET /admin/actions/agents/{agentId}/orders?page=0&size=50` | FindOrderResponse[] конкретного агента, ADMIN |
 
-Отдельный участнический GET одного заказа не подтверждён; контрольное чтение использует соответствующий список и ID. ADMIN списка заказов использует root sellerId для агента. Массивы без content/totalPages; конец страницы по числу исходных строк, не по отфильтрованным UI-строкам.
+Оба ADMIN списка поддерживают необязательный одиночный `status`; без параметра возвращается очередь без фильтра статуса. Отдельный участнический GET одного заказа не подтверждён; контрольное чтение использует соответствующий список и ID. ADMIN списка заказов использует root sellerId для агента. Массивы без content/totalPages; конец страницы по числу исходных строк, не по отфильтрованным UI-строкам.
 
 | Поле FindOrderResponse | Семантика |
 | --- | --- |

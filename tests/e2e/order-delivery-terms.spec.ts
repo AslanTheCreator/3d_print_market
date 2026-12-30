@@ -136,7 +136,7 @@ test("ADMIN: конфликт переводит заказ за пределы 
     Object.assign(order,{termsVersion:1, actualStatus:"ASSEMBLING", deliveryAddress:"Новый адрес после сборки"});
     return fulfillJson(route,{code:"ORDER_TERMS_STALE",status:409,message:"Конфликт"},409);
   });
-  await page.goto("/admin/orders");
+  await page.goto("/admin/orders?status=BOOKED");
   await page.getByRole("button",{name:"Открыть заказ #201"}).click();
   await page.getByRole("button",{name:"Изменить условия доставки"}).click();
   await saveFreeDelivery(page);

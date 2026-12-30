@@ -232,7 +232,7 @@ test("stale admin money and a stale list cannot enable a second review", async (
   apply("approve"); await check.click();
   await expect(dialog.getByText("Решение подтверждено историей заказа.")).toBeVisible();
   await dialog.getByRole("button", { name: "Закрыть" }).click();
-  await page.getByRole("link", { name: "Обращения по всем заказам" }).click();
+  await page.getByRole("navigation", { name: "Разделы администрирования" }).getByRole("link", { name: "Обращения", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Обращения по заказам" })).toBeVisible();
   state.orders = [old];
   await page.getByRole("link", { name: "Заказы", exact: true }).click();
