@@ -201,7 +201,7 @@ test("F08-A: повреждённая позиция 40 сохраняет па�
   await page.getByRole("button", { name: "Назад", exact: true }).click();
   await expect(entries).toHaveCount(50);
   shorter = true;
-  await page.getByRole("button", { name: "Обновить очередь", exact: true }).click();
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
   await expect(entries).toHaveCount(1);
   await expect(entries).toHaveAccessibleName("Открыть обращение #85");
   expect(warnings).toEqual([]);
@@ -384,7 +384,7 @@ test("concurrent Telegram edit requires explicit review and untouched field foll
 
 test("queue/detail errors recover without fake empty/success; missing currency and CREATE remain explicit", async ({ page, baseURL }) => {
   const state = await setupAdmin(page, baseURL); state.caseListStatus = 500;
-  await page.goto("/admin/order-cases"); await expect(page.getByRole("button", { name: "Повторить" })).toBeVisible(); await expect(page.getByText("Обращений в этой выборке нет.")).toHaveCount(0);
+  await page.goto("/admin/order-cases"); await expect(page.getByRole("button", { name: "Повторить" })).toBeVisible(); await expect(page.getByText("Открытых обращений нет")).toHaveCount(0);
   state.caseListStatus = 200; await page.getByRole("button", { name: "Повторить" }).click();
   state.caseReadStatus = 403; await page.getByRole("button", { name: "Открыть обращение #301" }).click();
   await expect(drawer(page).getByRole("button", { name: "Повторить" })).toBeVisible(); await expect(accept(page)).toHaveCount(0);
