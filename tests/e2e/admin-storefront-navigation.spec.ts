@@ -60,12 +60,12 @@ test("Astra stage 9: unknown settings PUT survives ADMIN/storefront/profile/ADMI
 test("Astra stage 10: unknown disabled GIVEAWAY POST retains draft and guard through the full storefront path", async ({ page, baseURL }) => {
   const state = await setupGiveawayCreation(page, baseURL); await storefront(page);
   await page.goto("/admin/giveaways/new"); await expect(button(page, "Создать розыгрыш")).toBeEnabled(); await mark(page); await fillGiveawayCreation(page);
-  await page.getByRole("checkbox", { name: "Розыгрыш включён", exact: true }).uncheck(); state.abort = true; await button(page, "Создать розыгрыш").click();
+  await page.getByRole("checkbox", { name: "Включить розыгрыш", exact: true }).uncheck(); state.abort = true; await button(page, "Создать розыгрыш").click();
   await expect(page.getByText(/Результат создания неизвестен/)).toBeVisible();
   await toProfileViaStorefront(page); await returnToAdmin(page); await menu(page, "Розыгрыши").click(); await link(page, "Создать розыгрыш").click();
   await sameDocument(page); await expect(page.getByRole("textbox", { name: "Название приза", exact: true })).toHaveValue("Новый приз");
   await expect(page.getByRole("textbox", { name: "Описание приза", exact: true })).toHaveValue("Описание нового приза");
-  await expect(rules(page)).toHaveValue("Правила нового розыгрыша"); await expect(page.getByRole("checkbox", { name: "Розыгрыш включён", exact: true })).not.toBeChecked();
+  await expect(rules(page)).toHaveValue("Правила нового розыгрыша"); await expect(page.getByRole("checkbox", { name: "Включить розыгрыш", exact: true })).not.toBeChecked();
   await expect(button(page, "Создать розыгрыш")).toBeDisabled();
   await readAfter(page, "/admin/actions/giveaways/history", () => button(page, "Проверить историю").click());
   await expect(page.getByText(/совпадение названия не подтверждает создание/)).toBeVisible(); await expect(button(page, "Создать розыгрыш")).toBeDisabled();

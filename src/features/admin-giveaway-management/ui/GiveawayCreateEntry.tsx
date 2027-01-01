@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Add } from "@mui/icons-material";
 import { Alert, Button } from "@mui/material";
 import { hasAdminGiveawayAccess } from "@/entities/product";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -11,7 +12,7 @@ function useReceipt(session: number | null) {
 }
 export function GiveawayCreateLink({ session }: { session: number | null }) {
   const client = useQueryClient(), scope = usePrivateScope(); const receipt = useReceipt(session);
-  return <Button component={Link} href="/admin/giveaways/new" prefetch={false} variant="contained" disabled={receipt.data.busy} onClick={() => {
+  return <Button component={Link} href="/admin/giveaways/new" prefetch={false} variant="contained" startIcon={<Add />} disabled={receipt.data.busy} onClick={() => {
     const state = client.getQueryData<GiveawayCreationDraft>(giveawayCreationKey(session));
     if (scope.isCurrent() && scope.id === session && hasAdminGiveawayAccess(client, session) && state?.phase === "synced" && !state.busy)
       client.setQueryData(giveawayCreationKey(session), { ...emptyGiveawayCreation(), revision: state.revision + 1 });

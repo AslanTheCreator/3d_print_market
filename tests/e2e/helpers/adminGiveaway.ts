@@ -13,7 +13,7 @@ export const deferred = () => { let resolve!: () => void; const promise = new Pr
 export async function setupAdminGiveaway(page: Page, baseURL?: string, role = "ADMIN") {
   const admin = await setupAdmin(page, baseURL, role);
   await page.clock.setFixedTime(adminGiveawayNow);
-  const state = { admin, products: [adminGiveawayFixture()], readStatus: 200, historyStatus: 200, writeStatus: 200,
+  const state = { admin, products: [adminGiveawayFixture()], imageIds: [] as number[], readStatus: 200, historyStatus: 200, writeStatus: 200,
     writeCode: "GIVEAWAY_WINDOW_OVERLAP", abort: false, applyOnAbort: false, failAfterWrite: false,
     putGate: Promise.resolve(), detailGate: async (_id: number) => {}, reads: [] as string[], writes: [] as GiveawaySettingsValues[],
   };
@@ -27,7 +27,7 @@ export async function setupAdminGiveaway(page: Page, baseURL?: string, role = "A
         return fulfillJson(route, state.historyStatus === 200 ? state.products.slice(pageIndex * 50, (pageIndex + 1) * 50) : { code: "READ_FAILED", message: "История недоступна" }, state.historyStatus);
       }
       const id = Number(path.split("/").pop()), product = state.products.find(item => item.id === id);
-      const data = structuredClone({ product, imageIds: [], categories: [{ id: 1, name: "Фигурки" }] });
+      const data = structuredClone({ product, imageIds: state.imageIds, categories: [{ id: 1, name: "Фигурки" }] });
       const status = product ? state.readStatus : 404;
       await state.detailGate(id);
       return fulfillJson(route, status === 200 ? data : { code: "READ_FAILED", message: "Детали недоступны" }, status);

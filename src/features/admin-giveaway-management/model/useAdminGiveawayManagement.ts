@@ -141,7 +141,7 @@ export function useAdminGiveawayManagement(session: number | null, id: number) {
     }
   }
   const dirty = state.initialized && giveawaySettingsFingerprint(state.values) !== state.baseline;
-  return { state, detail, agents, dirty, save, check, otherBlocked: other(),
+  return { state, detail, agents, dirty, save, check, allowed: access(), otherBlocked: other(),
     canWrite: access() && !other() && detail.isSuccess && typeof detail.data.product?.giveawayEnabled === "boolean" && detail.isFetchedAfterMount && !detail.isFetching && !state.busy && !state.attempt && !state.conflict && !state.readFailed && state.initialized,
     edit: (values: GiveawaySettingsValues) => { if (caller() && !get().busy && !get().attempt) update({ values }); },
     adopt: () => {

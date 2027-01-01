@@ -15,3 +15,4 @@ export {
   useOrderImagesQuery,
 } from "./model/useImageQueries";
 export { toOrderImageDataUrl } from "./lib/orderImageDataUrl";
+export { AdminScopedPhotoGallery } from "./ui/AdminScopedPhotoGallery";

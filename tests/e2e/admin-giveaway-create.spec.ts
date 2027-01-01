@@ -79,7 +79,7 @@ test("PRODUCT upload error retains form/file, explicit retry sends returned IDs 
 
 for (const code of ["GIVEAWAY_WINDOW_OVERLAP", "INVALID_REQUEST"]) test(`server 400 ${code} allows only explicit corrected retry and preserves fields`, async ({ page, baseURL }) => {
   const state = await setupGiveawayCreation(page, baseURL); await open(page); await fillGiveawayCreation(page); state.status = 400; state.code = code;
-  await submit(page).click(); await expect(page.getByText("Создание отклонено сервером", { exact: true })).toBeVisible(); await expect(name(page)).toHaveValue("Новый приз");
+  await submit(page).click(); await expect(page.getByText(code === "GIVEAWAY_WINDOW_OVERLAP" ? "Период пересекается с другим включённым розыгрышем. Измените даты." : "Создание отклонено сервером", { exact: true })).toBeVisible(); await expect(name(page)).toHaveValue("Новый приз");
   const start = page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true });
   await expect(start).toHaveAttribute("aria-invalid", code === "GIVEAWAY_WINDOW_OVERLAP" ? "true" : "false"); expect(state.creates).toHaveLength(1);
   state.status = 200; await submit(page).click(); await expect(page).toHaveURL(/\/admin\/giveaways$/); expect(state.creates).toHaveLength(2);
@@ -142,7 +142,7 @@ test("disabled creation accepts a past valid window, while enabling it cannot PO
   await page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true }).fill("2027-05-01T15:00");
   await page.getByLabel("Окончание (МСК, UTC+03:00)", { exact: true }).fill("2027-05-02T15:00"); await submit(page).click();
   await expect(page.getByText("Для включения окончание должно быть в будущем")).toBeVisible(); expect(state.creates).toEqual([]);
-  await page.getByRole("checkbox", { name: "Розыгрыш включён", exact: true }).uncheck(); await submit(page).click();
+  await page.getByRole("checkbox", { name: "Включить розыгрыш", exact: true }).uncheck(); await submit(page).click();
   await expect(page).toHaveURL(/\/admin\/giveaways$/); expect(state.creates[0].giveaway?.enabled).toBe(false); expect(state.public).toBeNull();
 });
 

@@ -13,7 +13,7 @@ const chipSx = { minWidth: 0, maxWidth: "100%", height: "auto", minHeight: 26,
   "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", fontSize: 12, lineHeight: 1.3, px: 0.75, py: 0.5 },
   "& .MuiChip-icon": { ml: 0.75, mr: 0, fontSize: 16, color: "inherit" } };
 
-export function AdminProductStatus({ product }: { product: AdminProductDto }) {
-  const meta = Object.hasOwn(statusMeta, product.status) ? statusMeta[product.status] : null;
-  return <Chip icon={meta?.icon} label={meta?.label ?? (product.status || "Не указан")} sx={{ ...chipSx, ...(meta && { bgcolor: meta.background, color: meta.color }) }} />;
+export function AdminProductStatus({ product, unknownLabel }: { product: { status?: AdminProductDto["status"] | null }; unknownLabel?: string }) {
+  const meta = product.status && Object.hasOwn(statusMeta, product.status) ? statusMeta[product.status] : null;
+  return <Chip icon={meta?.icon} label={meta?.label ?? (unknownLabel || product.status || "Не указан")} sx={{ ...chipSx, ...(unknownLabel && { "& .MuiChip-label": { ...chipSx["& .MuiChip-label"], fontSize: 11, px: 0.5 }, "& .MuiChip-icon": { ...chipSx["& .MuiChip-icon"], fontSize: 14, ml: 0.5 } }), ...(meta && { bgcolor: meta.background, color: meta.color }) }} />;
 }

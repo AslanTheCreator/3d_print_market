@@ -47,3 +47,4 @@ export function AdminPagination({ page, previousDisabled, nextDisabled, onPageCh
     </Stack>
   </Stack>;
 }
+export { AdminEditorSection, AdminEditorSections } from "./AdminEditorSections";

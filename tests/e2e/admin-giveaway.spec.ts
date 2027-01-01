@@ -64,8 +64,8 @@ test("history includes scheduled, running, ended and disabled with independent s
   }));
   await page.goto("/admin/giveaways");
   await expect(page.getByRole("link", { name: /Настройки розыгрыша #/ })).toHaveCount(50);
-  for (const status of ["AWAITING_GIVEAWAY", "ACTIVE", "TIME_EXPIRED", "BLOCKED"]) await expect(page.getByText(`Статус товара: ${status}`, { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("Публичный показ: выключен", { exact: true }).first()).toBeVisible();
+  for (const status of ["Запланирован розыгрыш", "Активен", "Истёк", "Заблокирован"]) await expect(page.getByText(status, { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Выключен", { exact: true }).first()).toBeVisible();
   expect(state.reads).toContain("/admin/actions/giveaways/history?page=0&size=50");
   await page.getByRole("button", { name: "Далее", exact: true }).click();
   await expect(page.getByText("На этой странице розыгрышей нет")).toBeVisible();
@@ -90,7 +90,7 @@ test("USER cannot read history/details or PUT; invalid ID starts no admin giveaw
 
 test("exact seven-field PUT, timezone instant round-trip, disable/re-enable, unchanged product fields", async ({ page, baseURL }) => {
   const state = await setupAdminGiveaway(page, baseURL), original = structuredClone(state.products[0]);
-  const enabled = page.getByRole("checkbox", { name: "Розыгрыш включён" });
+  const enabled = page.getByRole("checkbox", { name: "Включить розыгрыш" });
   const saved = page.getByText("Настройки сохранены и связанные данные обновлены.", { exact: true });
   const disabledSettings = {
     enabled: false,
@@ -135,7 +135,7 @@ test("past end permits disabling ended giveaway, but enabling and equal dates fa
   state.products[0] = adminGiveawayFixture(8101, { status: "TIME_EXPIRED", giveawayEndAt: "2027-06-01T11:00:00Z", giveawayStartAt: "2027-06-01T10:00:00Z" });
   await open(page); await save(page).click();
   await expect(page.getByText("Для включения окончание должно быть в будущем")).toBeVisible(); expect(state.writes).toEqual([]);
-  await page.getByRole("checkbox", { name: "Розыгрыш включён" }).uncheck(); await save(page).click();
+  await page.getByRole("checkbox", { name: "Включить розыгрыш" }).uncheck(); await save(page).click();
   await expect(page.getByText("Настройки сохранены и связанные данные обновлены.")).toBeVisible(); expect(state.writes).toHaveLength(1);
   await page.getByLabel("Окончание (МСК, UTC+03:00)", { exact: true }).fill("2027-06-01T13:00"); await save(page).click();
   await expect(page.getByText("Окончание должно быть позже начала")).toBeVisible(); expect(state.writes).toHaveLength(1);
@@ -157,7 +157,7 @@ for (const code of ["GIVEAWAY_WINDOW_OVERLAP", "INVALID_REQUEST"]) test(`400 ${c
   await open(page); await rules(page).fill("Мой черновик"); await save(page).click();
   await expect(save(page)).toBeEnabled(); await expect(rules(page)).toHaveValue("Мой черновик");
   await expect(page.getByText(/Сервер отклонил настройки/)).toBeVisible();
-  await expect(page.getByText("Проверьте даты: GIVEAWAY_WINDOW_OVERLAP")).toHaveCount(code === "GIVEAWAY_WINDOW_OVERLAP" ? 1 : 0);
+  await expect(page.getByText(/Измените даты розыгрыша и сохраните настройки/)).toHaveCount(code === "GIVEAWAY_WINDOW_OVERLAP" ? 1 : 0);
   expect(state.writes).toHaveLength(1);
 });
 
@@ -233,7 +233,7 @@ test("history error retries and disabled details ignore public 404", async ({ pa
   state.historyStatus = 200; await page.getByRole("button", { name: "Обновить историю", exact: true }).click();
   await expect(page.getByRole("link", { name: "Настройки розыгрыша #8101", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Настройки розыгрыша #8101", exact: true }).click(); await expect(save(page)).toBeEnabled();
-  await expect(page.getByRole("checkbox", { name: "Розыгрыш включён" })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Включить розыгрыш" })).not.toBeChecked();
 });
 
 test("role revocation during preflight prevents PUT; draft survives reopening and late old GET", async ({ page, baseURL }) => {

@@ -59,3 +59,4 @@ export type { AdminProductDto, AdminProductInput, AdminProductEditorData, AdminP
 export { adminProductOperationKeys, hasOtherAdminProductWrite } from "./model/adminProductOperation";
 export { AdminProductStatus } from "./ui/AdminProductStatus";
 export { productPublicHref } from "./lib/adminProductPublicHref";
+export { GiveawayStage, GiveawayVisibility, giveawayDateLabel } from "./ui/AdminGiveawayStatus";
