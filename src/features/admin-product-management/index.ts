@@ -1,2 +1,2 @@
 export { AdminProductEditor } from "./ui/AdminProductEditor";
-export { ProductStatusActions } from "./ui/ProductStatusActions";
+export { ProductStatusActions, getProductStatusAction, useProductStatusBlocked, type ProductStatusAction } from "./ui/ProductStatusActions";
