@@ -14,13 +14,27 @@ import {
 import { usePrivateMutation, usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 
-interface Attempt { input: AdminProductInput; status: "accepted" | "unknown" | "rejected"; converted: boolean }
+interface RestoreIntent {
+  session: number; productId: number; owner: number; input: Extract<AdminProductInput, { availability: "EXTERNAL_PRODUCT" }>;
+  confirmedInput?: string; phase: "unsent" | "rejected" | "unknown" | "accepted";
+}
+interface Attempt { input: AdminProductInput; status: "accepted" | "unknown" | "rejected"; converted: boolean; restore?: RestoreIntent }
+const retryableRestore = (intent: RestoreIntent) => intent.phase === "unsent" || intent.phase === "rejected";
+function matchesRestore(intent: RestoreIntent, fresh: AdminProductEditorData, session: number | null, id: number) {
+  const { product } = fresh;
+  return intent.session === session && intent.productId === id && product.id === id && product.participantId === intent.owner &&
+    product.availability === intent.input.availability && adminProductMatchesInput(fresh, intent.input) &&
+    (intent.confirmedInput === undefined || intent.confirmedInput === adminProductInputFingerprint(mapAdminProductToInput(fresh)));
+}
+const allowedRestoreStatus = (fresh: AdminProductEditorData) => fresh.product.status === "BLOCKED" || fresh.product.status === "ACTIVE";
+const restoreConflictMessage = "Владелец, тип, статус или сохранённые данные товара изменились. Восстановление требует сверки.";
+const confirmedRejection = (error: unknown) => error instanceof ApiError && error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
 export interface AdminProductDraft {
   values: AdminProductInput | null; baseline: string; revision: number; busy: boolean;
-  attempt: Attempt | null; message: string; conflict: boolean; readFailed: boolean; overlap: boolean; restorePending: boolean;
+  attempt: Attempt | null; message: string; conflict: boolean; readFailed: boolean; overlap: boolean; restorePending: RestoreIntent | null;
 }
 const empty = (): AdminProductDraft => ({ values: null, baseline: "", revision: 0, busy: false, attempt: null,
-  message: "", conflict: false, readFailed: false, overlap: false, restorePending: false });
+  message: "", conflict: false, readFailed: false, overlap: false, restorePending: null });
 
 export function useAdminProductManagement(session: number | null, id: number, initial?: AdminProductEditorData, ready = false) {
   const client = useQueryClient(), scope = usePrivateScope();
@@ -41,10 +55,15 @@ export function useAdminProductManagement(session: number | null, id: number, in
   const update = (patch: Partial<AdminProductDraft>) => { if (current()) client.setQueryData<AdminProductDraft>(key, old => ({ ...(old ?? empty()), ...patch })); };
   useEffect(() => {
     if (!scope.isCurrent() || scope.id !== session || !ready || !initial || state.busy || state.attempt) return;
+    if (state.restorePending) {
+      if ((!matchesRestore(state.restorePending, initial, session, id) || !allowedRestoreStatus(initial)) && !state.conflict)
+        client.setQueryData<AdminProductDraft>(key, old => ({ ...old!, conflict: true, message: restoreConflictMessage }));
+      return;
+    }
     const baseline = adminProductBaseline(initial);
     if (!state.values) client.setQueryData<AdminProductDraft>(key, old => ({ ...(old ?? empty()), values: mapAdminProductToInput(initial), baseline, revision: (old?.revision ?? 0) + 1 }));
     else if (state.baseline !== baseline && !state.conflict) client.setQueryData<AdminProductDraft>(key, old => ({ ...old!, conflict: true, message: "Товар или настройки изменились на сервере. Ввод сохранён. Перечитайте форму перед сохранением." }));
-  }, [client, key, scope, session, initial, ready, state.values, state.baseline, state.busy, state.attempt, state.conflict]);
+  }, [client, key, scope, session, initial, ready, state.values, state.baseline, state.busy, state.attempt, state.conflict, state.restorePending, id]);
   const mutation = usePrivateMutation({ mutationFn: async ({ owner, input, converted }: { owner: number; input: AdminProductInput; converted: boolean }) => {
     await adminProductApi.update(owner, id, input);
     if (input.availability === "EXTERNAL_PRODUCT" || converted) await invalidateStorefront();
@@ -88,7 +107,7 @@ export function useAdminProductManagement(session: number | null, id: number, in
     catch (error) {
       if (attempt?.status === "accepted" && initial && access()) {
         // Запись подтверждена: старые snapshots нельзя оставлять свежими после сбоя GET.
-        const owner = initial.product.participantId;
+        const owner = attempt.restore?.owner ?? initial.product.participantId;
         if (attempt.input.availability === "GIVEAWAY") {
           try { await synchronizeGiveaway(client, { session: session!, productId: id, agentId: owner, ownedByCurrentUser: false, scope, isCurrent: access, converted: attempt.converted }); } catch { /* Guard остаётся до успешной сверки. */ }
         } else await client.invalidateQueries({ queryKey: adminProductKeys.all(session), refetchType: "none" });
@@ -97,22 +116,29 @@ export function useAdminProductManagement(session: number | null, id: number, in
     }
     if (!access()) return;
     if (!attempt) { update({ readFailed: false, conflict: get().baseline !== adminProductBaseline(fresh), message: "Актуальные данные прочитаны. Ввод сохранён." }); return; }
-    const matches = adminProductMatchesInput(fresh, attempt.input);
+    const matches = adminProductMatchesInput(fresh, attempt.input) && (!attempt.restore || matchesRestore(attempt.restore, fresh, session, id));
     if (attempt.status === "unknown" && !matches) {
       update({ readFailed: false, message: "Результат PUT неизвестен. Отличающиеся данные не доказывают отказ записи; повторная отправка запрещена." }); return;
     }
     if (attempt.status === "unknown") {
-      update({ attempt: { ...attempt, status: "accepted" } });
+      update({ attempt: { ...attempt, status: "accepted" }, restorePending: attempt.restore ?? null });
       if (attempt.input.availability === "EXTERNAL_PRODUCT" || attempt.converted) await invalidateStorefront();
+    }
+    if (attempt.restore && attempt.status !== "rejected" && (!matches || !allowedRestoreStatus(fresh))) {
+      await client.invalidateQueries({ queryKey: adminProductKeys.all(session), refetchType: "none" });
+      update({ attempt: null, restorePending: attempt.restore, readFailed: false, conflict: true, message: restoreConflictMessage });
+      return;
     }
     if (attempt.status !== "rejected") await sync(fresh, attempt.converted);
     const final = attempt.status === "rejected" ? fresh : await read();
     if (!access()) return;
     const values = mapAdminProductToInput(final), baseline = adminProductBaseline(final);
-    if (attempt.status !== "rejected" && adminProductMatchesInput(final, attempt.input))
-      update({ values, baseline, revision: get().revision + 1, attempt: null, readFailed: false, conflict: false, overlap: false, message: "Изменения сохранены" });
-    else update({ attempt: null, readFailed: false, conflict: baseline !== get().baseline,
-      message: attempt.status === "rejected" ? get().message : "PUT принят, но товар уже изменён. Ввод сохранён. Перечитайте форму явно." });
+    const restoreMatches = !attempt.restore || matchesRestore(attempt.restore, final, session, id) && allowedRestoreStatus(final);
+    if (attempt.status !== "rejected" && adminProductMatchesInput(final, attempt.input) && restoreMatches) {
+      const restorePending = attempt.restore ? { ...attempt.restore, confirmedInput: adminProductInputFingerprint(values) } : null;
+      update({ values, baseline, revision: get().revision + 1, attempt: null, restorePending, readFailed: false, conflict: false, overlap: false, message: "Изменения сохранены" });
+    } else update({ attempt: null, readFailed: false, conflict: !restoreMatches || baseline !== get().baseline,
+      message: attempt.status === "rejected" ? get().message : attempt.restore ? restoreConflictMessage : "PUT принят, но товар уже изменён. Ввод сохранён. Перечитайте форму явно." });
   }
   async function invalidateStorefront() {
     const detailKeys = [productKeys.detail(id), productKeys.detail(String(id)), scope.key(productKeys.detail(id))];
@@ -124,24 +150,77 @@ export function useAdminProductManagement(session: number | null, id: number, in
       resetApiImages(client),
     ]);
   }
+  function verifyRestore(intent: RestoreIntent, fresh: AdminProductEditorData) {
+    if (!access()) throw new Error("Доступ ADMIN утрачен");
+    if (matchesRestore(intent, fresh, session, id) && allowedRestoreStatus(fresh)) return true;
+    update({ conflict: true, readFailed: false, message: restoreConflictMessage });
+    return false;
+  }
+  async function observeRestore(intent: RestoreIntent, fresh?: AdminProductEditorData) {
+    fresh ??= await read();
+    if (!verifyRestore(intent, fresh)) return;
+    const values = mapAdminProductToInput(fresh);
+    const restorePending = { ...intent, confirmedInput: intent.confirmedInput ?? adminProductInputFingerprint(values) };
+    update({ restorePending });
+    if (fresh.product.status === "ACTIVE") {
+      await sync(fresh, false);
+      const final = await read();
+      if (!verifyRestore(restorePending, final)) return;
+      if (final.product.status !== "ACTIVE") {
+        update({ conflict: true, readFailed: false, message: restoreConflictMessage });
+        return;
+      }
+      update({ restorePending: null, readFailed: false, conflict: false, values: mapAdminProductToInput(final), baseline: adminProductBaseline(final), revision: get().revision + 1, message: "Товар восстановлен" });
+      return;
+    }
+    update({ restorePending, values, baseline: adminProductBaseline(fresh), revision: get().revision + 1, readFailed: false, conflict: false,
+      message: retryableRestore(intent) ? "Сохранение подтверждено. Восстановление можно выполнить отдельно." : intent.phase === "accepted" ? "Сервер принял запрос восстановления, но товар остаётся BLOCKED. Повторный PUT запрещён; повторите только проверку." : "Результат восстановления не подтверждён. Статус BLOCKED не доказывает отказ записи. Повторный PUT запрещён; повторите только проверку." });
+  }
   async function check() {
     if (!caller() || get().busy) return;
     update({ busy: true });
-    try { await reconcile(); }
+    try {
+      const draft = get();
+      if (!draft.attempt && draft.restorePending) await observeRestore(draft.restorePending);
+      else await reconcile();
+    }
     catch { update({ readFailed: true, message: "Не удалось проверить детали, связи или доступ. Ввод сохранён; повторите только чтение." }); }
     finally { update({ busy: false }); }
   }
   async function restore() {
+    const draft = get(), intent = draft.restorePending;
+    if (!intent || draft.attempt || draft.conflict || other() || !retryableRestore(intent)) return;
     const fresh = await read();
-    if (!access() || fresh.product.availability !== "EXTERNAL_PRODUCT") throw new Error("Восстановление этого типа товара недоступно");
-    await adminProductApi.status(id, "ACTIVE");
-    await sync(fresh, false);
-    const final = await read();
-    update({ restorePending: false, readFailed: false, conflict: false, values: mapAdminProductToInput(final), baseline: adminProductBaseline(final), revision: get().revision + 1, message: "Товар восстановлен" });
+    if (!verifyRestore(intent, fresh)) return;
+    if (fresh.product.status === "ACTIVE") { await observeRestore(intent, fresh); return; }
+    if (get().conflict || other() || !access()) return;
+    const sent: RestoreIntent = { ...intent, confirmedInput: intent.confirmedInput ?? adminProductInputFingerprint(mapAdminProductToInput(fresh)), phase: "unknown" };
+    update({ restorePending: sent });
+    try {
+      await adminProductApi.status(id, "ACTIVE", false);
+      update({ restorePending: { ...sent, phase: "accepted" } });
+    } catch (error) {
+      if (!current()) return;
+      if (confirmedRejection(error)) update({ restorePending: { ...sent, phase: "rejected" } });
+    }
+    if (!access()) return;
+    const pending = get().restorePending!;
+    // The status PUT may have taken effect even if its response or control GET is lost.
+    if (!retryableRestore(pending)) await client.invalidateQueries({ queryKey: adminProductKeys.all(session), refetchType: "none" });
+    await observeRestore(pending);
   }
   async function retryRestore() {
-    if (!caller() || get().busy || get().attempt || other()) return;
-    update({ busy: true }); try { await restore(); } catch { update({ message: "Сохранение подтверждено. Восстановление недоступно; повторите отдельно." }); } finally { update({ busy: false }); }
+    const draft = get();
+    if (!caller() || draft.busy || draft.attempt || draft.conflict || draft.readFailed || !draft.restorePending || !retryableRestore(draft.restorePending) || other()) return;
+    update({ busy: true });
+    try { await restore(); }
+    catch { update({ readFailed: true, message: "Сохранение подтверждено. Не удалось проверить восстановление; повторите только чтение." }); }
+    finally { update({ busy: false }); }
+  }
+  function abandonRestore() {
+    const draft = get();
+    if (!caller() || draft.busy || draft.attempt || !draft.restorePending || !retryableRestore(draft.restorePending) || other()) return;
+    update({ restorePending: null, message: draft.conflict || draft.readFailed ? "Восстановление отменено. Ввод сохранён. Перечитайте форму перед сохранением." : "Восстановление отменено. Изменения товара сохранены." });
   }
   async function save(activate = false) {
     const draft = get(), input = draft.values;
@@ -154,26 +233,31 @@ export function useAdminProductManagement(session: number | null, id: number, in
       if (!caller()) return;
       if (adminProductBaseline(fresh) !== draft.baseline) { update({ conflict: true, message: "Товар или настройки изменились на сервере. Ввод сохранён. Перечитайте форму перед сохранением." }); return; }
       if (validation().length) { update({ message: validation().join(". ") }); return; }
-      const attempt: Attempt = { input, status: "unknown", converted: fresh.product.availability === "EXTERNAL_PRODUCT" && input.availability === "GIVEAWAY" };
+      if (activate && (input.availability !== "EXTERNAL_PRODUCT" || fresh.product.availability !== "EXTERNAL_PRODUCT" || fresh.product.status !== "BLOCKED")) {
+        update({ conflict: true, message: restoreConflictMessage }); return;
+      }
+      const restore: RestoreIntent | undefined = activate && input.availability === "EXTERNAL_PRODUCT"
+        ? { session: session!, productId: id, owner: fresh.product.participantId, input, phase: "unsent" } : undefined;
+      const attempt: Attempt = { input, status: "unknown", restore, converted: fresh.product.availability === "EXTERNAL_PRODUCT" && input.availability === "GIVEAWAY" };
       update({ attempt }); sent = true;
       await mutation.mutateAsync({ owner: fresh.product.participantId, input, converted: attempt.converted });
-      update({ attempt: { ...attempt, status: "accepted" }, restorePending: activate && input.availability === "EXTERNAL_PRODUCT" });
+      update({ attempt: { ...attempt, status: "accepted" }, restorePending: attempt.restore ?? null });
     } catch (error) {
       if (!current()) return;
       if (sent) {
-        const rejected = error instanceof ApiError && error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
+        const rejected = confirmedRejection(error);
         update({ attempt: { ...get().attempt!, status: rejected ? "rejected" : "unknown" }, overlap: error instanceof ApiError && error.statusCode === 400 && error.code === "GIVEAWAY_WINDOW_OVERLAP", message: error instanceof Error ? error.message : "Не удалось сохранить товар" });
       } else update({ readFailed: true, message: "Не удалось проверить свежие детали, связи или доступ. Запрос не отправлен; ввод сохранён." });
     } finally {
       try {
         if (sent && access()) await reconcile();
-        if (get().restorePending && !get().attempt && access()) await restore();
-      } catch { update({ readFailed: true, message: get().restorePending ? "Сохранение подтверждено. Восстановление недоступно; повторите отдельно." : "Результат требует проверки. Не удалось обновить данные; повторите только чтение." }); }
+        if (get().restorePending && !get().attempt && !get().conflict && access()) await restore();
+      } catch { update({ readFailed: true, message: get().restorePending ? "Сохранение подтверждено. Не удалось проверить восстановление; повторите только чтение." : "Результат требует проверки. Не удалось обновить данные; повторите только чтение." }); }
       finally { update({ busy: false }); }
     }
   }
   async function upload(file: File) {
-    if (!caller() || get().busy || get().attempt || other()) return;
+    if (!caller() || !ready || get().busy || get().attempt || get().restorePending || get().readFailed || get().conflict || other()) return;
     update({ busy: true, message: "" });
     try {
       await client.fetchQuery({ queryKey: ["admin", session, "access"], staleTime: 0, retry: false, queryFn: ({ signal }) => userApi.getProfileUser(signal) });
@@ -185,16 +269,17 @@ export function useAdminProductManagement(session: number | null, id: number, in
     } catch (error) { update({ message: error instanceof Error ? error.message : "Не удалось загрузить изображение" }); }
     finally { update({ busy: false }); }
   }
-  return { state, save, check, upload, retryRestore, otherBlocked: other(),
+  const canAbandonRestore = !!state.restorePending && retryableRestore(state.restorePending) && !state.busy && !state.attempt && !other() && access();
+  return { state, save, check, upload, retryRestore, abandonRestore, canAbandonRestore, canRetryRestore: canAbandonRestore && !state.conflict && !state.readFailed, otherBlocked: other(),
     canWrite: profile.isSuccess && profile.data.role === "ADMIN" && access() && ready && !!state.values && !state.busy && !state.attempt && !state.restorePending && !state.readFailed && !state.conflict && !other(),
     dirty: !!state.values && !!initial && adminProductInputFingerprint(state.values) !== adminProductInputFingerprint(mapAdminProductToInput(initial)),
-    edit: (values: AdminProductInput) => { if (caller() && !get().busy && !get().attempt) update({ values }); },
+    edit: (values: AdminProductInput) => { if (caller() && !get().busy && !get().attempt && !get().restorePending) update({ values }); },
     convert: () => {
-      if (!caller() || !ready || get().busy || get().attempt || other() || get().values?.availability !== "EXTERNAL_PRODUCT") return;
+      if (!caller() || !ready || get().busy || get().attempt || get().restorePending || other() || get().values?.availability !== "EXTERNAL_PRODUCT") return;
       update({ values: { ...get().values!, availability: "GIVEAWAY", giveaway: mapGiveawaySettings({ giveawayEnabled: true, giveawayWinnersCount: 1 }) }, revision: get().revision + 1 });
     },
     adopt: () => {
-      if (!caller() || get().busy || get().attempt || !ready || !initial || get().readFailed || other()) return;
+      if (!caller() || get().busy || get().attempt || get().restorePending || !ready || !initial || get().readFailed || other()) return;
       update({ values: mapAdminProductToInput(initial), baseline: adminProductBaseline(initial), revision: get().revision + 1, conflict: false, overlap: false, message: "Форма обновлена по актуальным данным." });
     },
   };

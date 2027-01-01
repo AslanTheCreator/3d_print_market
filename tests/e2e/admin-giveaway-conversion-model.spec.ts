@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { IsRestoringProvider, QueryClient, QueryClientProvider, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { adminGiveawayApi, adminGiveawayKeys, adminProductApi, adminProductKeys, adminProductOperationKeys,
-  adminProductBaseline, adminProductInputFingerprint, adminProductMatchesInput, giveawayProductRelations, giveawayKeys,
+  adminProductBaseline, adminProductInputFingerprint, adminProductMatchesInput, giveawayProductRelations, giveawayKeys, hasOtherAdminProductWrite,
   mapAdminProductToInput, mapGiveawaySettings, mergeAdminProduct, productKeys, synchronizeGiveaway, toAdminProductRequest,
   type AdminProductDto, type AdminProductEditorData, type AdminProductInput } from "@/entities/product";
 import { agentApi, agentKeys } from "@/entities/agent";
@@ -18,7 +18,7 @@ import { adminProductFixture } from "./helpers/admin";
 
 const future = (): AdminProductDto => adminGiveawayFixture(101, { used: true, giveawayStartAt: new Date(Date.now() + 60_000).toISOString(), giveawayEndAt: new Date(Date.now() + 86_400_000).toISOString() }) as AdminProductDto;
 const data = (product: AdminProductDto): AdminProductEditorData => ({ product: structuredClone(product), categoryIds: [1, 2], imageIds: [77, 78] });
-const seeded = (initial: AdminProductEditorData, values: AdminProductInput = mapAdminProductToInput(initial)): AdminProductDraft => ({ values, baseline: adminProductBaseline(initial), revision: 1, busy: false, attempt: null, message: "", conflict: false, readFailed: false, overlap: false, restorePending: false });
+const seeded = (initial: AdminProductEditorData, values: AdminProductInput = mapAdminProductToInput(initial)): AdminProductDraft => ({ values, baseline: adminProductBaseline(initial), revision: 1, busy: false, attempt: null, message: "", conflict: false, readFailed: false, overlap: false, restorePending: null });
 
 test("admin union and transport preserve external null/zero, nested giveaway and every source relationship without seller conversion", async () => {
   const original = authClient.put, calls: unknown[] = [];
@@ -154,4 +154,22 @@ for (const mode of ["success", "unknown-applied", "unknown-used", "unknown-unapp
     if (mode === "overlap") { expect(client.getQueryData<AdminProductDraft>(key)).toMatchObject({ overlap: true, attempt: null, values }); return; }
     expect(client.getQueryData<AdminProductDraft>(key)).toMatchObject({ attempt: null, readFailed: false, conflict: false, message: "Изменения сохранены" });
   } finally { gate.resolve(); stop(); scope.dispose(); client.clear(); adminProductApi.get = original.get; adminProductApi.relations = original.relations; adminProductApi.update = original.update; userApi.getProfileUser = original.profile; agentApi.list = original.agents; adminGiveawayApi.detail = original.detail; }
+});
+
+test("CR-01 pending composite restoration reserves product across editor types and status after busy clears", () => {
+  const client = new QueryClient();
+  const initial = data(adminProductFixture() as AdminProductDto);
+  const key = adminProductOperationKeys.product(1, 101);
+  const values = mapAdminProductToInput(initial);
+  if (values.availability !== "EXTERNAL_PRODUCT") throw new Error("Expected external product");
+  try {
+    client.setQueryData<AdminProductDraft>(key, { ...seeded(initial), restorePending: { session: 1, productId: 101, owner: 2, input: values, phase: "unknown" } });
+    expect(hasOtherAdminProductWrite(client, 1, 101, "status")).toBe(true);
+    expect(hasOtherAdminProductWrite(client, 1, 101, "settings")).toBe(true);
+    expect(hasOtherAdminProductWrite(client, 1, 102, "status")).toBe(false);
+    expect(hasOtherAdminProductWrite(client, 2, 101, "settings")).toBe(false);
+    client.setQueryData<AdminProductDraft>(key, { ...seeded(initial), restorePending: null });
+    expect(hasOtherAdminProductWrite(client, 1, 101, "status")).toBe(false);
+    expect(hasOtherAdminProductWrite(client, 1, 101, "settings")).toBe(false);
+  } finally { client.clear(); }
 });

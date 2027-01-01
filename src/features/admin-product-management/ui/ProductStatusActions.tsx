@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Block, History } from "@mui/icons-material";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from "@mui/material";
 import { adminProductApi, adminProductKeys, adminProductOperationKeys, hasAdminGiveawayAccess, hasOtherAdminProductWrite, type AdminProductDto } from "@/entities/product";
 import { usePrivateScope } from "@/shared/lib/query";
@@ -63,10 +64,10 @@ function RegularProductStatusActions({ product, session, disabled = false, reque
   }
   const cancel = () => { if (!busy) { setAction(null); request?.onClose(false); } };
   return <Stack spacing={1}>
-    {!request && <Stack direction="row" flexWrap="wrap" gap={1}>
-      {product.status === "ACTIVE" && <Button disabled={disabled || busy} color="error" onClick={() => setAction("BLOCKED")}>Заблокировать</Button>}
-      {product.status === "BLOCKED" && <Button disabled={disabled || busy} onClick={() => setAction("ACTIVE")}>Восстановить</Button>}
-      {product.status === "TIME_EXPIRED" && <Button disabled={disabled || busy} onClick={() => setAction("extend")}>Продлить</Button>}
+    {!request && <Stack spacing={1}>
+      {getProductStatusAction(product) === "BLOCKED" && <Button variant="outlined" startIcon={<Block />} disabled={disabled || busy} color="error" onClick={() => setAction("BLOCKED")}>Заблокировать</Button>}
+      {getProductStatusAction(product) === "ACTIVE" && <Button variant="outlined" startIcon={<History />} disabled={disabled || busy} onClick={() => setAction("ACTIVE")}>Восстановить</Button>}
+      {getProductStatusAction(product) === "extend" && <Button variant="outlined" startIcon={<History />} disabled={disabled || busy} onClick={() => setAction("extend")}>Продлить</Button>}
     </Stack>}
     {!request && saved && <Alert severity="success">Статус товара обновлён</Alert>}
     <Dialog open={action !== null} onClose={cancel}><DialogTitle>{action === "BLOCKED" ? "Заблокировать товар?" : action === "extend" ? "Продлить публикацию?" : "Восстановить товар?"}</DialogTitle>

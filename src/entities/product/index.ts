@@ -57,3 +57,5 @@ export { adminProductKeys, useAdminProductLists, useAdminProduct, useAdminProduc
 export { mergeAdminProduct, mapAdminProductToInput, giveawayProductRelations, adminProductBaseline, adminProductInputFingerprint, adminProductMatchesInput, toAdminProductRequest } from "./model/admin";
 export type { AdminProductDto, AdminProductInput, AdminProductEditorData, AdminProductRelations } from "./model/admin";
 export { adminProductOperationKeys, hasOtherAdminProductWrite } from "./model/adminProductOperation";
+export { AdminProductStatus } from "./ui/AdminProductStatus";
+export { productPublicHref } from "./lib/adminProductPublicHref";

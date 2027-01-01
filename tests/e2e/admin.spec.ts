@@ -44,7 +44,7 @@ test("bot conversion uses exact existing PUT, preserves source fields and relati
   await expect(page.getByRole("button", { name: "Восстановить", exact: true })).toHaveCount(0);
   const count = state.reads.filter(path => path === "/product/101").length;
   await page.reload(); await expect(page.getByRole("textbox", { name: "Правила участия", exact: true })).toHaveValue("Правила бота");
-  await expect(page.getByRole("link", { name: "← К списку", exact: true })).toHaveAttribute("href", returnTo);
+  await expect(page.getByRole("link", { name: "К списку товаров", exact: true })).toHaveAttribute("href", returnTo);
   expect(state.reads.filter(path => path === "/product/101")).toHaveLength(count);
   await page.getByRole("link", { name: "Настройки розыгрыша", exact: true }).click();
   await expect(page.getByRole("link", { name: "← К списку товаров", exact: true })).toHaveAttribute("href", returnTo);
@@ -128,7 +128,7 @@ test("incomplete product relations block save but preserve status actions", asyn
 });
 
 test("save and restore retries only status after partial success", async ({ page, baseURL }) => {
-  const state = await setupAdmin(page, baseURL); state.products[0].status = "BLOCKED"; state.restoreStatus = 500;
+  const state = await setupAdmin(page, baseURL); state.products[0].status = "BLOCKED"; state.restoreStatus = 400;
   await page.goto("/admin/products/101");
   await page.getByRole("button", { name: "Сохранить и восстановить", exact: true }).click();
   await expect(page.getByText("Изменения сохранены, но восстановление не завершено.")).toBeVisible();

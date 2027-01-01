@@ -63,6 +63,7 @@ export async function setupGiveawayConversion(page: Page, baseURL?: string, role
 function expectAuth(header: string | undefined) { if (header !== "Bearer admin-test-session") throw new Error("Expected current ADMIN authorization"); }
 export async function fillConversion(page: Page) {
   await page.getByRole("button", { name: "Преобразовать в розыгрыш", exact: true }).click();
+  await page.getByRole("dialog", { name: "Преобразовать товар в розыгрыш?" }).getByRole("button", { name: "Подтвердить" }).click();
   await page.getByRole("textbox", { name: "Telegram-ссылка", exact: true }).fill("https://t.me/bot_prize");
   await page.getByLabel("Начало (МСК, UTC+03:00)", { exact: true }).fill("2027-06-02T15:00");
   await page.getByLabel("Окончание (МСК, UTC+03:00)", { exact: true }).fill("2027-06-03T15:00");

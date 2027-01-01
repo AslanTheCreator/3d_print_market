@@ -1,16 +1,16 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Block, CheckCircleOutline, ContentCopy, DeleteOutline, History, Launch, MoreVert, RedeemOutlined } from "@mui/icons-material";
-import { Box, Button, Chip, IconButton, Menu, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { Block, ContentCopy, History, Launch, MoreVert } from "@mui/icons-material";
+import { Box, Button, IconButton, Menu, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import type { AgentSummary } from "@/entities/agent";
 import { useImageMetadataQuery } from "@/entities/image";
-import { useAdminProductRelations, type AdminProductDto } from "@/entities/product";
+import { AdminProductStatus, productPublicHref, useAdminProductRelations, type AdminProductDto } from "@/entities/product";
 import { getProductStatusAction, useProductStatusBlocked, type ProductStatusAction } from "@/features/admin-product-management";
 import { parsePositiveSafeInteger } from "@/shared/lib";
 import { useImageSource } from "@/shared/lib/image";
 import { ImageFallback } from "@/shared/ui/image-fallback";
-import { productCreated, productPrice, productPublicHref, productStock } from "../model/productWorkspace";
+import { productCreated, productPrice, productStock } from "../model/productWorkspace";
 
 const wide = "@container (min-width: 930px)";
 const mobileLabel = { display: "block", color: "text.secondary", fontSize: 12, [wide]: { display: "none" } };
@@ -29,22 +29,6 @@ function ProductPreview({ product, session, enabled }: { product: AdminProductDt
       ? <Box key={url} component="img" src={url} alt="" onError={() => setFailedSrc(url)} sx={{ width: "100%", height: "100%", objectFit: "cover" }} />
       : <ImageFallback compact label="Превью недоступно" loading={loading} />}
   </Box>;
-}
-
-const statusMeta = {
-  ACTIVE: { label: "Активен", color: "#12682e", background: "#e1f3e5", icon: <CheckCircleOutline /> },
-  BLOCKED: { label: "Заблокирован", color: "#a80c22", background: "#fde5e8", icon: <Block /> },
-  TIME_EXPIRED: { label: "Истёк", color: "#985100", background: "#fff1dc", icon: <History /> },
-  AWAITING_GIVEAWAY: { label: "Запланирован розыгрыш", color: "#066480", background: "#e4f2f8", icon: <RedeemOutlined /> },
-  DELETED: { label: "Удалён", color: "#494d58", background: "#eceef2", icon: <DeleteOutline /> },
-};
-const chipSx = { minWidth: 0, maxWidth: "100%", height: "auto", minHeight: 26,
-  "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", fontSize: 12, lineHeight: 1.3, px: 0.75, py: 0.5 },
-  "& .MuiChip-icon": { ml: 0.75, mr: 0, fontSize: 16, color: "inherit" } };
-
-function ProductStatus({ product }: { product: AdminProductDto }) {
-  const meta = Object.hasOwn(statusMeta, product.status) ? statusMeta[product.status] : null;
-  return <Chip icon={meta?.icon} label={meta?.label ?? (product.status || "Не указан")} sx={{ ...chipSx, ...(meta && { bgcolor: meta.background, color: meta.color }) }} />;
 }
 
 export type ProductCommand = { product: AdminProductDto; action: ProductStatusAction };
@@ -112,7 +96,7 @@ function ProductRow(props: RowProps) {
     <TableCell className="product-price"><Typography sx={mobileLabel}>Цена</Typography><Typography fontSize={{ xs: 14, md: 13 }} fontWeight={{ xs: 700, md: 500 }} sx={{ fontVariantNumeric: "tabular-nums" }}>{productPrice(product)}</Typography></TableCell>
     <TableCell className="product-stock"><Typography sx={mobileLabel}>Остаток</Typography>{productStock(product)}</TableCell>
     <TableCell className="product-created"><Typography sx={mobileLabel}>Создан</Typography>{productCreated(product.createdAt)}</TableCell>
-    <TableCell className="product-status"><ProductStatus product={product} /></TableCell>
+    <TableCell className="product-status"><AdminProductStatus product={product} /></TableCell>
     <TableCell className="product-actions"><ProductActions {...props} /></TableCell>
   </TableRow>;
 }

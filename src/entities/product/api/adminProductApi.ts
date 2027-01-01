@@ -20,8 +20,8 @@ export const adminProductApi = {
     }
     await authClient.put(`/admin/actions/agents/${agentId}/products/${id}`, toAdminProductRequest(input));
   },
-  async status(id: number, productStatus: "ACTIVE" | "BLOCKED") {
-    await authClient.put(`/admin/actions/product/${id}`, undefined, { params: { productStatus } });
+  async status(id: number, productStatus: "ACTIVE" | "BLOCKED", replayAfterRefresh = true) {
+    await authClient.put(`/admin/actions/product/${id}`, undefined, { params: { productStatus }, ...(replayAfterRefresh ? {} : { replayAfterRefresh: false }) });
   },
   async extend(agentId: number, id: number) {
     await authClient.post(`/admin/actions/agents/${agentId}/products/${id}/extend`);

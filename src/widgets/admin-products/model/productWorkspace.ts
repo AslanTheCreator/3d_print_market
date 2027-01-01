@@ -1,21 +1,11 @@
 import { isEqual } from "lodash";
 import { productCurrencies, type AdminProductDto } from "@/entities/product";
-import { formatDateTime, parsePositiveSafeInteger } from "@/shared/lib";
+import { formatDateTime } from "@/shared/lib";
 
 export const productStatuses = {
   ACTIVE: "Активные", AWAITING_GIVEAWAY: "Запланированные розыгрыши",
   BLOCKED: "Заблокированные", TIME_EXPIRED: "Истёкшие", DELETED: "Удалённые",
 };
-
-export function productPublicHref(product: AdminProductDto) {
-  const id = parsePositiveSafeInteger(product.id);
-  if (id === null) return undefined;
-  if (product.availability === "GIVEAWAY") {
-    return product.giveawayEnabled !== false && (product.status === "ACTIVE" || product.status === "AWAITING_GIVEAWAY") ? `/giveaways/${id}` : undefined;
-  }
-  return ["PURCHASABLE", "PREORDER", "EXTERNAL_PRODUCT"].includes(product.availability) && product.status === "ACTIVE"
-    ? `/catalog/${id}/detail` : undefined;
-}
 
 export function productPrice(product: AdminProductDto) {
   if (product.availability === "GIVEAWAY") return "Розыгрыш";

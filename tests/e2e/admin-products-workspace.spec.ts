@@ -179,7 +179,7 @@ test("C07-C1 filters apply before pagination, reset and editor return including 
   const editor = row(page, 104).getByRole("link", { name: "Редактировать" });
   expect(new URL((await editor.getAttribute("href"))!, baseURL).searchParams.get("returnTo")).toBe(back);
   await editor.click();
-  await page.getByRole("link", { name: "← К списку", exact: true }).click();
+  await page.getByRole("link", { name: "К списку товаров", exact: true }).click();
   await expect(search(page)).toHaveValue("104"); await expect(rows(page)).toHaveCount(1);
   await page.reload(); await expect(search(page)).toHaveValue("104"); await expect(rows(page)).toHaveCount(1);
   await search(page).fill("ещё не отправлено"); await page.getByRole("button", { name: "Сбросить" }).click();
@@ -193,7 +193,7 @@ test("C07-C1 filters apply before pagination, reset and editor return including 
   await queue(page, "Заблокированные").click(); await expect(row(page, 102)).toBeVisible();
   await expect(page).toHaveURL(url => url.pathname === "/admin/agents/2" && url.searchParams.get("tab") === "products" && url.searchParams.get("status") === "BLOCKED");
   await row(page, 102).getByRole("link", { name: "Редактировать" }).click();
-  await page.getByRole("link", { name: "← К списку", exact: true }).click();
+  await page.getByRole("link", { name: "К списку товаров", exact: true }).click();
   await expect(row(page, 102)).toBeVisible(); await expect(page).toHaveURL(/tab=products/);
   expect(state.writes).toEqual([]);
 });
