@@ -463,7 +463,7 @@ for (const list of ["общий", "агент"]) test(`ADMIN вне сторон
   state.orders = [order];
   await page.goto("/admin/order-cases?state=RESOLVED&page=0");
   await page.getByRole("button", { name: "Открыть обращение #301" }).click();
-  await expect(page.getByTestId("order-case-card")).toContainText("Отменён");
+  await expect(page.getByTestId("admin-case-result")).toContainText("Отменён");
   await page.getByRole("button", { name: "Закрыть обращение" }).click();
   if (list === "общий") await page.getByRole("link", { name: "Заказы", exact: true }).click();
   else {

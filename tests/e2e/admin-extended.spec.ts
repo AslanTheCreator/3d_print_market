@@ -63,8 +63,9 @@ for (const width of [1280, 393]) {
     await page.goto("/admin/order-cases");
     await page.getByRole("button", { name: "Открыть обращение #301" }).click();
     const caseDetails = page.getByRole("dialog", { name: "Обращение №301", exact: true });
-    await expect(caseDetails.getByText(`Предыдущий статус: ${label}`)).toBeVisible();
-    await expect(caseDetails.getByText(`Текущий статус: ${label}`)).toBeVisible();
+    await expect(caseDetails.getByTestId("admin-case-linked-order").getByText(label, { exact: true })).toHaveCount(2);
+    await expect(caseDetails.getByText("Предыдущий статус:")).toBeVisible();
+    await expect(caseDetails.getByText("Текущий статус:")).toBeVisible();
     expect(state.writes).toEqual([]);
   });
 }

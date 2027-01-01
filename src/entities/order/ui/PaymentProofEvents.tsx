@@ -1,6 +1,7 @@
 import { Stack, Typography } from "@mui/material";
 import { formatDateTime } from "@/shared/lib";
 import type { OrderTermsEvent } from "../lib/orderTermsHistory";
+import { parseOrderDateTimestamp } from "../lib/orderDate";
 import type { OrderStatus } from "../model/types";
 
 const labels = {
@@ -28,11 +29,14 @@ export function PaymentProofEvents({ events, imageId, current, status, participa
   </Stack>;
   return <Stack spacing={0.5} sx={{ overflowWrap: "anywhere" }}>
     <Typography variant="caption">Файл #{imageId}</Typography>
-    {history.map(event => event.kind !== "DELIVERY_CHANGED" && <Typography key={event.id} variant="body2">
-      {labels[event.kind]} · версия {event.expectedVersion}
-      {event.kind === "PAYMENT_RETURNED" && event.reason && ` · Причина: ${event.reason}`}
-    </Typography>)}
-    {!history.length && !reviewing && <Typography variant="caption" color="text.secondary">Результат проверки файла не подтверждён доступной историей.</Typography>}
+    {history.map(event => event.kind !== "DELIVERY_CHANGED" && <Stack key={event.id} spacing={0.25}>
+      <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
+        {labels[event.kind]} · версия {event.expectedVersion}
+        {event.kind === "PAYMENT_RETURNED" && event.reason && ` · Причина: ${event.reason}`}
+      </Typography>
+      {event.date && parseOrderDateTimestamp(event.date) !== null && <Typography variant="caption" color="text.secondary">{formatDateTime(event.date)}</Typography>}
+    </Stack>)}
+    {(!history.length || history.at(-1)?.kind === "PAYMENT_SUBMITTED") && !reviewing && <Typography variant="caption" color="text.secondary">Результат проверки файла не подтверждён доступной историей.</Typography>}
     {reviewing &&
       <Typography fontWeight={600}>На проверке ({status === "AWAITING_PREPAYMENT_APPROVAL" ? "предоплата" : "окончательная оплата"})</Typography>}
   </Stack>;

@@ -21,6 +21,24 @@ export const userApi = {
     });
     return data ?? [];
   },
+  // Адресный публичный поиск для ADMIN: проверяем точную лексему ID и не сохраняем остальные поля DTO.
+  async findPublicIdentity(id: number, signal?: AbortSignal): Promise<{ id: number; login: string; profileAvailable: boolean } | null> {
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const { data } = await publicClient.post<string>(API_URL_FIND, { id }, {
+      signal, responseType: "text", transformResponse: raw => raw,
+    });
+    if (typeof data !== "string") return null;
+    const rows: unknown = JSON.parse(data, (key, value: unknown, context?: { source?: string }) => {
+      if (key === "id" && (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || context?.source !== String(value))) {
+        return null;
+      }
+      return value;
+    });
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== "object" || !Number.isSafeInteger(row.id) || row.id <= 0)) return null;
+    const matches = rows.filter(row => row && typeof row === "object" && row.id === id);
+    if (matches.length !== 1 || typeof matches[0].login !== "string" || !matches[0].login.trim()) return null;
+    return { id, login: matches[0].login.trim(), profileAvailable: rows.length === 1 };
+  },
   async getProfileUser(signal?: AbortSignal, exactActor = false): Promise<UserProfileModel> {
     const { data } = await authClient.get<UserProfileModel>(API_URL_PROFILE, { signal, ...(exactActor && {
       responseType: "text" as const,

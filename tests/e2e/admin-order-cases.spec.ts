@@ -11,8 +11,8 @@ const forms = (page: Page) => page.getByTestId("admin-case-forms");
 const accept = (page: Page) => forms(page).getByRole("button", { name: "Принять решение", exact: true });
 async function open(page: Page) { await page.getByRole("button", { name: "Открыть обращение #301", exact: true }).click(); await expect(drawer(page).getByTestId("order-case-card")).toBeVisible(); }
 async function fill(page: Page, outcome: OrderCaseResolutionOutcome = "REJECTED") {
-  await forms(page).getByRole("combobox", { name: "Исход", exact: true }).click(); await page.getByRole("option", { name: labels[outcome], exact: true }).click();
-  await forms(page).getByLabel("Комментарий решения", { exact: true }).fill(comment);
+  await forms(page).getByRole("radio", { name: labels[outcome], exact: true }).check();
+  await forms(page).getByRole("textbox", { name: /^Обоснование решения\s*\*?$/ }).fill(comment);
 }
 async function setup(page: Page, baseURL?: string, kind: OrderCaseKind = "CANCELLATION_REQUEST", previous: OrderStatus = "AWAITING_PAYMENT", version = 1, prepare?: () => Promise<void>) {
   const state = await setupAdmin(page, baseURL); state.cases = [adminCaseFixture(301, kind, previous)]; state.cases[0].orderCase!.version = version; state.orders[0].actualStatus = state.cases[0].orderStatus!;
@@ -43,12 +43,14 @@ test("F08-D opens all three private image groups and restores focus on Escape", 
     ["Доказательства обращения", 2, 80],
     ["Файлы заказа", 1, 78],
   ] as const) {
+    if (label === "Файлы заказа") await drawer(page).getByRole("button", { name: "Дополнительные вложения" }).click();
     const preview = drawer(page).getByRole("button", { name: `Открыть изображение ${number} — ${label}` });
+    await expect(preview.getByRole("img", { name: `file-${id}.png` })).toBeVisible();
     const source = await preview.getByRole("img", { name: `file-${id}.png` }).getAttribute("src");
     await expect(preview).toBeEnabled();
     await preview.press("Enter");
     const viewer = page.getByRole("dialog", { name: `Полноэкранный просмотр — ${label}` });
-    await expect(viewer.getByRole("img", { name: `file-${id}.png 1` })).toHaveAttribute("src", source!);
+    await expect(viewer.getByRole("img", { name: `${label} ${number}` })).toHaveAttribute("src", source!);
     await page.keyboard.press("Escape");
     await expect(viewer).toHaveCount(0);
     await expect(drawer(page)).toBeVisible();
@@ -215,26 +217,34 @@ for (const scenario of [
   { kind: "PAYMENT_APPEAL", previous: "CANCELLED", outcome: "BUYER", status: "CANCELLED" },
   { kind: "PAYMENT_APPEAL", previous: "CANCELLED", outcome: "SELLER", status: "CANCELLED" },
 ] as const) test(`complete ${scenario.kind}/${scenario.outcome}: private POST, server result, both queues and order status`, async ({ page, baseURL }) => {
-  const requests: string[] = []; page.on("request", request => { if (request.method() === "POST") requests.push(request.headers().authorization ?? ""); });
+  const requests: string[] = []; page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/admin/actions/order-cases/301/resolve") requests.push(request.headers().authorization ?? ""); });
   const state = await setup(page, baseURL, scenario.kind, scenario.previous);
-  await expect(drawer(page)).toContainText("Покупатель: #10 · Продавец: #2");
-  await expect(drawer(page)).toContainText(/Стоимость товаров за вычетом предусмотренной предоплаты по данным обращения:.*6.*000/); await expect(drawer(page)).toContainText("$");
+  await expect(drawer(page).getByTestId("admin-case-linked-order")).toContainText("Покупатель #10");
+  await expect(drawer(page).getByTestId("admin-case-linked-order")).toContainText("Продавец #2");
+  await expect(drawer(page)).toContainText(/Стоимость товаров за вычетом предусмотренной предоплаты.*6.*000/); await expect(drawer(page)).toContainText("$");
+  await expect(drawer(page).getByRole("button", { name: "Дополнительные вложения" })).toHaveAttribute("aria-expanded", "false");
+  await drawer(page).getByRole("button", { name: "Дополнительные вложения" }).click();
   await expect(drawer(page).getByRole("img")).toHaveCount(3);
   await fill(page, scenario.outcome); await accept(page).click();
   await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
   expect(state.writes).toHaveLength(1); expect(state.writes[0]).toMatchObject({ method: "POST", path: "/admin/actions/order-cases/301/resolve", body: null });
   expect([...new URLSearchParams(state.writes[0].search)]).toEqual([["outcome", scenario.outcome], ["comment", comment]]);
   expect(requests).toEqual(["Bearer admin-test-session"]); expect(state.cases[0].orderStatus).toBe(scenario.status);
-  await expect(accept(page)).toBeDisabled(); await close(page);
+  await expect(accept(page)).toHaveCount(0); await close(page);
   await page.getByRole("tab", { name: "Завершённые" }).click(); await expect(page).toHaveURL(/state=RESOLVED/);
   await expect(page.getByRole("button", { name: "Открыть обращение #301" })).toBeVisible(); await open(page);
-  await expect(drawer(page).getByTestId("order-case-card")).toContainText(`Комментарий решения: ${comment}`);
+  await expect(drawer(page).getByTestId("admin-case-result")).toContainText(`Обоснование решения: ${comment}`);
   expect(state.writes).toHaveLength(1);
 });
 
 test("blank comment and invalid Telegram URLs never write; saved URL allows continued review and preserves decision draft", async ({ page, baseURL }) => {
   const state = await setup(page, baseURL);
-  await accept(page).click(); await expect(forms(page).getByText("Напишите непустой комментарий решения")).toBeVisible(); expect(state.writes).toHaveLength(0);
+  await expect(accept(page)).toBeDisabled();
+  await forms(page).getByRole("radio", { name: "Отклонить запрос отмены" }).check();
+  await forms(page).getByLabel("Обоснование решения").fill("   ");
+  await expect(accept(page)).toBeDisabled();
+  await forms(page).getByRole("form", { name: "Решение обращения" }).evaluate(el => (el as HTMLFormElement).requestSubmit());
+  await expect(forms(page).getByText("Напишите непустой комментарий решения")).toBeVisible(); expect(state.writes).toHaveLength(0);
   for (const url of ["http://t.me/a", "https://t.me.evil.test/a", "https://user@t.me/a", "https://example.test/a"]) {
     await forms(page).getByLabel("Telegram-ссылка").fill(url); await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
     await expect(forms(page).getByText("Укажите HTTPS-ссылку t.me или telegram.me")).toBeVisible(); expect(state.writes).toHaveLength(0);
@@ -245,16 +255,16 @@ test("blank comment and invalid Telegram URLs never write; saved URL allows cont
   expect(state.writes[0].method).toBe("PUT"); expect(new URLSearchParams(state.writes[0].search).get("url")).toBe("https://telegram.me/review?x=1&y=2");
   await expect(drawer(page).getByRole("link", { name: "Обсуждение в Telegram" })).toHaveAttribute("href", "https://telegram.me/review?x=1&y=2");
   await forms(page).getByRole("button", { name: "Продолжить рассмотрение" }).click();
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment);
   const [resolution] = await Promise.all([
     page.waitForResponse(response => response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/admin/actions/order-cases/301/resolve"),
     accept(page).click(),
   ]);
   expect(resolution.ok()).toBe(true);
-  const card = drawer(page).getByTestId("order-case-card");
-  await expect(card.getByText("Обращение завершено", { exact: true })).toBeVisible();
-  await expect(card).toContainText(`Комментарий решения: ${comment}`);
+  const card = drawer(page).getByTestId("admin-case-result");
+  await expect(drawer(page).getByText("Завершено", { exact: true })).toBeVisible();
+  await expect(card).toContainText(`Обоснование решения: ${comment}`);
   await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
   await expect(forms(page).getByRole("button", { name: "Проверить результат операции", exact: true })).toHaveCount(0);
   expect(state.writes.map(write => write.method)).toEqual(["PUT", "POST"]);
@@ -270,9 +280,11 @@ for (const mode of ["unknown kind", "LEGACY", "RESOLVED", "dispute history"] as 
   if (mode === "RESOLVED") state.cases[0].orderCase!.state = "RESOLVED";
   await page.goto(`/admin/order-cases?state=${mode === "RESOLVED" ? "RESOLVED" : "OPEN"}`); await open(page);
   if (mode === "dispute history") {
-    await forms(page).getByRole("combobox", { name: "Исход" }).click(); await expect(page.getByRole("option", { name: "В пользу продавца", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("option", { name: "В пользу покупателя", exact: true })).toBeVisible(); await page.keyboard.press("Escape");
-  } else { await expect(accept(page)).toBeDisabled(); await accept(page).dispatchEvent("click"); }
+    await expect(forms(page).getByRole("radio", { name: "В пользу продавца", exact: true })).toHaveCount(0);
+    await expect(forms(page).getByRole("radio", { name: "В пользу покупателя", exact: true })).toBeVisible();
+    await expect(forms(page).getByRole("radio", { name: "В пользу покупателя", exact: true })).not.toBeChecked();
+  } else if (mode === "unknown kind") { await expect(accept(page)).toBeDisabled(); await accept(page).dispatchEvent("click"); }
+  else { await expect(accept(page)).toHaveCount(0); await expect(forms(page).getByRole("form", { name: "Решение обращения" })).toHaveCount(0); }
   expect(state.writes).toHaveLength(0);
 });
 
@@ -297,7 +309,13 @@ for (const mode of ["lost applied", "lost not applied", "accepted GET failure", 
   const confirmed = mode === "lost applied"; await close(page, !confirmed);
   if (mode !== "lost not applied") await page.getByRole("tab", { name: "Завершённые" }).click();
   await open(page);
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment); await expect(accept(page)).toBeDisabled(); await accept(page).dispatchEvent("click"); expect(state.writes).toHaveLength(1);
+  if (confirmed) {
+    await expect(drawer(page).getByTestId("admin-case-result")).toContainText(comment);
+    await expect(accept(page)).toHaveCount(0);
+  } else {
+    await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment); await expect(accept(page)).toBeDisabled(); await accept(page).dispatchEvent("click");
+  }
+  expect(state.writes).toHaveLength(1);
   if (!confirmed) {
     state.caseReadStatus = 200;
     await forms(page).getByRole("button", { name: "Проверить результат операции" }).click();
@@ -329,8 +347,8 @@ for (const code of ["ORDER_CASE_ALREADY_RESOLVED", "ORDER_CASE_INVALID_TRANSITIO
   if (code === "ORDER_CASE_ALREADY_RESOLVED") state.caseCompeting = { ...state.cases[0], orderCase: { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "REJECTED", version: 2, resolutionComment: "Решение другого администратора", resolvedBy: 9 } };
   await fill(page); await accept(page).click();
   await expect(forms(page).getByRole("status")).toContainText(code === "ORDER_CASE_ALREADY_RESOLVED" ? "другой ADMIN #9" : code === "ORDER_CASE_INVALID_TRANSITION" ? "Состояние или версия" : "Этот исход недопустим");
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment); expect(state.writes).toHaveLength(1);
-  if (code === "ORDER_CASE_ALREADY_RESOLVED") { await expect(drawer(page).getByTestId("order-case-card")).toContainText("Решение другого администратора"); await expect(accept(page)).toBeDisabled(); }
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment); expect(state.writes).toHaveLength(1);
+  if (code === "ORDER_CASE_ALREADY_RESOLVED") { await expect(drawer(page).getByTestId("admin-case-result")).toContainText("Решение другого администратора"); await expect(accept(page)).toBeDisabled(); }
   else { state.caseWriteStatus = 200; await expect(accept(page)).toBeEnabled(); await accept(page).click(); await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён"); }
 });
 
@@ -338,7 +356,7 @@ test("fresh detail prevents a stale decision when another admin resolves before 
   const state = await setup(page, baseURL); await fill(page);
   state.cases[0].orderCase = { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "CANCELLED", version: 2, resolutionComment: "Решено ранее" };
   await accept(page).click(); await expect(forms(page).getByRole("status")).toContainText("Обращение изменилось"); expect(state.writes).toHaveLength(0);
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment); await expect(accept(page)).toBeDisabled();
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment); await expect(accept(page)).toBeDisabled();
 });
 
 test("Telegram ALREADY_RESOLVED shows the competing decision and retains the unsaved URL", async ({ page, baseURL }) => {
@@ -347,7 +365,7 @@ test("Telegram ALREADY_RESOLVED shows the competing decision and retains the uns
   await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/unsaved"); await forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" }).click();
   await expect(forms(page).getByRole("status")).toContainText("другой ADMIN #9");
   await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/unsaved");
-  await expect(drawer(page).getByTestId("order-case-card")).toContainText("Конкурентное решение"); expect(state.writes).toHaveLength(1);
+  await expect(drawer(page).getByTestId("admin-case-result")).toContainText("Конкурентное решение"); expect(state.writes).toHaveLength(1);
 });
 
 test("lost Telegram PUT stays locked through remount until the exact saved URL is read", async ({ page, baseURL }) => {
@@ -388,6 +406,7 @@ test("queue/detail errors recover without fake empty/success; missing currency a
   state.caseListStatus = 200; await page.getByRole("button", { name: "Повторить" }).click();
   state.caseReadStatus = 403; await page.getByRole("button", { name: "Открыть обращение #301" }).click();
   await expect(drawer(page).getByRole("button", { name: "Повторить" })).toBeVisible(); await expect(accept(page)).toHaveCount(0);
+  await expect(drawer(page).getByText("Ссылка на обсуждение не указана в доступных данных")).toHaveCount(0);
   state.caseReadStatus = 200; state.cases[0].currency = "CREATE"; await drawer(page).getByRole("button", { name: "Повторить" }).click();
   await expect(drawer(page)).toContainText("6000 (техническая валюта CREATE)"); await close(page);
   state.cases[0].currency = undefined; await open(page); await expect(drawer(page)).toContainText("6000 (валюта не указана)");
@@ -409,7 +428,7 @@ test("background access failure freezes retained portal, preserves input and rec
   await page.getByRole("button", { name: "Принять решение", includeHidden: true }).dispatchEvent("click"); expect(state.writes).toHaveLength(0);
   state.profileStatus = 200; await page.getByRole("button", { name: "Повторить", exact: true }).click();
   await expect(page.getByText("Не удалось проверить доступ", { exact: true })).toHaveCount(0);
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment); await accept(page).click();
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment); await accept(page).click();
   await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
 });
 
@@ -429,7 +448,7 @@ for (const phase of ["preflight", "POST"] as const) test(`real unmount during ${
     await expect(page.getByTestId("admin-case-forms")).toHaveCount(0);
   } finally { release(); state.caseReadGate = Promise.resolve(); }
   state.role = "ADMIN"; await reconnect(); await expect(drawer(page)).toBeVisible();
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment);
   if (phase === "POST") {
     await forms(page).getByRole("button", { name: "Проверить результат операции" }).click();
     await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
@@ -445,7 +464,7 @@ for (const width of [393, 1280]) test(`Drawer keyboard, dirty navigation, select
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state])); expect(storage).not.toContain(comment);
   await close(page, true); await expect(page).not.toHaveURL(/case=/);
   const button = page.getByRole("button", { name: "Открыть обращение #301" }); await button.focus(); await page.keyboard.press("Enter");
-  await expect(drawer(page)).toBeVisible(); await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
+  await expect(drawer(page)).toBeVisible(); await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment);
   await close(page, true); expect(state.writes).toHaveLength(0);
 });
 
@@ -457,7 +476,7 @@ for (const command of ["resolve", "telegram-url"] as const) test(`F08-A ${comman
   const button = command === "resolve" ? accept(page) : forms(page).getByRole("button", { name: "Сохранить ссылку обсуждения" });
   await checkCaseRefresh(page, session, `**/order-cases/301/${command}?*`, command === "resolve" ? "POST" : "PUT", () => button.click());
   await expect(drawer(page)).toBeVisible();
-  if (command === "resolve") await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
+  if (command === "resolve") await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment);
   else await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/discuss");
 });
 

@@ -15,7 +15,7 @@ async function close(page: Page, id = 301) {
   try { await drawer(page, id).getByRole("button", { name: "Закрыть обращение", exact: true }).click(); await expect(drawer(page, id)).toBeHidden(); }
   finally { page.off("dialog", confirm); }
 }
-async function fill(page: Page) { await forms(page).getByRole("combobox", { name: "Исход", exact: true }).click(); await page.getByRole("option", { name: "Отклонить запрос отмены", exact: true }).click(); await forms(page).getByLabel("Комментарий решения").fill("Решение независимо от Telegram PUT"); }
+async function fill(page: Page) { await forms(page).getByRole("radio", { name: "Отклонить запрос отмены", exact: true }).check(); await forms(page).getByLabel("Обоснование решения").fill("Решение независимо от Telegram PUT"); }
 async function setup(page: Page, baseURL?: string) {
   const state = await setupAdmin(page, baseURL); state.cases = [adminCaseFixture(301, "CANCELLATION_REQUEST", "AWAITING_PAYMENT"), adminCaseFixture(302, "CANCELLATION_REQUEST", "AWAITING_PAYMENT", 202)];
   await page.goto("/admin/order-cases"); await open(page); await fill(page); return state;
@@ -27,7 +27,8 @@ for (const unknown of [false, true]) test(`Telegram accepted=${!unknown}, failed
   await forms(page).getByLabel("Telegram-ссылка").fill("https://t.me/link_A"); await save(page).click();
   await expect(forms(page).getByRole("status")).toContainText("Не удалось обновить"); expect(state.writes).toHaveLength(1);
   await expect(accept(page)).toBeDisabled(); await expect(proceed(page)).toHaveCount(0);
-  await close(page); state.caseReadStatus = 200; await open(page, 302); await expect(accept(page)).toBeEnabled(); await close(page, 302);
+  await close(page); state.caseReadStatus = 200; await open(page, 302); await expect(forms(page).getByRole("radio", { name: "Отклонить запрос отмены" })).toBeEnabled();
+  await fill(page); await expect(accept(page)).toBeEnabled(); await close(page, 302);
   state.cases[0].orderCase!.telegramUrl = "https://t.me/link_B"; state.caseReadStatus = 200;
   state.failCaseReadAfterWrite = false; state.caseAbort = false;
   await open(page); await check(page).click();
@@ -38,7 +39,7 @@ for (const unknown of [false, true]) test(`Telegram accepted=${!unknown}, failed
   await expect(forms(page).getByLabel("Telegram-ссылка")).toHaveValue("https://t.me/link_A");
   await close(page); await open(page);
   await expect(accept(page)).toBeEnabled(); await expect(save(page)).toBeDisabled(); await save(page).dispatchEvent("click");
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue("Решение независимо от Telegram PUT");
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue("Решение независимо от Telegram PUT");
   await accept(page).click(); await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
   expect(state.writes.map(write => write.method)).toEqual(["PUT", "POST"]);
   expect(new URLSearchParams(state.writes[0].search).get("url")).toBe("https://t.me/link_A");
@@ -59,16 +60,16 @@ test("truly pending PUT excludes resolve and replay and survives role unmount", 
   } finally { release(); }
   await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён"); await proceed(page).click();
   const comment = "Решение независимо от Telegram PUT";
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue(comment);
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue(comment);
   const [resolution] = await Promise.all([
     page.waitForResponse(response => response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/admin/actions/order-cases/301/resolve"),
     accept(page).click(),
   ]);
   expect(resolution.ok()).toBe(true);
-  const card = drawer(page).getByTestId("order-case-card");
-  await expect(card.getByText("Обращение завершено", { exact: true })).toBeVisible();
-  await expect(card).toContainText(`Комментарий решения: ${comment}`);
+  const card = drawer(page).getByTestId("admin-case-result");
+  await expect(drawer(page).getByText("Завершено", { exact: true })).toBeVisible();
+  await expect(card).toContainText(`Обоснование решения: ${comment}`);
   await expect(forms(page).getByRole("status")).toContainText("Результат операции подтверждён");
   await expect(check(page)).toHaveCount(0);
   expect(state.writes.map(write => write.method)).toEqual(["PUT", "POST"]);
@@ -101,6 +102,6 @@ test("a late pre-PUT GET cannot replace OPEN/B recovery; revoked ADMIN and a res
   state.role = "USER"; await accept(page).click(); await expect(page.getByText("Доступ разрешён только администратору.")).toBeVisible(); expect(state.writes).toHaveLength(1);
   state.role = "ADMIN"; state.cases[0].orderCase = { ...state.cases[0].orderCase, state: "RESOLVED", outcome: "CANCELLED", resolutionComment: "Решение другого ADMIN" };
   await reconnect(page); await expect(forms(page)).toBeVisible(); await expect(accept(page)).toBeDisabled(); await expect(save(page)).toBeDisabled();
-  await expect(forms(page).getByLabel("Комментарий решения")).toHaveValue("Решение независимо от Telegram PUT");
+  await expect(forms(page).getByLabel("Обоснование решения")).toHaveValue("Решение независимо от Telegram PUT");
   await accept(page).dispatchEvent("click"); expect(state.writes).toHaveLength(1);
 });

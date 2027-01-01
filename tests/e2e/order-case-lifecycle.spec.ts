@@ -26,7 +26,7 @@ for (const [kind, outcome] of [
     const attach = dispute && outcome === "BUYER";
     const evidencePosts: unknown[] = [];
     const wire: string[] = [];
-    const readPosts = new Set(["/basket/find", "/favorites/find", "/products/my"]);
+    const readPosts = new Set(["/basket/find", "/favorites/find", "/products/my", "/participants/find"]);
     for (const participant of [page, admin]) participant.on("request", req => {
       const method = req.method();
       const path = new URL(req.url()).pathname;
@@ -116,9 +116,8 @@ for (const [kind, outcome] of [
     if (attach) await expect(drawer.getByRole("img", { name: "dispute-602.png" })).toBeVisible();
     if (dispute) await expect(drawer.getByRole("img").first()).toBeVisible();
     const form = drawer.getByTestId("admin-case-forms");
-    await form.getByRole("combobox", { name: "Исход" }).click();
-    await admin.getByRole("option", { name: labels[outcome], exact: true }).click();
-    await form.getByLabel("Комментарий решения").fill(comment);
+    await form.getByRole("radio", { name: labels[outcome], exact: true }).check();
+    await form.getByLabel("Обоснование решения").fill(comment);
     await form.getByRole("button", { name: "Принять решение" }).click();
     await expect(form.getByRole("status")).toContainText("Результат операции подтверждён");
     await drawer.getByRole("button", { name: "Закрыть обращение" }).click();

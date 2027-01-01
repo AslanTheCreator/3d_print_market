@@ -139,7 +139,7 @@ test("C07-B2 URL reload, direct case, history, and dirty draft survive presentat
   await expect(drawer(page, 410).getByTestId("order-case-card")).toBeVisible();
   await page.reload();
   await expect(drawer(page, 410).getByTestId("order-case-card")).toBeVisible();
-  const comment = drawer(page, 410).getByLabel("Комментарий решения");
+  const comment = drawer(page, 410).getByLabel("Обоснование решения");
   await comment.fill("Черновик решения при смене рабочей области");
   await page.setViewportSize({ width: 393, height: 727 });
   await expect(comment).toHaveValue("Черновик решения при смене рабочей области");
@@ -225,7 +225,7 @@ test("C07-B2 new ADMIN session replaces private list and detail draft in the sam
   await page.goto("/admin/order-cases");
   await open(page, 410).click();
   await expect(drawer(page, 410).getByText(`Причина: ${samples[0].comment}`, { exact: true })).toBeVisible();
-  await drawer(page, 410).getByLabel("Комментарий решения").fill("Приватный черновик первого ADMIN");
+  await drawer(page, 410).getByLabel("Обоснование решения").fill("Приватный черновик первого ADMIN");
   const documentTime = await page.evaluate(() => performance.timeOrigin);
   const neighbor = await context.newPage();
   try {
@@ -240,7 +240,7 @@ test("C07-B2 new ADMIN session replaces private list and detail draft in the sam
     await expect(page.getByText(`Причина: ${samples[0].comment}`, { exact: true })).toHaveCount(0);
     await expect(page.getByText("Причина обращения второго ADMIN", { exact: true }).last()).toBeVisible();
     if (!(await drawer(page, 410).isVisible())) await open(page, 410).click();
-    await expect(drawer(page, 410).getByLabel("Комментарий решения")).toHaveValue("");
+    await expect(drawer(page, 410).getByLabel("Обоснование решения")).toHaveValue("");
     await expect(drawer(page, 410).getByText("Причина: Причина обращения второго ADMIN", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
     expect(state.writes).toEqual([]);

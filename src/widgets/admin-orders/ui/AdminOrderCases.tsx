@@ -79,7 +79,7 @@ export function AdminOrderCases() {
       <Divider />
       <AdminPagination page={page} previousDisabled={page === 0 || query.isFetching} nextDisabled={query.isFetching || !query.isSuccess || (query.data?.length ?? 0) < 50 || !Number.isSafeInteger((page + 1) * 50)} onPageChange={changePage} />
     </AdminWorkspaceSurface>
-    <Drawer anchor="right" open={selected !== null} onClose={() => change({ case: null })} SlideProps={{ onExited: restoreFocus }} PaperProps={{ role: "dialog", "aria-label": `Обращение №${selected}`, sx: { width: { xs: "100%", md: 760 }, maxWidth: "100%", "& .MuiButton-root": { minHeight: 44 } } }}>
+    <Drawer anchor="right" open={selected !== null} onClose={() => change({ case: null })} slotProps={{ backdrop: { sx: { top: { md: 60 } } } }} SlideProps={{ onExited: restoreFocus }} PaperProps={{ role: "dialog", "aria-label": `Обращение №${selected}`, sx: { width: { xs: "100%", md: 1080 }, maxWidth: "100%", top: { md: 60 }, height: { xs: "100%", md: "calc(100% - 60px)" }, borderTopLeftRadius: { md: 2 }, borderBottomLeftRadius: { md: 2 }, overflow: "hidden", "& .MuiButton-root": { minHeight: 44 }, "& .MuiIconButton-root": { minHeight: 44, minWidth: 44 } } }}>
       {selected !== null && <AdminCaseDetail key={`${session}:${selected}`} caseId={selected} session={session} close={() => set({ case: null })} />}
     </Drawer>
   </Stack>;

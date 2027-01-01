@@ -7,6 +7,7 @@ import { RequestFeedback } from "@/shared/ui/request-feedback";
 import { readWithAccess, useAccessScope } from "@/shared/lib/query";
 import { adminImageApi } from "../api/adminImageApi";
 import { toOrderImageDataUrl } from "../lib/orderImageDataUrl";
+import { AdminEvidenceGallery } from "./AdminEvidenceGallery";
 
 const previewSx = { maxWidth: "100%", maxHeight: 360, objectFit: "contain", bgcolor: "grey.100", borderRadius: 2 } as const;
 
@@ -52,8 +53,8 @@ function AdminImagePreview({ src, alt, label, index }: { src: string; alt: strin
   </>;
 }
 
-export function AdminImages({ ids, session, viewerLabel, compact = false, singleKnownFile = false, onIssueChange }: {
-  ids: number[]; session: number | null; viewerLabel?: string; compact?: boolean; singleKnownFile?: boolean; onIssueChange?: (issue: boolean) => void;
+export function AdminImages({ ids, session, viewerLabel, compact = false, compactEvidence = false, singleKnownFile = false, onIssueChange }: {
+  ids: number[]; session: number | null; viewerLabel?: string; compact?: boolean; compactEvidence?: boolean; singleKnownFile?: boolean; onIssueChange?: (issue: boolean) => void;
 }) {
   const scope = useAccessScope();
   const allowed = session !== null && scope.id === session && scope.isCurrent();
@@ -74,9 +75,21 @@ export function AdminImages({ ids, session, viewerLabel, compact = false, single
     return source ? [{ previewSrc: source, thumbnailSrc: source, originalSrc: source, unoptimized: true }] : [];
   });
   const [decodeIssue, setDecodeIssue] = useState(false);
-  const issue = allowed && (query.isError || compact && query.isSuccess && gallery.length < ids.length || decodeIssue);
+  const evidenceMismatch = compactEvidence && query.isSuccess && (images?.length ?? 0) !== ids.length;
+  const issue = allowed && (query.isError || compact && query.isSuccess && gallery.length < ids.length || evidenceMismatch || decodeIssue);
   useEffect(() => { onIssueChange?.(issue); }, [issue, onIssueChange]);
   if (!ids.length || !allowed) return null;
+  if (compactEvidence) {
+    const label = viewerLabel ?? "Файлы заказа";
+    const unambiguous = !ambiguous && (images?.length ?? 0) <= ids.length;
+    return <Stack spacing={0.75}>
+      <RequestFeedback pending={query.isPending} error={query.error} retry={() => void query.refetch()} />
+      {query.isSuccess && unambiguous && !!images?.length && <AdminEvidenceGallery key={`${session}:${ids.join(",")}`} images={images} readVersion={query.dataUpdatedAt} label={label} retry={() => void query.refetch()} pending={query.isFetching} onIssueChange={setDecodeIssue} />}
+      {evidenceMismatch && <Alert severity="warning" action={<Button onClick={() => void query.refetch()}>Повторить</Button>}>
+        {unambiguous ? "Часть запрошенных файлов недоступна." : "Не удалось однозначно определить полученные файлы."}
+      </Alert>}
+    </Stack>;
+  }
   if (compact) {
     const label = viewerLabel ?? "Файлы заказа";
     return <Stack spacing={0.75}>

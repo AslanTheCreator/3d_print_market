@@ -35,6 +35,8 @@ test("Telegram accepts only exact HTTPS Telegram hosts and money uses the order 
   for (const url of ["https://t.me/discussion", "https://telegram.me/discussion?x=1&y=2"]) expect(getSafeCaseTelegramUrl(url)).toBe(url);
   for (const url of ["http://t.me/discussion", "https://t.me.evil.test/a", "https://evil.test/t.me/a", "https://user@t.me/a", "javascript:alert(1)", "https://t.me/"]) expect(getSafeCaseTelegramUrl(url)).toBeNull();
   expect(formatCaseAmount(6000.25, "USD")).toContain("6");
+  expect(formatCaseAmount(6000.125, "USD")).toMatch(/6\s000,125/);
+  expect(formatCaseAmount(6000.125, "XXX" as OrderCaseDetail["currency"])).toBe("6000.125 (неизвестная валюта XXX)");
   expect(formatCaseAmount(6000, undefined)).toBe("6000 (валюта не указана)");
   expect(formatCaseAmount(6000, "CREATE")).toBe("6000 (техническая валюта CREATE)");
   expect(formatCaseAmount(null, "RUB")).toBe("Не указана");
