@@ -6,14 +6,15 @@ import { RequestFeedback } from "@/shared/ui/request-feedback";
 import { usePromoExpiry } from "../model/usePromoExpiry";
 
 export const promoStatusLabel: Record<PromoStatus, string> = { ACTIVE: "Активен", DISABLED: "Отключён", EXPIRED: "Истёк" };
-const moscowDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Moscow" });
+const moscowDate = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" });
 export function formatPromoExpiry(value: string) {
   const instant = Date.parse(value);
   return Number.isFinite(instant) ? moscowDate.format(instant) : "—";
 }
 
 export function PromoStatusChip({ status }: { status: PromoStatus }) {
-  return <Chip size="small" label={promoStatusLabel[status]} color={status === "ACTIVE" ? "success" : "default"} />;
+  const colors = { ACTIVE: { bgcolor: "#e1f3e5", color: "#12682e" }, DISABLED: { bgcolor: "#eceef2", color: "#494d58" }, EXPIRED: { bgcolor: "#fff1dc", color: "#985100" } };
+  return <Chip size="small" label={promoStatusLabel[status]} sx={{ ...colors[status], height: "auto", minHeight: 26, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal", textOverflow: "clip", px: 0.75, py: 0.5, fontSize: 12, lineHeight: 1.3 } }} />;
 }
 
 export function AdminPromoDetails({ visible, promo, pending, fetching, busy, issue, readError, onRefresh, onExpiry, onClose, onStatus, onDelete }: {

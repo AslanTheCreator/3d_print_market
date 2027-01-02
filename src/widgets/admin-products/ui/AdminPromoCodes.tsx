@@ -1,22 +1,31 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { Alert, Box, Button, Paper, Stack, TextField, Typography } from "@mui/material";
+import { useCallback, useRef, useState } from "react";
+import { Alert, Box, Button, Divider, Stack, TextField } from "@mui/material";
+import { Add, Refresh } from "@mui/icons-material";
 import { promoStatuses, type CreatePromoCode, type PromoStatus } from "@/entities/promo-code";
 import { parsePositiveSafeInteger, useUnsavedChanges } from "@/shared/lib";
+import { AdminPageHeader, AdminPagination, AdminWorkspaceFilters, AdminWorkspaceSurface } from "@/shared/ui/admin-workspace";
+import { usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
 import { useAdminPromoCodes } from "../model/useAdminPromoCodes";
 import { usePromoExpiry } from "../model/usePromoExpiry";
 import { AdminPromoCreateDialog } from "./AdminPromoCreateDialog";
-import { AdminPromoDetails, formatPromoExpiry, PromoStatusChip, promoStatusLabel } from "./AdminPromoDetails";
+import { AdminPromoList } from "./AdminPromoList";
+import { AdminPromoDetails, promoStatusLabel } from "./AdminPromoDetails";
 
 const pageSize = 20;
-const columns = ["Код", "Продавец", "Валюта", "Минимум", "Скидка", "Окончание (МСК)", "Статус", "Действия"];
-const grid = { gridTemplateColumns: { xs: "minmax(0, 1fr) minmax(0, 1fr)", lg: "1.3fr repeat(2, .65fr) repeat(3, 1fr) 1fr auto" },
-  gap: 1.5, alignItems: "center", p: 2 };
+const narrow = "@container (max-width: 700px)";
+const queues: ReadonlyArray<{ label: string; status?: PromoStatus }> = [
+  { label: "Все" }, { label: "Активные", status: "ACTIVE" },
+  { label: "Отключённые", status: "DISABLED" }, { label: "Истёкшие", status: "EXPIRED" },
+];
 
 export function AdminPromoCodes() {
+  const scope = usePrivateScope();
+  const workspace = useRef<HTMLDivElement>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{ severity: "success" | "error"; message: string } | null>(null);
   const [filters, setFilters] = useState<{ sellerId?: number; status?: PromoStatus; page: number; size: number }>({ page: 0, size: pageSize });
   const [sellerInput, setSellerInput] = useState("");
   const [invalidSeller, setInvalidSeller] = useState(false);
@@ -40,6 +49,30 @@ export function AdminPromoCodes() {
     setSellerInput(sellerId ? String(sellerId) : "");
     setInvalidSeller(false);
     setFilters((current) => ({ ...current, sellerId, page: 0 }));
+  }
+
+  function statusFilter(status?: PromoStatus) {
+    setFilters(current => ({ ...current, status, page: 0 }));
+  }
+
+  function closeDetails() {
+    const detailId = id;
+    setId(null);
+    setIssue(null);
+    requestAnimationFrame(() => {
+      if (!scope.isCurrent()) return;
+      const trigger = workspace.current?.querySelector<HTMLButtonElement>(`[data-admin-promo-open="${detailId}"]`);
+      (trigger ?? workspace.current)?.focus({ preventScroll: true });
+    });
+  }
+
+  async function copyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      if (scope.isCurrent()) setCopyFeedback({ severity: "success", message: "Код промокода скопирован" });
+    } catch {
+      if (scope.isCurrent()) setCopyFeedback({ severity: "error", message: "Не удалось скопировать код промокода" });
+    }
   }
 
   async function create(input: CreatePromoCode) {
@@ -74,7 +107,7 @@ export function AdminPromoCodes() {
         return;
       }
       if (enabled === undefined) {
-        setId(null);
+        closeDetails();
         setNotice(`Промокод ${promo.code} удалён.`);
       }
       if (result.pageEmptied && filters.page > 0) pageTo(filters.page - 1);
@@ -90,61 +123,60 @@ export function AdminPromoCodes() {
     return earliest === undefined ? expiry : Math.min(earliest, expiry);
   }, undefined);
   usePromoExpiry(nextExpiry, refreshListExpiry);
-  return <Stack spacing={2.5}>
-    <Typography component="h1" variant="h4">Промокоды</Typography>
+  const filtered = !!filters.sellerId || !!filters.status || !!sellerInput;
+  return <Stack ref={workspace} tabIndex={-1} spacing={1.5} minWidth={0} sx={{ containerType: "inline-size" }}>
+    <Box sx={{ [narrow]: { "& > .MuiStack-root": { flexDirection: "column", alignItems: "stretch" } } }}>
+      <AdminPageHeader title="Промокоды" action={visible && <Stack direction="row" gap={1} flexWrap="wrap" sx={{ "& .MuiButton-root": { minHeight: 44, px: 1.25, fontSize: { xs: 12, sm: 14 } } }}>
+        <Button variant="outlined" color="inherit" startIcon={<Refresh />} aria-label="Обновить список" disabled={list.isFetching || busy} onClick={() => void list.refetch()}>Обновить</Button>
+        <Button variant="contained" startIcon={<Add />} disabled={busy} onClick={() => setCreating(true)}>Создать промокод</Button>
+      </Stack>} />
+    </Box>
     {forbidden && <Alert severity="error" action={<Button onClick={() => void retryAccess()} color="inherit">Проверить доступ</Button>}>
       Доступ к промокодам запрещён.
     </Alert>}
-    {visible && <>
-      <Stack direction={{ xs: "column", sm: "row" }} gap={1} justifyContent="flex-end">
-        <Button disabled={list.isFetching || busy} onClick={() => void list.refetch()}>Обновить список</Button>
-        <Button variant="contained" disabled={busy} onClick={() => setCreating(true)}>Создать промокод</Button>
-      </Stack>
-      <Stack direction={{ xs: "column", md: "row" }} gap={1} alignItems={{ md: "flex-start" }}>
-        <Stack component="form" direction={{ xs: "column", sm: "row" }} gap={1} onSubmit={(event) => {
-          event.preventDefault();
-          const value = sellerInput.trim();
-          const sellerId = parsePositiveSafeInteger(value);
-          if (value && sellerId === null) { setInvalidSeller(true); return; }
-          sellerFilter(sellerId ?? undefined);
-        }}>
-          <TextField label="ID продавца" value={sellerInput} onChange={(event) => { setSellerInput(event.target.value); setInvalidSeller(false); }}
-            error={invalidSeller} helperText={invalidSeller ? "Введите положительный ID" : null} inputProps={{ inputMode: "numeric" }}
-            size="small" sx={{ "& .MuiInputBase-root": { minHeight: 44 } }} />
-          <Button type="submit" variant="outlined">Применить продавца</Button>
-        </Stack>
-        <TextField label="Статус" value={filters.status ?? ""} select SelectProps={{ native: true }} InputLabelProps={{ shrink: true }}
-          size="small" sx={{ "& .MuiInputBase-root": { minHeight: 44 } }}
-          onChange={(event) => setFilters((current) => ({ ...current, status: (event.target.value || undefined) as PromoStatus | undefined, page: 0 }))}>
-          <option value="" aria-label="Все статусы">Все статусы</option>
-          {promoStatuses.map((status) => <option key={status} value={status} aria-label={promoStatusLabel[status]}>{promoStatusLabel[status]}</option>)}
-        </TextField>
-        <Button onClick={() => { sellerFilter(); setFilters({ page: 0, size: pageSize }); }}>Сбросить фильтры</Button>
-      </Stack>
+    {!visible && !forbidden && <RequestFeedback pending />}
+    {visible && <AdminWorkspaceSurface>
+      <AdminWorkspaceFilters>
+        <Box role="group" aria-label="Быстрые очереди" sx={{ display: "flex", flexWrap: "wrap", gap: 0.75,
+          [narrow]: { display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))" } }}>
+          {queues.map(queue => <Button key={queue.label} variant={filters.status === queue.status ? "contained" : "outlined"}
+            color={filters.status === queue.status ? "primary" : "inherit"} aria-pressed={filters.status === queue.status}
+            onClick={() => statusFilter(queue.status)} sx={{ borderColor: "divider", minHeight: 44, minWidth: 0, px: 1.5 }}>{queue.label}</Button>)}
+        </Box>
+        <Divider />
+        <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(160px, .7fr) auto", gap: 1, alignItems: "start",
+          [narrow]: { gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", "& > form": { display: "contents" }, "& .seller-field": { gridColumn: "1 / -1" } },
+          "& .MuiInputBase-root": { minHeight: 44, minWidth: 0 } }}>
+          <Stack component="form" direction="row" gap={1} onSubmit={(event) => {
+            event.preventDefault();
+            const value = sellerInput.trim();
+            const sellerId = parsePositiveSafeInteger(value);
+            if (value && sellerId === null) { setInvalidSeller(true); return; }
+            sellerFilter(sellerId ?? undefined);
+          }}>
+            <TextField className="seller-field" label="ID продавца" value={sellerInput} onChange={(event) => { setSellerInput(event.target.value); setInvalidSeller(false); }}
+              error={invalidSeller} helperText={invalidSeller ? "Введите положительный ID" : null} inputProps={{ inputMode: "numeric" }} size="small" fullWidth />
+            <Button type="submit" variant="contained" aria-label="Применить продавца" sx={{ flexShrink: 0, minHeight: 44 }}>Применить</Button>
+          </Stack>
+          <TextField label="Статус" value={filters.status ?? ""} select SelectProps={{ native: true }} InputLabelProps={{ shrink: true }}
+            size="small" fullWidth onChange={event => statusFilter((event.target.value || undefined) as PromoStatus | undefined)}>
+            <option value="" aria-label="Все статусы">Все статусы</option>
+            {promoStatuses.map(status => <option key={status} value={status} aria-label={promoStatusLabel[status]}>{promoStatusLabel[status]}</option>)}
+          </TextField>
+          {filtered && <Button onClick={() => { sellerFilter(); setFilters({ page: 0, size: pageSize }); }}
+            sx={{ [narrow]: { gridColumn: "1 / -1", justifySelf: "start" } }}>Сбросить фильтры</Button>}
+        </Box>
+      </AdminWorkspaceFilters>
       {notice && <Alert severity="success">{notice}</Alert>}
+      {copyFeedback && <Alert severity={copyFeedback.severity} onClose={() => setCopyFeedback(null)}>{copyFeedback.message}</Alert>}
       <RequestFeedback pending={list.isPending} error={list.error} retry={() => void list.refetch()} />
       {list.isSuccess && rows.length === 0 && <Alert severity="info">
         {filters.page === 0 ? "Промокоды не найдены." : "На этой странице промокодов нет. Вернитесь на предыдущую."}
       </Alert>}
-      {rows.length > 0 && <Paper component="ul" aria-label="Список промокодов" variant="outlined" sx={{ listStyle: "none", m: 0, p: 0 }}>
-        <Box component="li" aria-hidden="true" sx={{ ...grid, display: { xs: "none", lg: "grid" }, bgcolor: "action.hover", fontWeight: 700 }}>
-          {columns.map((column) => <Box key={column}>{column}</Box>)}
-        </Box>
-        {rows.map((promo) => <Box component="li" key={promo.id} sx={{ ...grid, display: "grid", borderTop: 1, borderColor: "divider" }}>
-          {[promo.code, `ID ${promo.sellerId}`, promo.currency, promo.minGoodsAmount, promo.discountAmount, formatPromoExpiry(promo.expiresAt),
-            <PromoStatusChip key="status" status={promo.status} />].map((value, index) => <Box key={columns[index]} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
-              <Typography component="span" variant="caption" color="text.secondary" sx={{ display: { xs: "block", lg: "none" } }}>{columns[index]}</Typography>
-              {index === 0 ? <strong>{value}</strong> : value}
-            </Box>)}
-          <Button aria-label={`Открыть промокод ${promo.code}`} onClick={() => { setIssue(null); setId(promo.id); }}>Открыть</Button>
-        </Box>)}
-      </Paper>}
-      <Stack aria-label="Страницы списка" direction="row" flexWrap="wrap" gap={1} alignItems="center" justifyContent="flex-end">
-        <Button disabled={filters.page === 0} onClick={() => pageTo(filters.page - 1)}>Назад</Button>
-        <Typography>Страница {filters.page + 1}</Typography>
-        <Button disabled={list.isFetching || rows.length < pageSize} onClick={() => pageTo(filters.page + 1)}>Далее</Button>
-      </Stack>
-    </>}
+      {rows.length > 0 && <AdminPromoList rows={rows} onOpen={promoId => { setIssue(null); setId(promoId); }} onCopy={code => void copyCode(code)} />}
+      <Divider />
+      <AdminPagination page={filters.page} previousDisabled={filters.page === 0} nextDisabled={list.isFetching || rows.length < pageSize} onPageChange={pageTo} />
+    </AdminWorkspaceSurface>}
     <AdminPromoCreateDialog open={visible && creating} busy={busy} onClose={() => setCreating(false)} onCreate={create} onInspect={(sellerId) => {
       sellerFilter(sellerId);
       setFilters((current) => ({ ...current, status: undefined }));
@@ -157,7 +189,7 @@ export function AdminPromoCodes() {
         if (result.isSuccess || (result.error instanceof ApiError && result.error.isStatus(404))) setIssue(null);
         void refreshLists();
       }); }}
-      onExpiry={refreshExpiry} onClose={() => { setId(null); setIssue(null); }}
+      onExpiry={refreshExpiry} onClose={closeDetails}
       onStatus={(enabled) => void change(enabled)} onDelete={() => void change()} />}
   </Stack>;
 }
