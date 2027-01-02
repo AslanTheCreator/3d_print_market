@@ -1,11 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
+import { useEffect, useRef, useState } from "react";
 import { adminPromoCodeApi, type CreatePromoCode, type PromoCode, type PromoCodePage } from "@/entities/promo-code";
 import { useSessionProfile } from "@/entities/user";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { usePrivateMutation, usePrivateScope } from "@/shared/lib/query";
+import { readPromoCreation, type PromoCreationAttempt } from "./promoCreationRecovery";
 
-type Write = { kind: "create"; input: CreatePromoCode }
+type Write = { kind: "create"; input: CreatePromoCode; draft: PromoCreationAttempt["draft"]; seller: PromoCreationAttempt["seller"] }
   | { kind: "status"; id: number; enabled: boolean; expiresAt: string }
   | { kind: "delete"; id: number };
 
@@ -20,6 +22,16 @@ export function useAdminPromoCodes(filters: PromoCodePage, id: number | null) {
   const [denied, setDenied] = useState(false);
   const lock = useRef(false);
   const root = scope.key(["admin-promocodes"]);
+  const creationKey = scope.key(["admin-promo-creation"]);
+  const { data: creation } = useQuery<PromoCreationAttempt | null>({
+    queryKey: creationKey, queryFn: skipToken, initialData: null, enabled: false, gcTime: Infinity, staleTime: Infinity,
+  });
+  const getCreation = () => client.getQueryData<PromoCreationAttempt | null>(creationKey);
+  const recoveryController = useRef<AbortController | null>(null);
+  useEffect(() => () => recoveryController.current?.abort(), []);
+  function setCreation(value: PromoCreationAttempt | null) {
+    if (scope.isCurrent()) client.setQueryData(creationKey, value);
+  }
   const lists = [...root, "list"];
   const listKey = [...lists, filters];
   const detailKey = (detailId: number | null) => [...root, "detail", detailId];
@@ -66,11 +78,15 @@ export function useAdminPromoCodes(filters: PromoCodePage, id: number | null) {
   });
 
   async function run(write: Write) {
-    if (lock.current || !allowed || forbidden || !hasAccess()) {
+    if (lock.current || !allowed || forbidden || !hasAccess() || (write.kind === "create" && getCreation())) {
       return { ok: false as const, error: new ApiError("Действие пока недоступно"), uncertain: false };
     }
     lock.current = true;
     let sent = false;
+    if (write.kind === "create") {
+      write = { ...write, input: Object.freeze({ ...write.input }) };
+      setCreation({ scopeId: scope.id!, input: write.input, draft: Object.freeze({ ...write.draft }), seller: Object.freeze({ ...write.seller }), busy: true });
+    }
     try {
       const access = await profile.refetch({ cancelRefetch: false });
       if (access.error) throw access.error;
@@ -82,7 +98,7 @@ export function useAdminPromoCodes(filters: PromoCodePage, id: number | null) {
       const promo = await mutation.mutateAsync(write);
       // A GET started before the receipt could still contain the previous state.
       await client.cancelQueries({ queryKey: root });
-      if (!hasAccess()) throw new ApiError("Доступ ADMIN не подтверждён", "ACCESS_DENIED", 403);
+      if (!hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
 
       let pageEmptied = false;
       if (write.kind === "delete" || write.kind === "status") {
@@ -99,11 +115,24 @@ export function useAdminPromoCodes(filters: PromoCodePage, id: number | null) {
         if (write.kind === "delete") client.removeQueries({ queryKey: detailKey(write.id), exact: true });
       }
       if (promo) client.setQueryData(detailKey(promo.id), promo);
+      if (write.kind === "create") setCreation(null);
       return { ok: true as const, promo, pageEmptied };
     } catch (error) {
       if (scope.isCurrent() && isPromoAccessError(error)) setDenied(true);
-      const known = error instanceof ApiError && error.statusCode !== undefined
-        && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
+      const original = error instanceof ApiError && isAxiosError(error.originalError) ? error.originalError : undefined;
+      const httpStatus = original?.config?.method === "post" && original.config.url === "/admin/promocodes"
+        ? original.response?.status : undefined;
+      const known = error instanceof ApiError && (write.kind === "create"
+        ? (httpStatus === 409 && error.isCode("PROMO_CODE_DUPLICATE"))
+          || (httpStatus === 400 && error.isCode("PROMO_CODE_INVALID"))
+          || (httpStatus === 404 && error.isCode("PARTICIPANT_NOT_FOUND"))
+          || (httpStatus === 403 && error.isCode("ACCESS_DENIED"))
+          || (httpStatus === 401 && error.isCode("TOKEN_INVALID_OR_EXPIRED"))
+        : error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408);
+      if (write.kind === "create" && scope.isCurrent()) {
+        const attempt = getCreation();
+        if (attempt) setCreation(!sent || known ? null : { ...attempt, busy: false });
+      }
       if (scope.isCurrent() && write.kind !== "create" && error instanceof ApiError
         && (error.isCode("PROMO_CODE_EXPIRED") || error.isCode("PROMO_CODE_NOT_FOUND") || error.isStatus(404))) {
         void client.invalidateQueries({ queryKey: detailKey(write.id), exact: true });
@@ -116,7 +145,35 @@ export function useAdminPromoCodes(filters: PromoCodePage, id: number | null) {
   }
 
   return {
-    list, detail, run, allowed, forbidden,
+    list, detail, run, allowed, forbidden, creation: creation ?? null,
+    cancelCreationRead: () => recoveryController.current?.abort(),
+    async checkCreation() {
+      const attempt = getCreation();
+      if (!attempt || attempt.busy || !allowed || forbidden || !hasAccess()) return;
+      const controller = new AbortController();
+      recoveryController.current = controller;
+      const signal = AbortSignal.any([controller.signal, scope.signal, AbortSignal.timeout(45_000)]);
+      setCreation({ ...attempt, busy: true, result: undefined });
+      try {
+        const access = await profile.refetch({ cancelRefetch: false });
+        if (access.error || !hasAccess()) throw new Error("Доступ ADMIN не подтверждён");
+        const result = await readPromoCreation(attempt.input, signal);
+        signal.throwIfAborted();
+        if (!hasAccess()) throw new Error("Доступ ADMIN утрачен");
+        setCreation({ ...attempt, busy: false, result });
+      } catch (error) {
+        if (scope.isCurrent() && isPromoAccessError(error)) setDenied(true);
+        setCreation({ ...attempt, busy: false, result: { kind: "error" } });
+      } finally {
+        if (recoveryController.current === controller) recoveryController.current = null;
+      }
+    },
+    acknowledgeCreation() {
+      const attempt = getCreation();
+      if (!attempt || attempt.busy || attempt.result?.kind !== "found" || !hasAccess()) return undefined;
+      setCreation(null);
+      return attempt.result.promo.id;
+    },
     refreshLists: () => client.invalidateQueries({ queryKey: lists }),
     async retryAccess() {
       const result = await profile.refetch();

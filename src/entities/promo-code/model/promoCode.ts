@@ -37,6 +37,36 @@ export function parsePromoAmount(raw: string, positive: boolean) {
   return amount;
 }
 
+function decimalValue(raw: string, positive: boolean) {
+  const parsed = parsePromoAmount(raw, positive);
+  if (parsed === null || !/^\d+(\.\d+)?$/.test(raw)) return null;
+  const [whole, fraction = ""] = parsed.split(".");
+  return BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0"));
+}
+
+function exactExpiry(raw: string) {
+  const parts = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(raw);
+  if (!parts) return null;
+  const [, date, time, fraction = "", zone] = parts;
+  const wallTime = Date.parse(`${date}T${time}Z`);
+  if (!Number.isFinite(wallTime) || new Date(wallTime).toISOString().slice(0, 19) !== `${date}T${time}`) return null;
+  const seconds = Date.parse(`${date}T${time}${zone}`);
+  if (!Number.isFinite(seconds)) return null;
+  return [seconds, fraction.replace(/0+$/, "")].join(":");
+}
+
+export function matchesPromoCreation(promo: PromoCode, input: Readonly<CreatePromoCode>) {
+  const discount = decimalValue(promo.discountAmount, true);
+  const minimum = decimalValue(promo.minGoodsAmount, false);
+  const expiry = exactExpiry(promo.expiresAt);
+  return Number.isSafeInteger(promo.id) && promo.id > 0
+    && normalizePromoCode(promo.code) === input.code && promo.sellerId === input.sellerId
+    && promo.currency === input.currency
+    && discount !== null && discount === decimalValue(input.discountAmount, true)
+    && minimum !== null && minimum === decimalValue(input.minGoodsAmount, false)
+    && expiry !== null && expiry === exactExpiry(input.expiresAt);
+}
+
 const moscowOffsetMs = 3 * 60 * 60 * 1000;
 
 export function parsePromoExpiry(raw: string, now = Date.now()) {

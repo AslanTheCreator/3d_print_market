@@ -1,13 +1,16 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from "@mui/material";
-import { useForm, type SubmitHandler } from "react-hook-form";
+import { Alert, Box, Button, Stack, TextField, Typography } from "@mui/material";
+import { useForm, useWatch, type SubmitHandler } from "react-hook-form";
 import { normalizePromoCode, parsePromoAmount, parsePromoExpiry, promoCurrencies, type CreatePromoCode, type PromoCurrency } from "@/entities/promo-code";
 import { userApi, type UserFindModel } from "@/entities/user";
 import { parsePositiveSafeInteger, useUnsavedChanges } from "@/shared/lib";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { usePrivateScope } from "@/shared/lib/query";
+import { PromoDrawer, PromoDrawerBody, PromoSection } from "./PromoDrawer";
+import { formatPromoMoney } from "../model/formatPromoMoney";
+import type { PromoCreationAttempt } from "../model/promoCreationRecovery";
 
 type Fields = Omit<CreatePromoCode, "sellerId"> & { sellerId: string };
 type Seller = Pick<UserFindModel, "id" | "login"> & { found: boolean };
@@ -15,17 +18,21 @@ type Outcome = { error: unknown; uncertain: boolean };
 
 const defaults: Fields = { code: "", sellerId: "", currency: "RUB", minGoodsAmount: "", discountAmount: "", expiresAt: "" };
 
-export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspect }: {
+export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspect, recovery, onCheck, onCancelCheck, onFound }: {
   open: boolean;
   busy: boolean;
   onClose: () => void;
-  onCreate: (input: CreatePromoCode) => Promise<Outcome | undefined>;
+  onCreate: (input: CreatePromoCode, draft: Fields, seller: Seller) => Promise<Outcome | undefined>;
   onInspect: (sellerId: number) => void;
+  recovery: PromoCreationAttempt | null;
+  onCheck: () => void;
+  onCancelCheck: () => void;
+  onFound: () => boolean;
 }) {
   const scope = usePrivateScope();
-  const { register, handleSubmit, getValues, setError, clearErrors, reset, formState: { errors, isDirty, isSubmitting } } =
-    useForm<Fields>({ defaultValues: defaults });
-  const [seller, setSeller] = useState<Seller | null>(null);
+  const { control, register, handleSubmit, getValues, setError, clearErrors, reset, formState: { errors, isDirty, isSubmitting } } =
+    useForm<Fields>({ defaultValues: recovery?.draft ?? defaults });
+  const [seller, setSeller] = useState<Seller | null>(recovery?.seller ?? null);
   const [candidate, setCandidate] = useState<Seller | null>(null);
   const [searching, setSearching] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
@@ -40,13 +47,17 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
     setSeller(null);
     setSearching(false);
     setOutcome(undefined);
-    reset();
+    reset(defaults);
     guard.markSaved();
   }
 
   function close() {
-    if (saving || !guard.confirmLeave()) return;
-    clearForm();
+    if (saving) return;
+    if (recovery) onCancelCheck();
+    else {
+      if (!guard.confirmLeave()) return;
+      clearForm();
+    }
     onClose();
   }
 
@@ -65,9 +76,9 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
     try {
       const matches = (await userApi.getUserByParams(id)).filter((record) => record.id === id);
       if (!current()) return;
-      if (matches.length === 1) setCandidate({ id, login: matches[0].login, found: true });
+      if (matches.length === 1 && typeof matches[0].login === "string") setCandidate({ id, login: matches[0].login, found: true });
       else if (matches.length === 0) setCandidate({ id, login: "", found: false });
-      else setError("sellerId", { message: "Поиск вернул несколько участников с таким ID. Повторите поиск" });
+      else setError("sellerId", { message: "Поиск вернул неоднозначные данные. Повторите поиск" });
     } catch {
       if (current()) setError("sellerId", { message: "Ошибка поиска. Попробуйте найти участника снова" });
     } finally {
@@ -76,7 +87,7 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
   }
 
   const create: SubmitHandler<Fields> = async (fields) => {
-    if (submitLock.current || outcome?.uncertain) return;
+    if (submitLock.current || recovery || outcome?.uncertain) return;
     const code = normalizePromoCode(fields.code);
     const minGoodsAmount = parsePromoAmount(fields.minGoodsAmount, false);
     const discountAmount = parsePromoAmount(fields.discountAmount, true);
@@ -88,14 +99,14 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
     if (!seller || !code || minGoodsAmount === null || discountAmount === null) return;
     submitLock.current = true;
     try {
-      const result = await onCreate({ code, sellerId: seller.id, currency: fields.currency, minGoodsAmount, discountAmount, expiresAt });
+      const result = await onCreate({ code, sellerId: seller.id, currency: fields.currency, minGoodsAmount, discountAmount, expiresAt }, fields, seller);
       if (!scope.isCurrent()) return;
       if (!result) {
         clearForm();
         return;
       }
       const error = result.error;
-      if (error instanceof ApiError) {
+      if (!result.uncertain && error instanceof ApiError) {
         if (error.isStatus(409) && error.isCode("PROMO_CODE_DUPLICATE")) {
           setError("code", { message: "Промокод с таким кодом уже существует" }, { shouldFocus: true });
           return;
@@ -121,26 +132,46 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
   const minimum = register("minGoodsAmount", { validate: (value) => parsePromoAmount(value, false) !== null || "От 0, до 17 цифр в целой части и 2 в дробной" });
   const discount = register("discountAmount", { validate: (value) => parsePromoAmount(value, true) !== null || "Больше 0, до 17 цифр в целой части и 2 в дробной" });
   const expiry = register("expiresAt", { validate: (value) => !!parsePromoExpiry(value) || "Укажите существующие дату и время в будущем" });
-  const locked = saving || !!outcome?.uncertain;
+  const locked = saving || !!recovery || !!outcome?.uncertain;
+  const [previewCurrency, previewDiscount, previewMinimum] = useWatch({ control, name: ["currency", "discountAmount", "minGoodsAmount"] });
+  const validDiscount = parsePromoAmount(previewDiscount ?? "", true);
+  const validMinimum = parsePromoAmount(previewMinimum ?? "", false);
+  const preview = validDiscount !== null && validMinimum !== null && promoCurrencies.includes(previewCurrency);
+  const result = recovery?.result;
 
-  return <Dialog open={open} onClose={close} fullWidth maxWidth="sm" aria-labelledby="promo-create-title"
-    sx={{ "& .MuiButton-root": { minHeight: 44, overflowWrap: "anywhere" } }}>
-    <form onSubmit={(event) => {
+  return <PromoDrawer open={open} title="Создать промокод" onClose={close} busy={saving}>
+    <Box component="form" sx={{ display: "flex", flexDirection: "column", flex: "1 1 0", minHeight: 0 }} onSubmit={(event) => {
       if (locked) { event.preventDefault(); return; }
       setOutcome(undefined);
       void handleSubmit(create)(event);
     }} noValidate>
-      <DialogTitle id="promo-create-title">Создать промокод</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          {outcome && <Alert severity={outcome.uncertain ? "warning" : "error"}>
-            {outcome.uncertain ? "Результат создания неизвестен. Проверьте список промокодов этого продавца перед новой попыткой."
-              : outcome.error instanceof ApiError && outcome.error.isCode("PROMO_CODE_INVALID")
+      <PromoDrawerBody>
+          {recovery && !saving && <Alert severity="warning" sx={{ overflowWrap: "anywhere" }}>
+            Результат создания неизвестен. Повторная отправка заблокирована.
+            <Typography fontSize={13} fontWeight={600}>{recovery.input.code} · продавец #{recovery.input.sellerId}</Typography>
+            <Stack spacing={0.75} sx={{ mt: 1 }}>
+              <Button variant="outlined" disabled={recovery.busy} onClick={onCheck}>{recovery.busy ? "Проверяем…" : "Проверить создание"}</Button>
+              {recovery.busy && <Button onClick={onCancelCheck}>Отменить проверку</Button>}
+              <Button disabled={recovery.busy} onClick={() => onInspect(recovery.input.sellerId)}>Проверить список</Button>
+            </Stack>
+          </Alert>}
+          {result && <Alert severity={result.kind === "found" ? "success" : "warning"} sx={{ overflowWrap: "anywhere" }}>
+            {result.kind === "found" ? <>
+              Найден промокод {result.promo.code} (ID #{result.promo.id}) с совпадающими условиями. Связь с исходным POST не подтверждена.
+              <Button fullWidth onClick={() => { if (onFound()) clearForm(); }}>Открыть найденный промокод</Button>
+            </> : result.kind === "conflict" ? "Найдена конфликтующая запись. Повторное создание заблокировано."
+              : result.kind === "missing" ? "Промокод не найден. Результат создания остаётся неизвестным."
+              : result.kind === "incomplete" ? "Выборка неполная или неоднозначная. Повторите контрольное чтение."
+              : "Контрольное чтение не завершено. Повторите проверку."}
+          </Alert>}
+          {outcome && !outcome.uncertain && <Alert severity="error">
+            {outcome.error instanceof ApiError && outcome.error.isCode("PROMO_CODE_INVALID")
                 ? "Сервер отклонил условия промокода. Проверьте введённые значения."
                 : "Не удалось создать промокод. Проверьте введённые данные или попробуйте позже."}
           </Alert>}
-          <TextField id="promo-code" label="Код" {...code} inputRef={code.ref} error={!!errors.code} helperText={errors.code?.message} disabled={locked} />
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "flex-start" }}>
+          <PromoSection title="Основная информация">
+          <TextField size="small" id="promo-code" label="Код" {...code} inputRef={code.ref} error={!!errors.code} helperText={errors.code?.message} disabled={locked} />
+          <Stack direction="row" spacing={1} alignItems="flex-start">
             <TextField id="promo-seller" label="ID продавца" {...sellerId} inputRef={sellerId.ref} error={!!errors.sellerId}
               onChange={(event) => {
                 void sellerId.onChange(event);
@@ -149,8 +180,8 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
                 setSeller(null);
                 setCandidate(null);
               }}
-              helperText={errors.sellerId?.message} disabled={locked} fullWidth inputProps={{ inputMode: "numeric" }} />
-            <Button onClick={() => void findSeller()} disabled={locked || searching} sx={{ flexShrink: 0 }}>{searching ? "Ищем…" : "Найти продавца"}</Button>
+              size="small" helperText={errors.sellerId?.message} disabled={locked} fullWidth inputProps={{ inputMode: "numeric" }} />
+            <Button variant="contained" aria-label="Найти продавца" onClick={() => void findSeller()} disabled={locked || searching} sx={{ flexShrink: 0 }}>{searching ? "Ищем…" : "Найти"}</Button>
           </Stack>
           {candidate && !seller && <Stack spacing={1}>
             {!candidate.found && <Typography color="text.secondary">В поиске активных участников этот ID не найден. Сервер проверит его при создании.</Typography>}
@@ -158,28 +189,34 @@ export function AdminPromoCreateDialog({ open, busy, onClose, onCreate, onInspec
               {candidate.found ? `Выбрать ${candidate.login || "участника"} (ID ${candidate.id})` : `Использовать ID ${candidate.id}`}
             </Button>
           </Stack>}
-          {seller && <Typography color="text.secondary">
+          {seller && <Typography fontSize={13} fontWeight={600} sx={{ bgcolor: "#f4f4f7", borderRadius: 1, p: 1, overflowWrap: "anywhere" }}>
             {seller.login ? `Выбран продавец ${seller.login} (ID ${seller.id})` : `Выбран продавец с ID ${seller.id}`}
           </Typography>}
-          <TextField id="promo-currency" label="Валюта" select SelectProps={{ native: true }} defaultValue="RUB"
+          </PromoSection>
+          <PromoSection title="Условия применения">
+          <TextField size="small" id="promo-currency" label="Валюта" select SelectProps={{ native: true }} defaultValue={recovery?.input.currency ?? "RUB"}
             {...currency} inputRef={currency.ref} disabled={locked} InputLabelProps={{ shrink: true }}>
             {promoCurrencies.map((value) => <option key={value} value={value} aria-label={value}>{value}</option>)}
           </TextField>
-          <TextField id="promo-minimum" label="Минимальная сумма товаров" {...minimum} inputRef={minimum.ref}
-            error={!!errors.minGoodsAmount} helperText={errors.minGoodsAmount?.message} inputProps={{ inputMode: "decimal" }} disabled={locked} />
-          <TextField id="promo-discount" label="Фиксированная скидка" {...discount} inputRef={discount.ref}
+          <TextField size="small" id="promo-discount" label="Фиксированная скидка" {...discount} inputRef={discount.ref}
             error={!!errors.discountAmount} helperText={errors.discountAmount?.message} inputProps={{ inputMode: "decimal" }} disabled={locked} />
-          <TextField id="promo-expiry" label="Окончание действия (МСК, UTC+03:00)" type="datetime-local" {...expiry} inputRef={expiry.ref}
+          <TextField size="small" id="promo-minimum" label="Минимальная сумма товаров" {...minimum} inputRef={minimum.ref}
+            error={!!errors.minGoodsAmount} helperText={errors.minGoodsAmount?.message} inputProps={{ inputMode: "decimal" }} disabled={locked} />
+          </PromoSection>
+          <PromoSection title="Срок действия">
+          <TextField size="small" id="promo-expiry" label="Окончание действия (МСК, UTC+03:00)" type="datetime-local" {...expiry} inputRef={expiry.ref}
             error={!!errors.expiresAt} helperText={errors.expiresAt?.message} InputLabelProps={{ shrink: true }} disabled={locked} />
-        </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2, flexWrap: "wrap" }}>
-        <Button onClick={close} disabled={saving}>Отмена</Button>
-        {outcome?.uncertain && seller ? <>
-          <Button onClick={() => onInspect(seller.id)}>Проверить список</Button>
-          <Button onClick={() => setOutcome(undefined)}>Продолжить редактирование</Button>
-        </> : <Button type="submit" variant="contained" disabled={locked}>{saving ? "Создаём…" : "Создать"}</Button>}
-      </DialogActions>
-    </form>
-  </Dialog>;
+          </PromoSection>
+          {preview && <Typography fontSize={13} fontWeight={600} sx={{ bgcolor: "#fce4f1", borderRadius: 1.5, p: 1.25, overflowWrap: "anywhere" }}>
+            Скидка {formatPromoMoney(validDiscount, previewCurrency)} {/[1-9]/.test(validMinimum)
+              ? `при сумме товаров от ${formatPromoMoney(validMinimum, previewCurrency)}`
+              : "без минимального порога"}
+          </Typography>}
+      </PromoDrawerBody>
+      <Stack direction="row" gap={1} justifyContent="flex-end" sx={{ p: 1.5, borderTop: 1, borderColor: "divider", flexShrink: 0 }}>
+        <Button variant="outlined" color="inherit" onClick={close} disabled={saving}>{recovery ? "Закрыть форму" : "Отмена"}</Button>
+        <Button type="submit" variant="contained" disabled={locked}>{saving ? "Создаём…" : "Создать промокод"}</Button>
+      </Stack>
+    </Box>
+  </PromoDrawer>;
 }

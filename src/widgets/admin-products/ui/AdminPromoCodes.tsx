@@ -9,8 +9,10 @@ import { AdminPageHeader, AdminPagination, AdminWorkspaceFilters, AdminWorkspace
 import { usePrivateScope } from "@/shared/lib/query";
 import { ApiError } from "@/shared/lib/errorHandler";
 import { RequestFeedback } from "@/shared/ui/request-feedback";
+import { useNotification } from "@/shared/ui/notification";
 import { useAdminPromoCodes } from "../model/useAdminPromoCodes";
 import { usePromoExpiry } from "../model/usePromoExpiry";
+import type { PromoCreationAttempt } from "../model/promoCreationRecovery";
 import { AdminPromoCreateDialog } from "./AdminPromoCreateDialog";
 import { AdminPromoList } from "./AdminPromoList";
 import { AdminPromoDetails, promoStatusLabel } from "./AdminPromoDetails";
@@ -25,7 +27,7 @@ const queues: ReadonlyArray<{ label: string; status?: PromoStatus }> = [
 export function AdminPromoCodes() {
   const scope = usePrivateScope();
   const workspace = useRef<HTMLDivElement>(null);
-  const [copyFeedback, setCopyFeedback] = useState<{ severity: "success" | "error"; message: string } | null>(null);
+  const { showNotification } = useNotification();
   const [filters, setFilters] = useState<{ sellerId?: number; status?: PromoStatus; page: number; size: number }>({ page: 0, size: pageSize });
   const [sellerInput, setSellerInput] = useState("");
   const [invalidSeller, setInvalidSeller] = useState(false);
@@ -33,8 +35,18 @@ export function AdminPromoCodes() {
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [issue, setIssue] = useState<{ text: string; uncertain: boolean } | null>(null);
-  const { list, detail, run, allowed, forbidden, refreshLists, retryAccess } = useAdminPromoCodes(filters, id);
+  const [issues, setIssues] = useState<Record<number, { text: string; uncertain: boolean }>>({});
+  const issue = id === null ? null : issues[id] ?? null;
+  const { list, detail, run, allowed, forbidden, refreshLists, retryAccess, creation, checkCreation, cancelCreationRead, acknowledgeCreation } = useAdminPromoCodes(filters, id);
+  function setIssue(value: { text: string; uncertain: boolean } | null) {
+    if (id === null || !scope.isCurrent()) return;
+    setIssues(previous => {
+      const next = { ...previous };
+      if (value) next[id] = value;
+      else delete next[id];
+      return next;
+    });
+  }
   const { refetch: refetchDetail } = detail;
   const { refetch: refetchList } = list;
   const refreshExpiry = useCallback(() => { void refetchDetail(); }, [refetchDetail]);
@@ -58,7 +70,6 @@ export function AdminPromoCodes() {
   function closeDetails() {
     const detailId = id;
     setId(null);
-    setIssue(null);
     requestAnimationFrame(() => {
       if (!scope.isCurrent()) return;
       const trigger = workspace.current?.querySelector<HTMLButtonElement>(`[data-admin-promo-open="${detailId}"]`);
@@ -69,18 +80,20 @@ export function AdminPromoCodes() {
   async function copyCode(code: string) {
     try {
       await navigator.clipboard.writeText(code);
-      if (scope.isCurrent()) setCopyFeedback({ severity: "success", message: "Код промокода скопирован" });
+      if (scope.isCurrent()) showNotification("Код промокода скопирован", "success");
     } catch {
-      if (scope.isCurrent()) setCopyFeedback({ severity: "error", message: "Не удалось скопировать код промокода" });
+      if (scope.isCurrent()) showNotification("Не удалось скопировать код промокода", "error");
     }
   }
 
-  async function create(input: CreatePromoCode) {
+  async function create(input: CreatePromoCode, draft: PromoCreationAttempt["draft"], seller: PromoCreationAttempt["seller"]) {
+    if (creation) return { error: new Error("Создание ожидает проверки"), uncertain: true };
     setBusy(true);
     setNotice("");
     try {
-      const result = await run({ kind: "create", input });
+      const result = await run({ kind: "create", input, draft, seller });
       if (!result.ok) return result;
+      if (!scope.isCurrent()) return undefined;
       setCreating(false);
       if (result.promo) setId(result.promo.id);
       void refreshLists();
@@ -168,16 +181,26 @@ export function AdminPromoCodes() {
         </Box>
       </AdminWorkspaceFilters>
       {notice && <Alert severity="success">{notice}</Alert>}
-      {copyFeedback && <Alert severity={copyFeedback.severity} onClose={() => setCopyFeedback(null)}>{copyFeedback.message}</Alert>}
+      {creation && !creating && <Alert severity="warning" action={<Button color="inherit" onClick={() => setCreating(true)}>Открыть форму</Button>}>
+        Сохранена операция создания промокода {creation.input.code}. Проверьте результат.
+      </Alert>}
       <RequestFeedback pending={list.isPending} error={list.error} retry={() => void list.refetch()} />
       {list.isSuccess && rows.length === 0 && <Alert severity="info">
         {filters.page === 0 ? "Промокоды не найдены." : "На этой странице промокодов нет. Вернитесь на предыдущую."}
       </Alert>}
-      {rows.length > 0 && <AdminPromoList rows={rows} onOpen={promoId => { setIssue(null); setId(promoId); }} onCopy={code => void copyCode(code)} />}
+      {rows.length > 0 && <AdminPromoList rows={rows} onOpen={setId} onCopy={code => void copyCode(code)} />}
       <Divider />
       <AdminPagination page={filters.page} previousDisabled={filters.page === 0} nextDisabled={list.isFetching || rows.length < pageSize} onPageChange={pageTo} />
     </AdminWorkspaceSurface>}
-    <AdminPromoCreateDialog open={visible && creating} busy={busy} onClose={() => setCreating(false)} onCreate={create} onInspect={(sellerId) => {
+    <AdminPromoCreateDialog open={visible && creating} busy={busy} onClose={() => setCreating(false)} onCreate={create}
+      recovery={visible ? creation : null} onCheck={() => void checkCreation()} onCancelCheck={cancelCreationRead} onFound={() => {
+        const foundId = acknowledgeCreation();
+        if (foundId === undefined) return false;
+        setCreating(false);
+        setId(foundId);
+        void refreshLists();
+        return true;
+      }} onInspect={(sellerId) => {
       sellerFilter(sellerId);
       setFilters((current) => ({ ...current, status: undefined }));
       setCreating(false);
@@ -190,6 +213,6 @@ export function AdminPromoCodes() {
         void refreshLists();
       }); }}
       onExpiry={refreshExpiry} onClose={closeDetails}
-      onStatus={(enabled) => void change(enabled)} onDelete={() => void change()} />}
+      onStatus={(enabled) => void change(enabled)} onDelete={() => void change()} onCopy={code => void copyCode(code)} />}
   </Stack>;
 }

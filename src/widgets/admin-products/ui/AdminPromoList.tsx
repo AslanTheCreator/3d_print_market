@@ -1,22 +1,12 @@
 import { ContentCopy } from "@mui/icons-material";
 import { Box, Button, IconButton, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
-import type { PromoCode, PromoCurrency } from "@/entities/promo-code";
+import type { PromoCode } from "@/entities/promo-code";
 import { formatPromoExpiry, PromoStatusChip } from "./AdminPromoDetails";
+
+import { formatPromoMoney } from "../model/formatPromoMoney";
 
 const wide = "@container (min-width: 900px)";
 const mobileLabel = { display: "block", color: "text.secondary", fontSize: 12, [wide]: { display: "none" } };
-
-export function formatPromoMoney(amount: string, currency: PromoCurrency) {
-  if (!/^\d+(?:\.\d+)?$/.test(amount)) return `${amount} ${currency}`;
-  const [integer, rawFraction = ""] = amount.split(".");
-  const fraction = rawFraction.replace(/0+$/, "");
-  if (fraction.length > 20) return `${amount} ${currency}`;
-  // Format the integer exactly, then insert the original significant fractional digits.
-  const formatter = new Intl.NumberFormat("ru-RU", {
-    style: "currency", currency, minimumFractionDigits: fraction.length, maximumFractionDigits: fraction.length,
-  });
-  return formatter.formatToParts(BigInt(integer)).map(part => part.type === "fraction" ? fraction : part.type === "group" ? " " : part.value).join("");
-}
 
 export function AdminPromoList({ rows, onOpen, onCopy }: {
   rows: PromoCode[];
